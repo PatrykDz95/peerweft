@@ -15,6 +15,7 @@ from pathlib import Path
 
 from zeroconf import IPVersion, ServiceBrowser, ServiceInfo, Zeroconf
 
+from invitation import Invitations
 from mesh import Mesh
 from private_dns import PrivateDNS
 from wire import (
@@ -156,6 +157,7 @@ class Node(Discovery):
         self.config = self.path / "peers.json"
         self.peers = json.loads(self.config.read_text()) if self.config.exists() else {}
         self.mesh = Mesh(self)
+        self.invitations = Invitations(self)
         self.dns = PrivateDNS(self)
         self.topic_file = self.path / "topics.json"
         self.topics = (
@@ -205,6 +207,7 @@ class Node(Discovery):
     def paused(self, value):
         self._transition(1 if value else 2)
         if value:
+            self.invitations.cancel()
             self.mesh.cancel()
             self.mesh.routes.clear()
 
@@ -261,6 +264,7 @@ class Node(Discovery):
 
     def forget(self, k):
         with self.lock:
+            self.invitations.cancel(k)
             self.mesh.end_trial(k)
             self.mesh.cancel(k)
             self.peers.pop(k, None)
@@ -372,6 +376,7 @@ class Node(Discovery):
             with self.lock:
                 if not self.active(generation):
                     raise ConnectionAbortedError("Sieć wstrzymana")
+                self.invitations.cancel(uid)
                 self.mesh.cancel(uid)
                 self.peers[uid] = dict(name=name, ip=ip, port=port, pem=pem, auto=False)
                 self.save()
@@ -430,6 +435,7 @@ class Node(Discovery):
         while not self.closed.wait(1):
             if self.paused:
                 continue
+            self.invitations.sweep()
             self.mesh.maintain()
             with self.lock:
                 for k in self.peers:

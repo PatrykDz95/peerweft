@@ -1,7 +1,10 @@
 """Optional WebRTC experiment. Only locally generated descriptions are accepted."""
 import asyncio
 import importlib.util
+import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 
@@ -113,3 +116,72 @@ class LocalICE(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await task
         self.assertTrue(self.endpoints)
+
+    async def test_signed_exchange(self):
+        """Real descriptions pass the invitation checks and open a channel."""
+        from invitation import Refused
+        from node import Node
+
+        self.enterContext(patch.dict(os.environ, PW_LOOP="1"))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        a, b = nodes = [Node(root / x, x, host="127.0.0.1", discover=False) for x in "ab"]
+        for n, other in ((a, b), (b, a)):
+            self.addCleanup(n.close)
+            n.peers[other.uid] = dict(name=other.name, ip="127.0.0.1", port=other.port,
+                                      pem=other.pem, auto=False)
+        left, right = [Negotiation(pc) for pc in self.peers]
+        opened, incoming = asyncio.Event(), asyncio.Queue()
+        channel = self.peers[0].createDataChannel("trial")
+        channel.on("open", opened.set)
+        self.peers[1].on("datachannel", incoming.put_nowait)
+        async with asyncio.timeout(15):
+            offer = await asyncio.to_thread(a.invitations.offer, b.uid, left)
+            answer = await asyncio.to_thread(b.invitations.answer, a.uid, offer, right)
+            with self.assertRaises(Refused):
+                await asyncio.to_thread(a.invitations.accept, b.uid, offer)
+            self.assertIsNone(self.peers[0].remoteDescription)
+            await asyncio.to_thread(a.invitations.accept, b.uid, answer)
+            await opened.wait()
+            other = await incoming.get()
+            received = asyncio.Queue()
+            other.on("message", received.put_nowait)
+            channel.send(b"signed")
+            self.assertEqual(await received.get(), b"signed")
+            self.assertEqual([n.invitations.phase(o.uid) for n, o in ((a, b), (b, a))],
+                             ["checking"] * 2)
+            for n in nodes:
+                n.paused = True
+            while any(pc.connectionState != "closed" for pc in self.peers):
+                await asyncio.sleep(.01)
+            await self.close_pair()
+
+
+class Negotiation:
+    """Test-only bridge from worker threads to the event loop."""
+    def __init__(self, pc):
+        self.pc = pc
+        self.loop = asyncio.get_running_loop()
+
+    def run(self, work):
+        return asyncio.run_coroutine_threadsafe(work, self.loop).result(10)
+
+    async def publish(self, make):
+        await self.pc.setLocalDescription(await make())
+        return self.pc.localDescription.sdp
+
+    async def apply(self, kind, sdp):
+        from aiortc import RTCSessionDescription
+        await self.pc.setRemoteDescription(RTCSessionDescription(sdp, kind))
+
+    def create_offer(self):
+        return self.run(self.publish(self.pc.createOffer))
+
+    def create_answer(self, offer):
+        self.run(self.apply("offer", offer))
+        return self.run(self.publish(self.pc.createAnswer))
+
+    def apply_answer(self, answer):
+        self.run(self.apply("answer", answer))
+
+    def close(self):
+        asyncio.run_coroutine_threadsafe(self.pc.close(), self.loop)

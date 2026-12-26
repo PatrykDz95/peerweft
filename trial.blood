@@ -1,0 +1,363 @@
+namespace peerweft
+
+// Direct trial rules. The host verifies the signature, then passes the claims here.
+
+// One record per peer: attempt count, monotonic deadline (ms), phase and role.
+// Phases: 0 idle, 1 gathering, 2 waiting, 3 checking, 4 authenticated, 5 closed.
+// Operations: 0 phase, 1 begin an offer, 2 begin an answer (value = seconds left).
+// The rest take the ticket returned by begin: 3 gathered, 4 answer consumed,
+// 5 authenticated. 6 closes any attempt. Zero refuses the operation.
+@export("pw_trial")
+pub fn trial(mut state:[u8], op:u8, now:u64, value:u64) -> u64 {
+    if state.len()!=18 || state[16]>5 {return 0}
+    let count=std.bytes.load_u64_le(state,0)
+    if state[16]>=1 && state[16]<=3 && now>=std.bytes.load_u64_le(state,8) {state[16]=5}
+    let phase=state[16]
+    if op==0 {return phase.to_u64()}
+    if op==1 || op==2 {
+        if (phase!=0 && phase!=5) || value==0 || value>600 || count==std.u64.MAX || now>std.u64.MAX-600000 {return 0}
+        write64(mut state,0,count+1)
+        write64(mut state,8,now+value*1000)
+        state[16]=1
+        state[17]=op
+        return count+1
+    }
+    if op==6 {
+        if phase==0 || phase==5 {return 0}
+        state[16]=5
+        return 1
+    }
+    if value!=count {return 0}
+    if op==3 && phase==1 {
+        // Only the offering side waits for a file. The other side starts checking.
+        state[16]=if state[17]==1 {2u8} else {3u8}
+        return 1
+    }
+    if op==4 && phase==2 && now<=std.u64.MAX-30000 {
+        write64(mut state,8,now+30000)
+        state[16]=3
+        return 1
+    }
+    if op==5 && phase==3 {
+        state[16]=4
+        return 1
+    }
+    0
+}
+
+// UTC seconds: 0 usable, 1 expired, 2 issued in the future, 3 invalid lifetime.
+// Tolerate two minutes of clock skew at the start, never past the expiry.
+@export("pw_fresh")
+pub fn fresh(now:u64, issued:u64, expires:u64) -> u8 {
+    if expires<=issued || expires-issued>600 {return 3}
+    if now>=expires {return 1}
+    if issued>now && issued-now>120 {return 2}
+    0
+}
+
+// Both sides made an offer: 1 keep the local one, 2 answer the remote one.
+// The two computers always reach opposite results, so one offer survives.
+@export("pw_glare")
+pub fn glare(own:[u8], remote:[u8]) -> u8 {
+    if !hex_id(own,64) || !hex_id(remote,64) {return 0}
+    for i in 0..64u64 {
+        if own[i]<remote[i] {return 1}
+        if own[i]>remote[i] {return 2}
+    }
+    0
+}
+
+@derive(std.Json) struct Invitation {
+    role:str, sid:str, sender:str, recipient:str, offer:str, issued:u64, expires:u64, sdp:str
+}
+
+fn invitation(local:bool, src:[u8]) -> str fails { std.json.Bad } {
+    let x=std.json.decode_bytes<Invitation>(src)?
+    let offer=x.role=="offer"
+    if !offer && x.role!="answer" {return ""}
+    if !hex_id(x.sid,32) || !hex_id(x.sender,64) || !hex_id(x.recipient,64) || x.sender==x.recipient {return ""}
+    if offer && !x.offer.is_empty() || !offer && !hex_id(x.offer,64) {return ""}
+    if !description(x.sdp,offer,local) {return ""}
+    std.json.encode(x)
+}
+
+// Returns canonical claims. The host refuses any other encoding of them.
+@export("pw_invitation")
+pub fn claims(local:u8, src:[u8], mut dst:[u8]) -> u64 {
+    if src.len()==0 || src.len()>24000 {return 0}
+    let encoded=invitation(local==1,src) ?? ""
+    let bytes=std.bytes.of_str(encoded)
+    if bytes.len()>dst.len() {return 0}
+    for i in 0..bytes.len() {dst[i]=bytes[i]}
+    bytes.len()
+}
+
+fn starts(line:[u8], prefix:str) -> bool {
+    let p=std.bytes.of_str(prefix)
+    line.len()>=p.len() && std.bytes.eq(line[..p.len()],p)
+}
+
+fn same(line:[u8], text:str) -> bool { std.bytes.eq(line,std.bytes.of_str(text)) }
+
+// One data channel section, complete gathering, one credential pair and a
+// SHA-256 certificate fingerprint. Printable ASCII and CRLF only, so that the
+// host's SDP parser cannot see a different set of lines.
+priv fn description(s:[u8], offer:bool, local:bool) -> bool {
+    if s.len()==0 || s.len()>16384 {return false}
+    let sections=0u64
+    let candidates=0u64
+    let done=0u64
+    let users=0u64
+    let passwords=0u64
+    let prints=0u64
+    let setups=0u64
+    let at=0u64
+    while at<s.len() {
+        let start=at
+        while at<s.len() && s[at]>=32 && s[at]<=126 {at+=1}
+        if at+1>=s.len() || s[at]!=13 || s[at+1]!=10 {return false}
+        let line=s[start..at]
+        at+=2
+        if line.len()<2 || line[1]!=61 {return false}
+        if line[0]==109 {
+            sections+=1
+            if !starts(line,"m=application ") || !ends(line," UDP/DTLS/SCTP webrtc-datachannel") {return false}
+        }
+        if starts(line,"a=candidate") {
+            candidates+=1
+            if !starts(line,"a=candidate:") || !candidate(line[12..],local) {return false}
+        }
+        if starts(line,"a=end-of-candidates") {
+            done+=1
+            if line.len()!=19 {return false}
+        }
+        if starts(line,"a=ice-ufrag") {
+            users+=1
+            if !starts(line,"a=ice-ufrag:") || line.len()<16 || line.len()>268 {return false}
+        }
+        if starts(line,"a=ice-pwd") {
+            passwords+=1
+            if !starts(line,"a=ice-pwd:") || line.len()<32 || line.len()>266 {return false}
+        }
+        if starts(line,"a=fingerprint:sha-256 ") {
+            prints+=1
+            if !digest_text(line[22..]) {return false}
+        }
+        if starts(line,"a=setup") {
+            setups+=1
+            if offer && !same(line,"a=setup:actpass") {return false}
+            if !offer && !same(line,"a=setup:active") && !same(line,"a=setup:passive") {return false}
+        }
+    }
+    sections==1 && candidates>=1 && candidates<=32 && done==1 && users==1 && passwords==1 && prints==1 && setups==1
+}
+
+fn ends(line:[u8], suffix:str) -> bool {
+    let p=std.bytes.of_str(suffix)
+    line.len()>=p.len() && std.bytes.eq(line[line.len()-p.len()..],p)
+}
+
+fn hex_digit(c:u8) -> bool { c>=48 && c<=57 || c>=65 && c<=70 || c>=97 && c<=102 }
+
+fn digest_text(s:[u8]) -> bool {
+    if s.len()!=95 {return false}
+    for i in 0..95u64 {
+        if i%3==2 {
+            if s[i]!=58 {return false}
+        } else if !hex_digit(s[i]) {return false}
+    }
+    true
+}
+
+// Digits without a leading zero. Zero means invalid.
+fn decimal(s:[u8], max:u64) -> u64 {
+    if s.len()==0 || s.len()>10 || s[0]==48 {return 0}
+    let n=0u64
+    for i in 0..s.len() {
+        if s[i]<48 || s[i]>57 {return 0}
+        n=n*10+s[i].to_u64()-48
+    }
+    if n>max {return 0}
+    n
+}
+
+// foundation 1 udp priority address port typ host
+// Exactly eight fields. Relayed, mapped and TCP candidates and names are refused.
+fn candidate(s:[u8], local:bool) -> bool {
+    let field=0u64
+    let at=0u64
+    while at<=s.len() {
+        let end=std.bytes.find_byte(s,at,s.len(),32)
+        let v=s[at..end]
+        let ok=match field {
+            0 => v.len()>0 && v.len()<=32,
+            1 => same(v,"1"),
+            2 => same(v,"udp") || same(v,"UDP"),
+            3 => decimal(v,2147483647)>0,
+            4 => ipv4(v,local) || ipv6(v,local),
+            5 => decimal(v,65535)>0,
+            6 => same(v,"typ"),
+            7 => same(v,"host"),
+            _ => false
+        }
+        if !ok {return false}
+        field+=1
+        at=end+1
+    }
+    field==8
+}
+
+fn ipv4(s:[u8], local:bool) -> bool {
+    let parts=0u64
+    let first=0u64
+    let at=0u64
+    while at<=s.len() {
+        let end=std.bytes.find_byte(s,at,s.len(),46)
+        let v=s[at..end]
+        let n=decimal(v,255)
+        if n==0 && !same(v,"0") {return false}
+        if parts==0 {first=n}
+        parts+=1
+        at=end+1
+    }
+    parts==4 && first>=1 && first<=223 && (first!=127 || local)
+}
+
+// Global (2000::/3) and unique local (fc00::/7) addresses. This leaves out
+// loopback, link-local, multicast and every form that embeds an IPv4 address.
+fn ipv6(s:[u8], local:bool) -> bool {
+    if local && same(s,"::1") {return true}
+    let groups=0u64
+    let first=0u64
+    let gap=false
+    let at=0u64
+    while at<s.len() {
+        let start=at
+        let n=0u64
+        while at<s.len() && hex_digit(s[at]) && at-start<4 {
+            let c=s[at].to_u64()
+            n=n*16+if c<58 {c-48} else {c%32+9}
+            at+=1
+        }
+        if at==start {return false}
+        if groups==0 {first=n}
+        groups+=1
+        if at==s.len() {break}
+        if s[at]!=58 {return false}
+        at+=1
+        if at==s.len() {return false}
+        if s[at]==58 {
+            if gap {return false}
+            gap=true
+            at+=1
+        }
+    }
+    let whole=if gap {groups<=7} else {groups==8}
+    whole && (first>=8192 && first<=16383 || first>=64512 && first<=65023)
+}
+
+test "an offer waits, is answered once and authenticates" {
+    let s=[0u8;18]
+    assert trial(mut s,0,0,0)==0
+    assert trial(mut s,3,0,0)==0
+    assert trial(mut s,1,0,0)==0
+    assert trial(mut s,1,0,601)==0
+    assert trial(mut s,1,0,600)==1
+    assert trial(mut s,1,1,600)==0
+    assert trial(mut s,2,1,600)==0
+    assert trial(mut s,4,1,1)==0
+    assert trial(mut s,5,1,1)==0
+    assert trial(mut s,3,1,2)==0
+    assert trial(mut s,3,1,1)==1
+    assert trial(mut s,3,2,1)==0
+    assert trial(mut s,0,2,0)==2
+    assert trial(mut s,5,2,1)==0
+    assert trial(mut s,4,599999,1)==1
+    assert trial(mut s,4,599999,1)==0
+    assert trial(mut s,5,629998,1)==1
+    assert trial(mut s,0,std.u64.MAX,0)==4
+    assert trial(mut s,5,629998,1)==0
+}
+test "an answer goes straight to checking and never accepts a file" {
+    let s=[0u8;18]
+    assert trial(mut s,2,0,10)==1
+    assert trial(mut s,3,1,1)==1
+    assert trial(mut s,0,1,0)==3
+    assert trial(mut s,4,1,1)==0
+    assert trial(mut s,0,9999,0)==3
+    assert trial(mut s,5,10000,1)==0
+    assert trial(mut s,0,10000,0)==5
+}
+test "deadlines and stale tickets" {
+    let s=[0u8;18]
+    assert trial(mut s,1,0,600)==1
+    assert trial(mut s,3,1,1)==1
+    assert trial(mut s,4,600000,1)==0
+    assert trial(mut s,0,0,0)==5
+    assert trial(mut s,6,0,0)==0
+    assert trial(mut s,1,600000,600)==2
+    assert trial(mut s,3,600001,1)==0
+    assert trial(mut s,3,600001,2)==1
+    assert trial(mut s,4,600002,2)==1
+    assert trial(mut s,0,630001,0)==3
+    assert trial(mut s,0,630002,0)==5
+    assert trial(mut s,1,630003,600)==3
+    assert trial(mut s,6,630004,0)==1
+    assert trial(mut s,3,630005,3)==0
+    assert trial(mut s,1,std.u64.MAX,600)==0
+    s[16]=6
+    assert trial(mut s,1,0,600)==0
+}
+test "invitation freshness" {
+    assert fresh(100,100,700)==0
+    assert fresh(699,100,700)==0
+    assert fresh(700,100,700)==1
+    assert fresh(100,220,700)==0
+    assert fresh(100,221,700)==2
+    assert fresh(100,100,701)==3
+    assert fresh(100,100,100)==3
+    assert fresh(100,std.u64.MAX,0)==3
+}
+test "one of two simultaneous offers survives" {
+    let a=[97u8;64]
+    let b=[97u8;64]
+    b[63]=98
+    assert glare(a,b)==1
+    assert glare(b,a)==2
+    assert glare(a,a)==0
+    assert glare(a,b[..63])==0
+}
+test "candidate addresses" {
+    assert ipv4("192.0.2.1",false)
+    assert ipv4("10.0.0.0",false)
+    assert !ipv4("127.0.0.1",false)
+    assert ipv4("127.0.0.1",true)
+    for x in ["0.0.0.0","224.0.0.1","255.255.255.255","256.1.1.1","1.2.3","1.2.3.4.5","1..2.3","01.2.3.4","1.2.3.4 ",""] {
+        assert !ipv4(x,true)
+    }
+    for x in ["2001:db8::1","2001:DB8::","fd00:0:0:1:2:3:4:5","2001:1:2:3:4:5::7"] {
+        assert ipv6(x,false)
+    }
+    assert ipv6("::1",true)
+    for x in ["::1","::","fe80::1","ff02::1","::ffff:7f00:1","0:0:0:0:0:0:0:1","2001:db8","2001:1:2:3:4:5:6:7:8","2001::1::2","2001:::1","2001:db8:","2001:12345::1","2001:db8::1%eth0","2001:db8::127.0.0.1",":2001::1",""] {
+        assert !ipv6(x,false)
+    }
+}
+test "claims are strict and canonical" {
+    let sdp="v=0\\r\\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\\r\\na=candidate:1 1 udp 9 192.0.2.1 9 typ host\\r\\na=end-of-candidates\\r\\na=ice-ufrag:abcd\\r\\na=ice-pwd:0123456789012345678901\\r\\na=fingerprint:sha-256 00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF\\r\\na=setup:actpass\\r\\n"
+    let a="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let b="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    let out=[0u8;2000]
+    let good="{\"role\":\"offer\",\"sid\":\"$a\",\"sender\":\"$a$a\",\"recipient\":\"$b$b\",\"offer\":\"\",\"issued\":1,\"expires\":2,\"sdp\":\"$sdp\"}"
+    assert claims(0,good,mut out)==good.len()
+    assert std.bytes.eq(out[..good.len()],good)
+    assert claims(0,good,mut out[..100])==0
+    assert claims(0,good.replace("\"offer\",\"sid","\"answer\",\"sid"),mut out)==0
+    assert claims(0,good.replace("$b$b","$a$a"),mut out)==0
+    assert claims(0,good.replace("typ host","typ relay"),mut out)==0
+    assert claims(0,good.replace("192.0.2.1","127.0.0.1"),mut out)==0
+    assert claims(1,good.replace("192.0.2.1","127.0.0.1"),mut out)==good.len()
+    assert claims(0,good.replace("\\r\\na=setup","\\na=setup"),mut out)==0
+    assert claims(0,good.replace("\"issued\":1,",""),mut out)==0
+    assert claims(0,"{}",mut out)==0
+}
