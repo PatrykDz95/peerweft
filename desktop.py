@@ -1,0 +1,736 @@
+import asyncio
+import ctypes
+import json
+import math
+import os
+import socket
+import sys
+import threading
+import time
+from pathlib import Path
+
+from PySide6.QtCore import (
+    QLockFile,
+    QPointF,
+    QRectF,
+    QStandardPaths,
+    Qt,
+    QTimer,
+    QUrl,
+    Signal,
+)
+from PySide6.QtGui import (
+    QColor,
+    QDesktopServices,
+    QFont,
+    QFontMetrics,
+    QIcon,
+    QPainter,
+    QPen,
+    QPixmap,
+)
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QFileDialog,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QMessageBox,
+    QPushButton,
+    QSystemTrayIcon,
+    QVBoxLayout,
+    QWidget,
+)
+
+from extras import Backup, Outbox, battery, nearby
+from node import Node, addresses, bg, label
+from wire import core
+
+STYLE = """
+QWidget{background:#10141d;color:#eef3fc;font:14px 'Inter','Segoe UI','DejaVu Sans'}
+QLabel#brand{font-size:23px;font-weight:700}
+QLabel#title{font-size:26px;font-weight:700}
+QLabel#muted{color:#a7b6cc;font-size:13px}
+QLabel#status{color:#70e1c4;font-weight:600}
+QPushButton,QLineEdit{border:1px solid #343e51;border-radius:9px;padding:10px 14px;background:#1a2130}
+QPushButton:hover{background:#293446;border-color:#63768d}
+QPushButton#primary{background:#82ebce;color:#0a2521;font-weight:700}
+QPushButton#primary:hover{background:#acffe0}
+QPushButton:disabled{color:#758196;background:#1b2230}
+QListWidget{outline:0;background:#161c28;border-radius:13px;border:1px solid #283142;padding:6px}
+QListWidget::item{border-radius:8px;padding:12px}
+QListWidget::item:selected{background:#23413f;color:#90f7d8}
+QMenu::item{padding:10px}
+QMenu::item:selected{background:#25413f}
+"""
+
+
+def txt(t, kind="muted"):
+    w = QLabel(t)
+    w.setObjectName(kind)
+    w.setTextFormat(Qt.PlainText)
+    w.setWordWrap(True)
+    return w
+
+
+def button(text, slot, primary=False):
+    b = QPushButton(text)
+    b.clicked.connect(lambda: slot())
+    if primary:
+        b.setObjectName("primary")
+    return b
+
+
+def row(parent, *items):
+    layout = QHBoxLayout()
+    layout.setSpacing(9)
+    for x in items:
+        if x is None:
+            layout.addStretch()
+        else:
+            layout.addWidget(x)
+    parent.addLayout(layout)
+    return layout
+
+
+class Map(QWidget):
+    def __init__(self, owner):
+        super().__init__()
+        self.ui = owner
+        self.setMinimumSize(450, 335)
+        self.setAcceptDrops(True)
+        self.setMouseTracking(True)
+        self.points = {}
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.update)
+        self.timer.start(40)
+        self.setToolTip("Wybierz urządzenie lub przeciągnij na nie plik")
+
+    def hit(self, point):
+        scale = min(self.width() / 650, self.height() / 355, 1.56)
+        return next(
+            (
+                k
+                for k, p in self.points.items()
+                if abs(p.x() - point.x()) <= 68 * scale
+                and abs(p.y() - point.y()) <= 50 * scale
+            ),
+            None,
+        )
+
+    def mousePressEvent(self, e):
+        k = self.hit(e.position())
+        if k:
+            self.ui.select(k)
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        k = self.hit(e.position())
+        if k:
+            self.ui.files(
+                k, [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+            )
+            e.acceptProposedAction()
+
+    def expand(self):
+        if not hasattr(self, "big"):
+            self.big = Map(self.ui)
+            self.big.setWindowTitle("Peerweft  •  Mapa połączeń")
+            self.big.resize(1060, 640)
+        self.big.show()
+        self.big.raise_()
+
+    def mouseMoveEvent(self, e):
+        self.setCursor(
+            Qt.PointingHandCursor if self.hit(e.position()) else Qt.ArrowCursor
+        )
+
+    def snapshot(self):
+        scale = min(self.width() / 650, self.height() / 355, 1.56)
+        width, height = round(self.width() / scale), round(self.height() / scale)
+        n = self.ui.n
+        peers = n.peers.copy()
+        keys = list(peers)
+        selected = self.ui.key()
+        page = keys.index(selected) // 6 if selected in keys else 0
+        visible = keys[page * 6 : page * 6 + 6]
+        self.points = {}
+        jobs = {
+            key: (name, pos, total) for name, pos, total, key in n.jobs.copy().values()
+        }
+        font = QFont("sans-serif")
+        font.setPixelSize(13)
+        font.setBold(True)
+        metrics = QFontMetrics(font)
+
+        def shorten(name):
+            return metrics.elidedText(name, Qt.ElideRight, 118)
+
+        devices = []
+        for i, k in enumerate(visible):
+            coord = core.pw_layout(len(visible), i)
+            self.points[k] = QPointF(
+                coord // 1000 * self.width() / 1000, coord % 1000 * self.height() / 1000
+            )
+            title, done, total = jobs.get(k, ("", 0, 0))
+            devices.append(
+                dict(
+                    name=shorten(peers[k]["name"]),
+                    status=self.ui.status(k),
+                    online=self.ui.state(k) == 1,
+                    selected=selected == k,
+                    direction=2 if title.startswith("↓") else int(bool(title)),
+                    done=done,
+                    total=total,
+                )
+            )
+        data = json.dumps(
+            dict(
+                width=width,
+                height=height,
+                tick=int(time.monotonic() * 1000),
+                local_name=shorten(n.name),
+                devices=devices,
+                page=page + 1,
+                pages=math.ceil(len(keys) / 6),
+            ),
+            ensure_ascii=False,
+        ).encode()
+        out = ctypes.create_string_buffer(65536)
+        length = core.pw_scene(data, len(data), out, len(out))
+        return out[:length]
+
+    def paintEvent(self, e):
+        svg = QSvgRenderer(self.snapshot())
+        p = QPainter(self)
+        if svg.isValid():
+            svg.render(p, QRectF(self.rect()))
+        else:
+            p.drawText(self.rect(), Qt.AlignCenter, "Brak podglądu mapy")
+        p.end()
+
+
+class Window(QWidget):
+    question = Signal(object)
+    notice = Signal(str)
+    copy = Signal(str)
+    scanned = Signal(object)
+
+    def __init__(self, path):
+        super().__init__()
+        self.setWindowTitle("Peerweft")
+        self.resize(1200, 855)
+        self.question.connect(self.confirm)
+        self.copy.connect(self.set_clip)
+        self.notice.connect(self.message)
+        self.scanned.connect(self.choose_ble)
+        self.n = Node(path, (path / "name").read_text(), self.ask)
+        self.n.clip = self.copy.emit
+        self.backup = Backup(self.n)
+        self.outbox = Outbox(self.n)
+        self.prev = None
+        self.until = 0
+        base = QVBoxLayout(self)
+        base.setContentsMargins(26, 22, 26, 20)
+        base.setSpacing(15)
+        self.count = txt("", "status")
+        self.pause = button("Wstrzymaj", self.toggle)
+        row(
+            base,
+            txt("◈  Peerweft", "brand"),
+            None,
+            self.count,
+            self.pause,
+            button("Ustawienia", self.settings),
+            button("＋  Połącz urządzenie", self.pair, True),
+        )
+        self.info = txt("")
+        self.info.setWordWrap(False)
+        self.info.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.reveal = button("Zezwól na parowanie", self.unlock)
+        row(base, self.info, None, self.reveal)
+        body = QHBoxLayout()
+        body.setSpacing(18)
+        base.addLayout(body, 5)
+        left = QVBoxLayout()
+        body.addLayout(left, 5)
+        row(
+            left,
+            txt("Moja sieć", "title"),
+            None,
+            button("Powiększ ↗", lambda: self.map.expand()),
+            button("Kolejka", self.queue),
+            button(
+                "Odebrane ↗",
+                lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.n.inbox))),
+            ),
+        )
+        self.map = Map(self)
+        left.addWidget(self.map, 5)
+        self.hint = txt("")
+        left.addWidget(self.hint)
+        right = QVBoxLayout()
+        body.addLayout(right, 3)
+        right.addWidget(txt("Urządzenia", "brand"))
+        self.list = QListWidget()
+        self.list.setMinimumHeight(90)
+        self.list.setMinimumWidth(365)
+        self.list.currentRowChanged.connect(self.detail)
+        right.addWidget(self.list, 1)
+        self.details = txt("")
+        right.addWidget(self.details)
+        self.transfer = button("Wyślij pliki", self.pick, True)
+        self.clip = button("Wyślij schowek", self.clipboard)
+        row(right, self.transfer, self.clip)
+        self.options = button("Dostęp i kopie", self.options_dialog)
+        self.ble = button("Bluetooth", self.bluetooth)
+        row(right, self.options, self.ble)
+        self.chat = QLineEdit()
+        self.chat.setPlaceholderText("Wiadomość do wybranego urządzenia")
+        self.chat.returnPressed.connect(self.say)
+        self.saybtn = button("Wyślij", self.say)
+        row(base, button("Kanały", self.channels), self.chat, self.saybtn)
+        self.activity = QListWidget()
+        self.activity.setWordWrap(True)
+        self.activity.setSelectionMode(QAbstractItemView.NoSelection)
+        self.activity.setMinimumHeight(98)
+        row(base, txt("Aktywność", "status"), None, txt("Historia zapisana lokalnie"))
+        base.addWidget(self.activity, 2)
+        self.footer = txt("")
+        base.addWidget(self.footer)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(700)
+        self.tray = None
+        self.refresh()
+        pix = QPixmap(48, 48)
+        pix.fill(Qt.transparent)
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setBrush(QColor("#14283a"))
+        p.setPen(QPen(QColor("#82ebce"), 5))
+        p.drawEllipse(4, 4, 40, 40)
+        p.drawLine(13, 24, 35, 24)
+        p.end()
+        self.setWindowIcon(QIcon(pix))
+        self.tray = None
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray = QSystemTrayIcon(self.windowIcon(), self)
+            m = QMenu(self)
+            for title, fn in [
+                ("Otwórz Peerweft", self.front),
+                ("Wyślij pliki", self.pick),
+                ("Wstrzymaj / wznów", self.toggle),
+                ("Zakończ", QApplication.quit),
+            ]:
+                m.addAction(title, fn)
+            self.tray.setContextMenu(m)
+            self.tray.activated.connect(lambda *_: self.front())
+            self.tray.show()
+
+    def set_clip(self, text):
+        QApplication.clipboard().setText(text)
+
+    def front(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def closeEvent(self, e):
+        if hasattr(self.map, "big"):
+            self.map.big.close()
+        if self.tray:
+            self.hide()
+            e.ignore()
+        else:
+            super().closeEvent(e)
+
+    def toggle(self):
+        self.n.paused = not self.n.paused
+        self.pause.setText("Wznów" if self.n.paused else "Wstrzymaj")
+        self.refresh()
+
+    def message(self, msg):
+        self.footer.setText(msg)
+        self.until = time.monotonic() + 7
+
+    def ask(self, text):
+        event = threading.Event()
+        req = [text, event, False]
+        self.question.emit(req)
+        return event.wait(80) and req[2]
+
+    def confirm(self, r):
+        self.front()
+        box = QMessageBox(self)
+        box.setTextFormat(Qt.PlainText)
+        box.setText(r[0])
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        box.button(QMessageBox.Yes).setText("Tak")
+        box.button(QMessageBox.No).setText("Nie")
+        box.setDefaultButton(QMessageBox.No)
+        QTimer.singleShot(75000, box.reject)
+        r[2] = box.exec() == QMessageBox.Yes
+        r[1].set()
+
+    def task(self, fn, msg="Gotowe"):
+        def work():
+            try:
+                result = fn()
+                self.notice.emit(msg if msg else str(result))
+            except Exception as e:
+                self.notice.emit("Błąd • " + str(e))
+
+        bg(work)
+
+    def key(self):
+        return (
+            self.list.currentItem().data(Qt.UserRole)
+            if self.list.currentItem()
+            else None
+        )
+
+    def select(self, k):
+        for i in range(self.list.count()):
+            if self.list.item(i).data(Qt.UserRole) == k:
+                self.list.setCurrentRow(i)
+
+    def state(self, k):
+        return (
+            core.pw_state(int(time.monotonic() - self.n.up[k][0]))
+            if k in self.n.up and not self.n.paused
+            else 0
+        )
+
+    def status(self, k):
+        return ("offline", str(self.n.up.get(k, (0, 0))[1]) + " ms", "brak odpowiedzi")[
+            self.state(k)
+        ]
+
+    def detail(self, *args):
+        k = self.key()
+        p = self.n.peers.get(k)
+        for b in (self.transfer, self.clip, self.options, self.saybtn, self.chat):
+            b.setEnabled(bool(p))
+        if not p:
+            self.details.setText(
+                "Na drugim komputerze zezwól na parowanie, a tutaj wybierz „Połącz urządzenie”."
+            )
+            return
+        services = self.n.up.get(k, (0, 0, {}))[2].get("services", [])
+        self.details.setText("ID  " + k[:16] + "   •   mTLS\n" + ", ".join(services))
+
+    def refresh(self):
+        n = self.n
+        now = time.monotonic()
+        left = max(0, int(n.until - now))
+        self.reveal.setText(
+            f"Zamknij parowanie  ·  {left} s" if left else "Zezwól na parowanie"
+        )
+        self.info.setText(
+            f"{n.name}   /   "
+            + (
+                "   ".join(f"{ip}:{n.pairport}" for ip in addresses())
+                if left
+                else "Parowanie zamknięte"
+            )
+        )
+        self.count.setText(
+            "Wstrzymano"
+            if n.paused
+            else f"●  {sum(self.state(k) == 1 for k in n.peers.copy())} online"
+        )
+        entries = [
+            (k, p["name"] + "    ·    " + self.status(k))
+            for k, p in n.peers.copy().items()
+        ]
+        if entries != self.prev:
+            self.prev = entries
+            old = self.key()
+            self.list.clear()
+            for k, text in entries:
+                item = QListWidgetItem(text)
+                item.setData(Qt.UserRole, k)
+                self.list.addItem(item)
+            if entries:
+                self.list.setCurrentRow(0)
+                self.select(old)
+        self.detail()
+        self.hint.setText(
+            "Przeciągnij plik na urządzenie na mapie."
+            if entries
+            else "Połącz pierwszy komputer, żeby przesłać pliki przez sieć lokalną."
+        )
+        history = n.history()
+        if history != getattr(self, "history", None):
+            if (
+                self.tray
+                and history
+                and hasattr(self, "history")
+                and not self.isVisible()
+            ):
+                self.tray.showMessage(
+                    "Peerweft", str(history[0][1]) + " · Nowa aktywność"
+                )
+            self.history = history
+            self.activity.clear()
+            for t, who, what in history:
+                self.activity.addItem(
+                    time.strftime("%d.%m  %H:%M", time.localtime(t))
+                    + "     "
+                    + who
+                    + "     "
+                    + what
+                )
+            if not history:
+                self.activity.addItem("Tutaj pojawią się wiadomości i transfery.")
+        if now > self.until:
+            self.footer.setText(
+                "   ".join(
+                    f"{name}   {pos * 100 / max(size, 1):.0f}%"
+                    for name, pos, size, _ in n.jobs.copy().values()
+                )
+                or f"LAN   /   W kolejce: {len(self.outbox.items())}   /   Wykryto: {len(n.near)}   /   Peerweft 0.3"
+            )
+
+    def unlock(self):
+        self.n.until = 0 if self.n.until > time.monotonic() else time.monotonic() + 120
+        self.refresh()
+
+    def pair(self):
+        nodes = [
+            f"{name}  •  {ip}:{self.n.invites[k]}"
+            for k, (name, ip, _) in self.n.near.copy().items()
+            if k in self.n.invites
+        ]
+        value, ok = QInputDialog.getItem(
+            self,
+            "Połącz urządzenie",
+            "Wybierz węzeł lub wpisz adres IPv4:port z drugiego ekranu",
+            nodes,
+            0,
+            True,
+        )
+        if ok:
+            try:
+                host, port = value.split("•")[-1].strip().rsplit(":", 1)
+                port = int(port)
+            except ValueError:
+                return self.message("Wpisz adres i port z drugiego urządzenia")
+            self.task(lambda: self.n.pair(host, port), "Połączono")
+
+    def files(self, k, paths):
+        if k and paths:
+            try:
+                self.outbox.add(k, paths)
+                self.message("Dodano do kolejki")
+            except Exception as e:
+                self.message(str(e))
+
+    def queue(self):
+        items = self.outbox.items()
+        if not items:
+            return self.message("Kolejka jest pusta")
+        names = [
+            str(i)
+            + "  ·  "
+            + Path(path).name
+            + "  →  "
+            + self.n.peers.get(k, {}).get("name", "?")
+            for i, k, path, *_ in items
+        ]
+        x, ok = QInputDialog.getItem(
+            self,
+            "Kolejka",
+            "Usuń z kolejki (trwający transfer może się zakończyć)",
+            names,
+            0,
+            False,
+        )
+        if ok:
+            self.outbox.remove(items[names.index(x)][0])
+
+    def pick(self):
+        if self.key():
+            self.files(
+                self.key(), QFileDialog.getOpenFileNames(self, "Wyślij pliki")[0]
+            )
+
+    def say(self):
+        k = self.key()
+        s = self.chat.text().strip()
+        if s and k:
+
+            def work():
+                self.n.call(k, "text", value=s)
+                self.n.log(self.n.peers[k]["name"], "↑ " + s)
+
+            self.chat.clear()
+            self.task(work)
+
+    def channels(self):
+        name, ok = QInputDialog.getText(
+            self,
+            "Kanały lokalne",
+            "Nazwa kanału (np. dom). Subskrypcje: " + ", ".join(self.n.topics),
+        )
+        if not ok or not name.strip():
+            return
+        name = name.strip()[:48]
+        if name in self.n.topics:
+            action, ok = QInputDialog.getItem(
+                self,
+                name,
+                "Wiadomości mogą przechodzić przez innych subskrybentów.",
+                ["Opublikuj", "Opuść kanał"],
+                0,
+                False,
+            )
+            if not ok:
+                return
+            if action == "Opublikuj":
+                text, ok = QInputDialog.getText(
+                    self, name, "Wiadomość dla uczestników kanału"
+                )
+                if ok and text:
+                    self.n.publish(name, text)
+                return
+        self.n.subscribe(name)
+        self.message("Subskrypcje: " + ", ".join(self.n.topics))
+
+    def clipboard(self):
+        k = self.key()
+        data = QApplication.clipboard().text()
+        if data and self.ask_local(
+            "Wysłać obecny tekst ze schowka do " + self.n.peers[k]["name"] + "?"
+        ):
+            self.task(lambda: self.n.call(k, "clip", value=data))
+
+    def ask_local(self, s):
+        return (
+            QMessageBox.question(
+                self, "Peerweft", s, QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+            )
+            == QMessageBox.Yes
+        )
+
+    def settings(self):
+        name, ok = QInputDialog.getText(
+            self,
+            "Ustawienia",
+            "Nazwa urządzenia po ponownym otwarciu",
+            text=self.n.name,
+        )
+        if ok and name.strip():
+            (self.n.path / "name").write_text(label(name))
+
+    def options_dialog(self):
+        k = self.key()
+        p = self.n.peers[k]
+        opts = [
+            "Wyłącz automatyczny odbiór" if p["auto"] else "Przyjmuj pliki bez pytania",
+            "Zatrzymaj kopie"
+            if k in self.backup.rules
+            else "Kopiuj folder co 15 s (bez podfolderów)",
+            "Odczytaj udostępniony poziom baterii BLE",
+            "Usuń zaufanie",
+        ]
+        v, ok = QInputDialog.getItem(self, p["name"], k, opts, 0, False)
+        if not ok:
+            return
+        i = opts.index(v)
+        if i == 0:
+            p["auto"] = not p["auto"]
+            self.n.save()
+        if i == 1:
+            if k in self.backup.rules:
+                self.backup.toggle(k)
+            else:
+                d = QFileDialog.getExistingDirectory(
+                    self, "Wysyłaj nowe i zmienione pliki"
+                )
+                if d:
+                    self.backup.toggle(k, d)
+        if i == 2:
+            self.task(
+                lambda: str(self.n.call(k, "feed", name="BLE")["value"]) + "%", None
+            )
+        if i == 3 and self.ask_local("Usunąć to urządzenie?"):
+            self.backup.toggle(k)
+            self.n.forget(k)
+
+    def bluetooth(self):
+        if "BLE" in self.n.feeds:
+            self.n.feeds.pop("BLE")
+            self.message("Zakończono udostępnianie")
+            return
+        if self.ask_local(
+            "Odczytać poziom baterii wybranego czujnika BLE i udostępnić wynik sparowanym urządzeniom?"
+        ):
+            self.message("Szukam czujników…")
+            self.task(
+                lambda: self.scanned.emit(asyncio.run(nearby())),
+                "Wyszukiwanie zakończone",
+            )
+
+    def choose_ble(self, devices):
+        if not devices:
+            return self.message("Nie znaleziono czujników")
+        names = [str(d) for d in devices]
+        s, ok = QInputDialog.getItem(
+            self, "Bluetooth", "Czujnik z usługą Battery Service", names, 0, False
+        )
+        if ok:
+
+            def work():
+                value = asyncio.run(battery(devices[names.index(s)]))
+                self.n.feeds["BLE"] = value
+                return (
+                    f"Udostępniono pomiar {value}%. Kliknij Bluetooth, aby zakończyć."
+                )
+
+            self.task(work, None)
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName("Peerweft")
+    app.setStyleSheet(STYLE)
+    path = Path(
+        os.environ.get(
+            "PEERWEFT_HOME",
+            QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation),
+        )
+    )
+    path.mkdir(0o700, parents=True, exist_ok=True)
+    lock = QLockFile(str(path / "active.lock"))
+    if not lock.tryLock(0):
+        QMessageBox.information(None, "Peerweft", "Ten profil jest już otwarty.")
+        return
+    if not (path / "name").exists():
+        name, ok = QInputDialog.getText(
+            None,
+            "Witaj w Peerweft",
+            "Jak nazwać ten komputer?",
+            text=socket.gethostname(),
+        )
+        if not ok:
+            return
+        (path / "name").write_text(label(name))
+    win = Window(path)
+    win.show()
+    app.exec()
+    win.n.close()
+
+
+if __name__ == "__main__":
+    main()

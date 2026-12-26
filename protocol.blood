@@ -1,0 +1,94 @@
+namespace peerweft
+
+// Wire schema shared by both directions. No unchecked peer JSON reaches the host.
+@derive(std.Json) struct Hello { name: str, pem: str, port: u64 }
+@derive(Copy, std.Json) struct Answer { ok: bool }
+@derive(std.Json) struct Failure { error: str }
+@derive(std.Json) struct Status { system: str, services: Vec<str> }
+@derive(std.Json) struct Names { names: Vec<str> }
+@derive(Copy, std.Json) struct Offset { offset: u64 }
+@derive(Copy, std.Json) struct Reading { value: u64 }
+@derive(std.Json) struct Call { op: str }
+@derive(std.Json) struct TextCall { op: str, value: str }
+@derive(std.Json) struct Feed { op: str, name: str }
+@derive(std.Json) struct Event { op: str, topic: str, text: str, hops: u64, eid: str }
+@derive(std.Json) struct Offer { op: str, name: str, size: u64, hash: str }
+
+fn hex_id(id: [u8], width: u64) -> bool {
+    if id.len() != width { return false }
+    for i in 0..width {
+        let c = id[i]
+        if (c < 48 || c > 57) && (c < 97 || c > 102) { return false }
+    }
+    true
+}
+
+fn control(kind: u8, src: [u8]) -> str fails { std.json.Bad } {
+    let c = std.json.Cursor.new(src)
+    if kind == 1 {
+        if c.get_field("ok")?.is_some() { return std.json.encode(std.json.decode_bytes<Answer>(src)?) }
+        let hello = std.json.decode_bytes<Hello>(src)?
+        if hello.port == 0 || hello.port > 65535 || hello.name.len() > 180 { return "" }
+        return std.json.encode(hello)
+    }
+    if kind == 3 {
+        let offer = std.json.decode_bytes<Offer>(src)?
+        if offer.op != "file" || offer.size > 1099511627776 || check_name(offer.name) == 0 || !hex_id(offer.hash,64) { return "" }
+        return std.json.encode(offer)
+    }
+    if kind == 2 {
+        let op = c.field("op")?.as_str()?
+        if op == "ping" || op == "topics" { return std.json.encode(std.json.decode_bytes<Call>(src)?) }
+        if op == "text" || op == "clip" { return std.json.encode(std.json.decode_bytes<TextCall>(src)?) }
+        if op == "feed" { return std.json.encode(std.json.decode_bytes<Feed>(src)?) }
+        if op == "event" {
+            let event = std.json.decode_bytes<Event>(src)?
+            if event.hops < 1 || event.hops > 5 || !hex_id(event.eid,32) || event.topic.len() == 0 || event.topic.len() > 192 { return "" }
+            return std.json.encode(event)
+        }
+    }
+    if kind == 6 {
+        if c.get_field("error")?.is_some() { return std.json.encode(std.json.decode_bytes<Failure>(src)?) }
+        if c.get_field("ok")?.is_some() { return std.json.encode(std.json.decode_bytes<Answer>(src)?) }
+        if c.get_field("offset")?.is_some() { return std.json.encode(std.json.decode_bytes<Offset>(src)?) }
+        if c.get_field("services")?.is_some() { return std.json.encode(std.json.decode_bytes<Status>(src)?) }
+        if c.get_field("names")?.is_some() { return std.json.encode(std.json.decode_bytes<Names>(src)?) }
+        if c.get_field("value")?.is_some() { return std.json.encode(std.json.decode_bytes<Reading>(src)?) }
+    }
+    ""
+}
+
+@export("pw_control")
+pub fn packet(kind: u8, src: [u8], mut dst: [u8]) -> u64 {
+    if src.len() == 0 || src.len() > limit(kind) || kind == 4 { return 0 }
+    let encoded = control(kind,src) ?? ""
+    let bytes = std.bytes.of_str(encoded)
+    if bytes.len() > dst.len() || bytes.len() > limit(kind) { return 0 }
+    for i in 0..bytes.len() { dst[i] = bytes[i] }
+    bytes.len()
+}
+
+fn reserved(s: [u8]) -> bool {
+    let n = 0u64
+    while n < s.len() && s[n] != 46 { n += 1 }
+    while n > 0 && s[n-1] == 32 { n -= 1 }
+    if n < 3 || n > 7 { return false }
+    if n == 3 {
+        return s.eq_ignore_ascii_case(0,n,"con") || s.eq_ignore_ascii_case(0,n,"nul") || s.eq_ignore_ascii_case(0,n,"aux") || s.eq_ignore_ascii_case(0,n,"prn")
+    }
+    if s.eq_ignore_ascii_case(0,n,"conin$") || s.eq_ignore_ascii_case(0,n,"conout$") { return true }
+    if !s.eq_ignore_ascii_case(0,3,"com") && !s.eq_ignore_ascii_case(0,3,"lpt") { return false }
+    if n == 4 { return s[3] >= 48 && s[3] <= 57 }
+    n == 5 && s[3] == 194 && (s[4] == 185 || s[4] == 178 || s[4] == 179)
+}
+
+test "typed packets" {
+    let out = [0u8; 100]
+    assert packet(2,"{\"op\":\"ping\"}",mut out) == 13
+    assert packet(2,"{\"op\":\"file\"}",mut out) == 0
+    assert packet(1,"{\"ok\":1}",mut out) == 0
+    assert packet(6,"{\"offset\":-1}",mut out) == 0
+    assert valid_name("NuL .zip") == 0
+    assert valid_name("com1.bin") == 0
+    assert valid_name("pamięć.txt") == 1
+}

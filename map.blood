@@ -1,0 +1,118 @@
+namespace peerweft
+
+// A self-contained, window-system independent drawing. Only text nodes
+// are dynamic strings. Network data cannot supply styles or SVG attributes.
+@derive(std.Json) struct Device {
+    name: str, status: str, online: bool, selected: bool,
+    direction: u64, done: u64, total: u64
+}
+@derive(std.Json) struct Scene {
+    width: u64, height: u64, tick: u64, local_name: str,
+    devices: Vec<Device>, page: u64, pages: u64
+}
+
+fn escaped(s: str) -> str {
+    s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
+}
+
+fn device_icon(mut out: std.bytes.Bytes, name: str) {
+    let n=std.text.lower(name)
+    if n.contains("rasp") || n.contains("pi ") {
+        out.push_str("<rect x='-28' y='-17' width='56' height='34' rx='5' fill='#17664f' stroke='#79dcad'/><rect x='-15' y='-7' width='16' height='16' rx='2' fill='#0b2132' stroke='#91aeab'/>")
+        for i in 0..13u64 {
+            out.push_str("<rect transform='translate(-22,-15)' x='${i*3}' width='2' height='4' fill='#ffc373'/>")
+        }
+        out.push_str("<path d='M15 -12h15v10H15z M15 1h15v10H15z M-17 12h8v7h-8z M-5 12h8v7h-8z' fill='#c4d2da'/><circle cx='-22' cy='8' r='2' fill='#fff4a8'/>")
+    } else if n.contains("laptop") || n.contains("book") {
+        out.push_str("<rect x='-25' y='-19' width='50' height='34' rx='4' fill='#101e31' stroke='#c4dcff'/><path d='M-22 -16h44v27h-44z' fill='#315a91'/><path d='M-22 11l16 -15l16 15z' fill='#609dce'/><path d='M-8 11l16 -21l14 14v7z' fill='#70d2c4'/><path d='M-25 14h50l7 6h-64z' fill='#bfd4ef'/>")
+    } else if n.contains("phone") || n.contains("telefon") {
+        out.push_str("<rect x='-12' y='-22' width='24' height='44' rx='5' fill='#31688c' stroke='#bddbe9'/><path d='M-5 -19h10 M-5 18h10' stroke='#101d31' stroke-width='2'/>")
+    } else if n.contains("nas") || n.contains("server") || n.contains("serwer") {
+        for j in 0..3u64 {
+            out.push_str("<g transform='translate(0,${j*13})'><rect x='-26' y='-18' width='52' height='11' rx='2' fill='#354969' stroke='#92abc4'/><circle cx='-19' cy='-12' r='2' fill='#75ffd7'/><path d='M4 -15v5 M8 -15v5 M12 -15v5 M16 -15v5 M20 -15v5' stroke='#0b1421' stroke-width='2'/></g>")
+        }
+    } else {
+        let lid=if n.contains("mac") { "#e5f1fc" } else { "#607c9a" }
+        out.push_str("<rect x='-26' y='-5' width='52' height='22' rx='6' fill='#40556f' stroke='#89a3be'/><rect x='-26' y='-16' width='52' height='24' rx='6' fill='$lid' stroke='#a6bfd8'/><path d='M-6 -4L0 -8L6 -4L0 0Z' fill='none' stroke='#89a4bf' stroke-width='1.5'/><path d='M-19 12h9 M-6 12h6' stroke='#0b1421' stroke-width='2'/><circle cx='18' cy='12' r='1.6' fill='#75ffd7'/>")
+    }
+}
+
+fn curve(a:u64,b:u64,c:u64,d:u64,t:u64) -> u64 {
+    let u=1000-t
+    (a*u*u*u+3*b*t*u*u+3*c*t*t*u+d*t*t*t)/1000000000
+}
+
+fn link(mut out:std.bytes.Bytes, dev:Device, tick:u64, cx:u64, cy:u64, x:u64, y:u64) {
+    let active=dev.direction!=0
+    let color=if active {"#78f6d2"} else if dev.online {"#769bc8"} else {"#58657d"}
+    let dash=if dev.online {""} else {"stroke-dasharray='6 5'"}
+    let a=(cx*45+x*55)/100
+    let b=(cx*55+x*45)/100
+    let line="M$cx $cy C$a $cy $b $y $x $y"
+    if active { out.push_str("<path d='$line' stroke='#22545b' stroke-width='6' fill='none'/>") }
+    out.push_str("<path d='$line' $dash stroke='$color' stroke-width='1.6' fill='none'/>")
+    if !dev.online {return}
+    let dots=if active {3u64} else {1u64}
+    for i in 0..dots {
+        let t=phase_at(tick%8000+i*530,if dev.direction==2 {1} else {0},if active {1} else {0})
+        let px=curve(cx,a,b,x,t)
+        let py=curve(cy,cy,y,y,t)
+        out.push_str("<circle cx='$px' cy='$py' r='8' fill='$color' opacity='.18'/><circle cx='$px' cy='$py' r='3' fill='$color'/>")
+    }
+}
+
+fn card(mut out:std.bytes.Bytes, dev:Device, local:bool, x:u64, y:u64) {
+    let active=dev.direction!=0
+    let color=if local || active {"#79efce"} else if dev.online {"#9ccfff"} else {"#8599b0"}
+    let edge=if dev.selected || local || active {color} else {"#354e6b"}
+    let bg=if local {"#142e37"} else {"#162438"}
+    let led=if dev.online {"#75f3c3"} else {"#8393a8"}
+    out.push_str("<g transform='translate($x,$y)'><rect x='-68' y='-50' width='136' height='100' rx='15' fill='$bg' stroke='$edge'/><circle cx='54' cy='-36' r='3.4' fill='$led'/><g transform='translate(0,-18)'>")
+    device_icon(mut out,dev.name)
+    out.push_str("</g><text y='20' font-size='13' font-weight='bold' fill='#f1f7ff'>${escaped(dev.name)}</text>")
+    let status=escaped(dev.status)
+    if active && dev.total>0 && dev.done<=dev.total && dev.total<=1099511627776 {
+        let pct=dev.done*100/dev.total
+        let arrow=if dev.direction==2 {"↓"} else {"↑"}
+        status="$arrow $pct%  ·  $status"
+        out.push_str("<rect x='-50' y='44' width='100' height='2' fill='#2e465d'/><rect x='-50' y='44' width='$pct' height='2' fill='$color'/>")
+    }
+    out.push_str("<text y='37' font-size='11' fill='$color'>$status</text></g>")
+}
+
+@export("pw_scene")
+pub fn render_scene(src:[u8],mut dst:[u8]) -> u64 {
+    let scene=std.json.decode_bytes<Scene>(src) ?? Scene {width:0,height:0,tick:0,local_name:"",devices:[],page:0,pages:0}
+    let w=scene.width
+    let h=scene.height
+    let count=scene.devices.len()
+    if w<650 || h<355 || w>16384 || h>16384 || count>6 {return 0}
+    let cx=w/2
+    let cy=h/2
+    let out=std.bytes.Bytes.with_capacity(16384)
+    out.push_str("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 $w $h' width='$w' height='$h' font-family='sans-serif' text-anchor='middle'><defs><radialGradient id='sky'><stop offset='0' stop-color='#1a3b50'/><stop offset='1' stop-color='#101a2b'/></radialGradient></defs><rect width='$w' height='$h' rx='16' fill='url(#sky)'/>")
+    for i in 0..4u64 {
+        out.push_str("<circle cx='$cx' cy='$cy' r='${76+51*i}' fill='none' stroke='#244359'/>")
+    }
+    for i in 0..count {
+        let xy=placement(count,i)
+        link(mut out,scene.devices[i],scene.tick,cx,cy,xy/1000*w/1000,xy%1000*h/1000)
+    }
+    let here=Device {name:scene.local_name.clone(),status:"Ten komputer",online:true,selected:false,direction:0,done:0,total:0}
+    card(mut out,here,true,cx,cy)
+    for i in 0..count {
+        let xy=placement(count,i)
+        card(mut out,scene.devices[i],false,xy/1000*w/1000,xy%1000*h/1000)
+    }
+    if scene.pages>1 {out.push_str("<text x='$cx' y='${h-10}' fill='#92b6d4' font-size='12'>${scene.page} / ${scene.pages}</text>")}
+    out.push_str("</svg>")
+    if out.len()>dst.len() {return 0}
+    for i in 0..out.len() {dst[i]=out.byte(i)}
+    out.len()
+}
+
+test "text stays literal and curve endpoints match" {
+    assert escaped("<ab&>")=="&lt;ab&amp;&gt;"
+    assert curve(120,250,450,700,0)==120
+    assert curve(120,250,450,700,1000)==700
+}

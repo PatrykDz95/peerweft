@@ -1,0 +1,168 @@
+import json
+import time
+from enum import IntEnum
+from pathlib import Path
+
+from node import bg
+from wire import core
+
+
+class Backup:
+    """One-way, non-destructive copies. A watch is opt-in per paired device."""
+
+    def __init__(self, node):
+        self.n = node
+        self.db = node.path / "backup.json"
+        self.rules = json.loads(self.db.read_text()) if self.db.exists() else {}
+        bg(self.run)
+
+    def toggle(self, k, path=None):
+        with self.n.lock:
+            if path:
+                self.rules[k] = {"dir": str(path), "sent": {}}
+            else:
+                self.rules.pop(k, None)
+            self.save()
+
+    def save(self):
+        tmp = self.db.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.rules))
+        tmp.replace(self.db)
+
+    def once(self, k, rule):
+        for f in Path(rule["dir"]).iterdir():
+            if self.rules.get(k) is not rule or self.n.paused:
+                return
+            if f.is_symlink() or f.name.startswith(".") or not f.is_file():
+                continue
+            stat = f.stat()
+            stamp = [stat.st_size, stat.st_mtime_ns]
+            previous = rule["sent"].get(f.name)
+            age = max(0, (time.time_ns() - stat.st_mtime_ns) // 1000000)
+            if not core.pw_copy(
+                *stamp, *(previous or [0, 0]), int(previous is not None), age
+            ):
+                continue
+            self.n.push(k, f)
+            with self.n.lock:
+                rule["sent"][f.name] = stamp
+                self.save()
+
+    def run(self):
+        while not self.n.closed.wait(15):
+            for k, rule in self.rules.copy().items():
+                if k not in self.n.peers or k not in self.n.up:
+                    continue
+                try:
+                    self.once(k, rule)
+                except Exception as e:
+                    self.n.log("Kopie", e)
+
+
+async def nearby():
+    from bleak import BleakScanner
+
+    return await BleakScanner.discover(timeout=5)
+
+
+async def battery(device):
+    from bleak import BleakClient
+
+    async with BleakClient(device) as client:
+        value = await client.read_gatt_char("00002a19-0000-1000-8000-00805f9b34fb")
+        return int(value[0])
+
+
+class Decision(IntEnum):
+    WAIT = 1
+    FORGET = 2
+    INVALID = 3
+    SEND = 4
+
+
+class Outbox:
+    """Persistent FIFO of explicitly queued local files with automatic resume."""
+
+    def __init__(self, node):
+        self.n = node
+        self.retries = {}
+        with node.lock, node.db:
+            node.db.execute(
+                "create table if not exists queue(id integer primary key, peer, path, size, stamp, state)"
+            )
+        bg(self.run)
+
+    def add(self, k, paths):
+        with self.n.lock, self.n.db:
+            for path in paths:
+                f = Path(path)
+                if f.is_symlink() or not f.is_file():
+                    raise ValueError("Wybierz zwykłe pliki")
+                st = f.stat()
+                self.n.db.execute(
+                    "insert into queue(peer,path,size,stamp,state) values(?,?,?,?,?)",
+                    (k, str(f), st.st_size, st.st_mtime_ns, "ready"),
+                )
+
+    def items(self):
+        with self.n.lock:
+            return self.n.db.execute("select * from queue order by id").fetchall()
+
+    def remove(self, i):
+        self.retries.pop(i, None)
+        with self.n.lock, self.n.db:
+            self.n.db.execute("delete from queue where id=?", (i,))
+
+    def once(self, scheduled=False):
+        for i, k, path, size, stamp, state in self.items():
+            attempts, due = self.retries.get(i, (0, 0))
+            try:
+                f = Path(path)
+                valid = False
+                if f.is_file() and not f.is_symlink():
+                    st = f.stat()
+                    valid = (st.st_size, st.st_mtime_ns) == (size, stamp)
+                with self.n.lock:
+                    if not self.n.db.execute(
+                        "select 1 from queue where id=? and peer=? and path=? and stamp=?",
+                        (i, k, path, stamp),
+                    ).fetchone():
+                        continue
+                    decision = Decision(
+                        core.pw_queue(
+                            int(
+                                self.n.paused
+                                or self.n.closed.is_set()
+                                or state != "ready"
+                            ),
+                            int(k in self.n.peers),
+                            time.monotonic_ns() // 1000000,
+                            due if scheduled else 0,
+                            int(valid),
+                        )
+                    )
+                if decision == Decision.WAIT:
+                    continue
+                if decision == Decision.FORGET:
+                    self.remove(i)
+                    continue
+                if decision == Decision.INVALID:
+                    raise ValueError("Plik źródłowy uległ zmianie")
+                self.n.push(k, f)
+                self.remove(i)
+            except (OSError, EOFError):
+                self.retries[i] = (
+                    attempts + 1,
+                    time.monotonic_ns() // 1000000
+                    + 1000 * core.pw_backoff(attempts + 1),
+                )
+                continue
+            except Exception as e:
+                if self.n.paused:
+                    return
+                self.n.log("Kolejka", str(e))
+                self.remove(i)
+
+    def run(self):
+        while not self.n.closed.wait(2):
+            self.once(scheduled=True)

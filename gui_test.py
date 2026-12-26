@@ -1,0 +1,64 @@
+"""Exercise actual Qt windows and mTLS with a throwaway isolated profile."""
+
+import os
+
+os.environ["PW_LOOP"] = "1"
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+import tempfile
+import time
+from pathlib import Path
+
+from desktop import STYLE, QApplication, Window
+from node import Node
+
+
+def wait(predicate):
+    for _ in range(500):
+        app.processEvents()
+        if predicate():
+            return
+        time.sleep(0.025)
+    raise RuntimeError("Timeout")
+
+
+with tempfile.TemporaryDirectory() as d:
+    app = QApplication([])
+    app.setStyleSheet(STYLE)
+    path = Path(d)
+    (path / "name").write_text("Mac mini")
+    w = Window(path)
+    w.show()
+    w.n.ask = lambda _: True
+    peers = [
+        Node(path / str(i), name, lambda q: True, "127.0.0.1")
+        for i, name in enumerate(["Mini PC", "Raspberry Pi", "Laptop"])
+    ]
+    try:
+        wait(lambda: all(p.uid in w.n.near for p in peers))
+        for p in peers:
+            p.until = time.monotonic() + 15
+            w.n.pair("127.0.0.1", w.n.invites[p.uid])
+            wait(lambda: w.n.uid in p.peers)
+            w.n.ping(p.uid)
+        w.refresh()
+        w.select(peers[0].uid)
+        w.chat.setText("Test połączenia")
+        w.saybtn.click()
+        wait(lambda: "Test połączenia" in peers[0].history()[0][2])
+        f = path / "ORION-R4.stl"
+        f.write_bytes(os.urandom(600000))
+        w.files(w.key(), [f])
+        wait(lambda: (peers[0].inbox / f.name).exists())
+        assert (peers[0].inbox / f.name).read_bytes() == f.read_bytes()
+        w.pause.click()
+        assert w.n.paused
+        w.pause.click()
+        assert not w.n.paused
+        w.refresh()
+        app.processEvents()
+        w.grab().save("/tmp/gui.png")
+        print("GUI OK")
+    finally:
+        w.n.close()
+        for p in peers:
+            p.close()

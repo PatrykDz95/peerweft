@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../Resources"
+exec ./python/bin/python3 -EsB launch.py

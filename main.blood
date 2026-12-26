@@ -1,0 +1,154 @@
+namespace peerweft
+
+fn limit(kind: u8) -> u64 {
+    match kind {
+        1 => 8192,
+        2 => 65536,
+        3 => 4096,
+        4 => 262144,
+        5 => 1024,
+        6 => 65536,
+        _ => 0
+    }
+}
+
+@export("pw_frame")
+pub fn frame(kind: u8, size: u64, mut out: [u8]) -> u64 {
+    if out.len() != 8 || size == 0 || size > limit(kind) { return 0 }
+    out[0] = 80
+    out[1] = 87
+    out[2] = 1
+    out[3] = kind
+    out[4] = 0
+    out[5] = (size / 65536).to_u8()
+    out[6] = ((size / 256) % 256).to_u8()
+    out[7] = (size % 256).to_u8()
+    1
+}
+
+@export("pw_size")
+pub fn size_of_frame(h: [u8]) -> u64 {
+    if h.len() != 8 || h[0] != 80 || h[1] != 87 || h[2] != 1 || h[4] != 0 { return 0 }
+    let size = (h[5].to_u64()) * 65536 + (h[6].to_u64()) * 256 + (h[7].to_u64())
+    if size > limit(h[3]) { return 0 }
+    size
+}
+
+test "frame roundtrip" {
+    let h = [0u8,0,0,0,0,0,0,0]
+    assert frame(4,262144,mut h) == 1
+    assert size_of_frame(h) == 262144
+    assert frame(1,9000,mut h) == 0
+}
+
+// Phases: 0 initial, 1 paired idle, 2 receiving chunks, 3 waiting for final receipt.
+// Kinds: 1 pairing, 2 RPC, 3 offer, 4 binary data, 5 receipt, 6 result.
+@export("pw_allowed")
+pub fn allowed(phase: u8, kind: u8) -> u8 {
+    if phase == 0 && kind == 1 { return 1 }
+    if phase == 1 && (kind == 2 || kind == 3) { return 1 }
+    if phase == 2 && kind == 4 { return 1 }
+    if phase == 3 && kind == 5 { return 1 }
+    if phase == 4 && kind == 6 { return 1 }
+    0
+}
+
+@export("pw_chunk")
+pub fn chunk(total: u64, offset: u64) -> u64 { next_chunk(total,offset) }
+fn next_chunk(total: u64, offset: u64) -> u64 {
+    if offset >= total { return 0 }
+    let remain = total - offset
+    if remain > limit(4) { return limit(4) }
+    remain
+}
+
+// 0 offline, 1 online, 2 stale
+@export("pw_state")
+pub fn state(age: u64) -> u8 {
+    if age < 12 { return 1 }
+    if age < 30 { return 2 }
+    0
+}
+
+@export("pw_name")
+pub fn valid_name(s: [u8]) -> u8 { check_name(s) }
+
+fn check_name(s: [u8]) -> u8 {
+    if reserved(s) { return 0 }
+    if s.len() == 0 || s.len() > 200 || s[0] == 46 || s[s.len()-1] == 32 || s[s.len()-1] == 46 { return 0 }
+    for i in 0..s.len() {
+        let c = s[i]
+        if c < 32 || c == 127 || c == 47 || c == 92 || c == 58 || c == 42 || c == 63 || c == 34 || c == 60 || c == 62 || c == 124 { return 0 }
+    }
+    1
+}
+
+test "limits" {
+    assert chunk(500000, 0) == 262144
+    assert chunk(500000, 499999) == 1
+    assert chunk(10, 11) == 0
+    assert allowed(0, 3) == 0
+    assert allowed(2, 4) == 1
+    assert valid_name("../file") == 0
+    assert valid_name("model.stl") == 1
+    assert state(12) == 2
+}
+
+// File flow control: admission requires an explicit grant, a trusted session,
+// and enough free space for the outstanding part of this transfer.
+@export("pw_admit")
+pub fn admit(total: u64, offset: u64, free: u64, trusted: u8, grant: u8) -> u8 {
+    if trusted != 1 || grant != 1 || offset > total { return 0 }
+    if total > 1099511627776 || total - offset > free { return 0 }
+    1
+}
+
+// Forwarding stops on duplicate, unsubscribed or exhausted events.
+// 0 reject, 1 deliver locally, 2..5 deliver and forward with one less hop.
+@export("pw_route")
+pub fn route(hops: u8, subscribed: u8, seen: u8) -> u8 {
+    if hops > 5 || subscribed != 1 || seen != 0 { return 0 }
+    hops
+}
+
+test "transfer admission and event boundaries" {
+    assert admit(100, 50, 50, 1, 1) == 1
+    assert admit(100, 50, 49, 1, 1) == 0
+    assert admit(100, 0, 100, 1, 0) == 0
+    assert admit(100, 0, 100, 0, 1) == 0
+    assert route(1,1,0) == 1
+    assert route(4,1,1) == 0
+    assert route(6,1,0) == 0
+}
+
+// Layout for one page of directly paired devices. Coordinates are fractions
+// of the canvas in thousandths. Odd counts keep the selected side centered.
+@export("pw_layout")
+pub fn layout(count: u64, index: u64) -> u64 { placement(count,index) }
+fn placement(count: u64, index: u64) -> u64 {
+    if count == 0 || count > 6 || index >= count { return 0 }
+    let right = index % 2 == 0
+    let x = if right { 805u64 } else { 195u64 }
+    let rows = if right { (count+1)/2 } else { count/2 }
+    let row = index/2
+    let y = if rows == 1 { 500u64 } else { 180u64 + row*640/(rows-1) }
+    x*1000+y
+}
+
+@export("pw_motion")
+pub fn motion(tick: u64, inbound: u8, active: u8) -> u64 { phase_at(tick,inbound,active) }
+fn phase_at(tick: u64, inbound: u8, active: u8) -> u64 {
+    let period = if active == 1 { 1600u64 } else { 5000u64 }
+    let t = (tick%period)*1000/period
+    if inbound == 1 { return 1000-t }
+    t
+}
+
+test "map placement and transfer direction" {
+    assert layout(3,0) == 805180
+    assert layout(3,1) == 195500
+    assert layout(3,2) == 805820
+    assert layout(0,0) == 0
+    assert motion(400,0,1) == 250
+    assert motion(400,1,1) == 750
+}

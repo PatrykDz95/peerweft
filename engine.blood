@@ -1,0 +1,204 @@
+namespace peerweft
+
+// All mutable records belong to one host session, never to the process.
+// A fixed layout works across the native and 32-bit WebAssembly ABIs.
+fn write64(mut buf: [u8], at: u64, x: u64) {
+    let v = x
+    for i in 0..8u64 {
+        buf[at+i] = (v%256).to_u8()
+        v /= 256
+    }
+}
+
+// Transfer commands: 1 begin(total, resume), 2 accepted(bytes), 3 commit(verified).
+// Result: 0 rejected, 1..262144 exact next size, 262145 verify, 262146 done.
+// A failed or completed transfer is terminal. A retry opens a new record.
+@export("pw_step")
+pub fn step(mut session: [u8], event: u8, a: u64, b: u64, trusted: u8) -> u64 {
+    if session.len() != 17 { return 0 }
+    let stage = session[16]
+    session[16] = 4
+    if trusted != 1 { return 0 }
+    let total = std.bytes.load_u64_le(session,0)
+    let pos = std.bytes.load_u64_le(session,8)
+    if stage == 0 && event == 1 {
+        if a > 1099511627776 || b > a { return 0 }
+        total = a
+        pos = b
+        write64(mut session,0,total)
+    } else if stage == 1 && event == 2 {
+        if a == 0 || a != next_chunk(total,pos) { return 0 }
+        pos += a
+    } else if stage == 2 && event == 3 && a == 1 && pos == total {
+        session[16] = 3
+        return 262146
+    } else { return 0 }
+    write64(mut session,8,pos)
+    if pos == total {
+        session[16] = 2
+        return 262145
+    }
+    session[16] = 1
+    next_chunk(total,pos)
+}
+
+// 2048 event ids, stored as 16 raw bytes per entry, with a circular write head.
+// Account for wraparound without evicting an entry when a duplicate arrives.
+@export("pw_event")
+pub fn accept_event(mut ring: [u8], id: [u8], hops: u64, subscribed: u8) -> u64 {
+    if ring.len() != 32784 || id.len() != 16 || hops < 1 || hops > 5 || subscribed != 1 { return 0 }
+    let size = std.bytes.load_u64_le(ring,0)
+    let head = std.bytes.load_u64_le(ring,8)
+    if size > 2048 || head >= 2048 { return 0 }
+    for i in 0..size {
+        let start = 16+i*16
+        if std.bytes.eq(ring[start..start+16],id) { return 0 }
+    }
+    for i in 0..16u64 { ring[16+head*16+i] = id[i] }
+    if size < 2048 { write64(mut ring,0,size+1) }
+    write64(mut ring,8,(head+1)%2048)
+    hops
+}
+
+// The discovery adapter passes packed IPv4 addresses with one prefix length
+// following each local address. Prefer the most specific actual interface.
+@export("pw_select")
+pub fn select_endpoint(candidates: [u8], networks: [u8]) -> u64 {
+    if candidates.len()%4 != 0 || networks.len()%5 != 0 { return 0 }
+    let best = 0u64
+    let score = 0u64
+    for i in 0..(candidates.len()/4) {
+        let a = candidates[i*4..i*4+4]
+        if a[0] == 0 || a[0] >= 224 { continue }
+        if best == 0 && a[0] != 127 { best = i+1 }
+        for j in 0..(networks.len()/5) {
+            let b = networks[j*5..j*5+5]
+            let prefix = b[4].to_u64()
+            if prefix == 0 || prefix > 32 || prefix <= score || (a[0]==127) != (b[0]==127) { continue }
+            let same = for bit in 0..prefix {
+                let idx = bit/8
+                let mask = 128u8 >> (bit%8).to_u8()
+                if (a[idx] & mask) != (b[idx] & mask) { break false }
+            }
+            else { true }
+            if same { best=i+1; score=prefix }
+        }
+    }
+    best
+}
+
+// mDNS announcements carry a 40-character instance label, a full node ID
+// and a decimal pairing port. The identity still needs mTLS verification.
+@export("pw_invite")
+pub fn invite(data: [u8]) -> u64 {
+    if data.len()<105 || data.len()>109 || !hex_id(data[..64],64) { return 0 }
+    if !std.bytes.eq(data[..40],data[64..104]) { return 0 }
+    let port=0u64
+    for i in 104..data.len() {
+        let b=data[i]
+        if b<48 || b>57 { return 0 }
+        port=port*10+b.to_u64()-48
+    }
+    if port>65535 { return 0 }
+    port
+}
+
+// Negative filesystem timestamps are compared as opaque u64 bit patterns.
+@export("pw_copy")
+pub fn copy_due(size:u64, stamp:u64, last_size:u64, last_stamp:u64, known:u8, age_ms:u64) -> u8 {
+    if age_ms<3000 || size>1099511627776 { return 0 }
+    if known==1 && size==last_size && stamp==last_stamp { return 0 }
+    1
+}
+
+// Outbox retry delay in seconds. Zero means no delay.
+@export("pw_backoff")
+pub fn backoff(attempt:u64) -> u64 { retry_interval(attempt) }
+fn retry_interval(attempt:u64) -> u64 {
+    if attempt==0 {return 0}
+    if attempt>=6 {return 60}
+    let delay=2u64
+    for _i in 1..attempt { delay *= 2 }
+    delay
+}
+
+test "transfer state and receipt" {
+    let s=[0u8;17]
+    assert step(mut s,1,600000,262144,1)==262144
+    assert step(mut s,2,262144,0,1)==75712
+    assert step(mut s,2,75712,0,1)==262145
+    assert step(mut s,3,1,0,1)==262146
+    assert step(mut s,3,1,0,1)==0
+}
+test "revocation and invalid length terminate the flow" {
+    let s=[0u8;17]
+    assert step(mut s,1,10,0,1)==10
+    assert step(mut s,2,9,0,1)==0
+    assert step(mut s,2,10,0,1)==0
+    let empty=[0u8;17]
+    assert step(mut empty,1,0,0,1)==262145
+    assert step(mut empty,3,1,0,0)==0
+}
+test "pick the actual subnet" {
+    assert select_endpoint([10u8,0,3,1,10,0,1,5],[10u8,0,1,2,24])==2
+    assert select_endpoint([127u8,0,0,1],[10u8,0,1,2,24])==0
+}
+test "queue and backup thresholds" {
+    assert backoff(5)==32
+    assert backoff(99)==60
+    assert copy_due(5,2,5,2,1,4000)==0
+    assert copy_due(5,3,5,2,1,2999)==0
+    assert copy_due(5,3,5,2,1,3000)==1
+}
+
+// Per-peer probe lifecycle: reserve a probe, report success, report failure.
+// Responses cannot start a second concurrent probe on the same connection.
+@export("pw_probe")
+pub fn probe(mut state: [u8], action: u8, now: u64) -> u8 {
+    if state.len()!=10 || now>18446744073709491000 { return 0 }
+    let due=std.bytes.load_u64_le(state,0)
+    if action==0 {
+        if state[9]!=0 || now<due { return 0 }
+        state[9]=1
+        return 1
+    }
+    if state[9]!=1 || (action!=1 && action!=2) { return 0 }
+    state[9]=0
+    if action==1 {
+        state[8]=0
+        write64(mut state,0,now+6000)
+    } else {
+        if state[8]<6 {state[8]+=1}
+        write64(mut state,0,now+retry_interval(state[8].to_u64())*1000)
+    }
+    1
+}
+
+test "independent probe lifetimes and cooldown" {
+    let a=[0u8;10]
+    assert probe(mut a,0,0)==1
+    assert probe(mut a,0,10000)==0
+    assert probe(mut a,2,10000)==1
+    assert probe(mut a,0,11999)==0
+    assert probe(mut a,0,12000)==1
+    assert probe(mut a,1,12500)==1
+    assert probe(mut a,0,18499)==0
+    assert probe(mut a,0,18500)==1
+}
+
+// Pure queue policy. A paused queue must never discard an entry.
+@export("pw_queue")
+pub fn decide_queue(paused:u8, paired:u8, now:u64, due:u64, source:u8) -> u8 {
+    if paused != 0 {return 1}
+    if paired == 0 {return 2}
+    if now < due {return 1}
+    if source == 0 {return 3}
+    4
+}
+test "queued items have stable dispositions" {
+    assert decide_queue(1,0,50,12,0)==1
+    assert decide_queue(0,0,50,12,1)==2
+    assert decide_queue(0,1,50,51,1)==1
+    assert decide_queue(0,1,51,51,0)==3
+    assert decide_queue(0,1,51,51,1)==4
+}

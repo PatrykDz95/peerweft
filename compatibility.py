@@ -1,0 +1,63 @@
+"""Loopback-only test against an unpacked 0.2 source distribution."""
+
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from node import Node
+
+OLD = """
+import sys,time
+from pathlib import Path
+from node import Node
+root=Path(sys.argv[1])
+b=Node(root/'old','older',lambda _:True,'127.0.0.1',False)
+b.until=time.monotonic()+20
+print(b.pairport,flush=True)
+try:
+    line=sys.stdin.readline().strip()
+    if line=='reply':
+        assert (b.inbox/'demo.bin').read_bytes()==(root/'demo.bin').read_bytes()
+        k=next(iter(b.peers))
+        b.call(k,'text',value='Odpowiedź 0.2')
+        b.push(k,b.inbox/'demo.bin')
+        print('ok',flush=True)
+finally:b.close()
+"""
+
+
+def check(source):
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d)
+        child = subprocess.Popen(
+            [sys.executable, "-c", OLD, d],
+            cwd=source,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            env={**os.environ, "PW_WASM": "1", "PYTHONPATH": ""},
+        )
+        a = Node(path / "new", "newer", lambda _: True, "127.0.0.1", False)
+        try:
+            k = a.pair("127.0.0.1", int(child.stdout.readline()))
+            f = path / "demo.bin"
+            f.write_bytes(os.urandom(600001))
+            assert "Czat" in a.ping(k)["services"]
+            a.call(k, "text", value="Wiadomość 0.3")
+            a.push(k, f)
+            out, _ = child.communicate("reply\n", timeout=12)
+            assert child.returncode == 0 and out.strip() == "ok"
+            assert (a.inbox / f.name).read_bytes() == f.read_bytes()
+            assert any("Odpowiedź 0.2" in v for _, _, v in a.history())
+            print("0.2 <-> 0.3 OK")
+        finally:
+            a.close()
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+
+
+if __name__ == "__main__":
+    check(sys.argv[1])

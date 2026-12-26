@@ -1,0 +1,561 @@
+import contextlib
+import ctypes
+import json
+import os
+import platform
+import re
+import secrets
+import shutil
+import socket
+import sqlite3
+import ssl
+import threading
+import time
+from pathlib import Path
+
+from zeroconf import IPVersion, ServiceBrowser, ServiceInfo, Zeroconf
+
+from wire import (
+    Transfer,
+    context,
+    core,
+    digest,
+    filename,
+    fingerprint,
+    identity,
+    recv,
+    send,
+)
+
+SERVICE = "_peerweft._tcp.local."
+
+
+def bg(fn, *args):
+    t = threading.Thread(target=fn, args=args, daemon=True)
+    t.start()
+    return t
+
+
+def label(x):
+    return "".join(c for c in str(x) if c.isprintable())[:45].strip() or "Peer"
+
+
+def interfaces():
+    from ifaddr import get_adapters
+
+    if os.getenv("PW_LOOP"):
+        return [("127.0.0.1", 8)]
+    try:
+        cards = get_adapters()
+    except OSError:
+        return [("127.0.0.1", 8)]
+    return list(
+        {
+            (ip.ip, ip.network_prefix)
+            for card in cards
+            for ip in card.ips
+            if isinstance(ip.ip, str) and not ip.ip.startswith(("127.", "169.254."))
+        }
+    ) or [("127.0.0.1", 8)]
+
+
+def addresses():
+    return [ip for ip, _ in interfaces()]
+
+
+def choose_ip(ips, local):
+    candidates = b"".join(socket.inet_aton(ip) for ip in ips)
+    networks = b"".join(socket.inet_aton(ip) + bytes([bits]) for ip, bits in local)
+    choice = core.pw_select(candidates, len(candidates), networks, len(networks))
+    return ips[choice - 1] if choice else None
+
+
+class Discovery:
+    def add_service(self, z, t, n):
+        info = z.get_service_info(t, n, 1500)
+        if not info:
+            return
+        a = info.parsed_addresses(IPVersion.V4Only)
+        props = info.properties
+        raw_id = props.get(b"id") or b""
+        instance = n.split(".")[0].encode()
+        if len(raw_id) != 64 or len(instance) != 40:
+            return
+        encoded = raw_id + instance + (props.get(b"pair") or b"")
+        pair = core.pw_invite(encoded, len(encoded))
+        if not pair:
+            return
+        key = raw_id.decode("ascii")
+        if key == self.uid:
+            return
+        target = choose_ip(a, interfaces())
+        if not target:
+            return
+        self.invites[key] = pair
+        self.near[key] = (
+            label((props.get(b"name") or b"").decode(errors="replace")),
+            target,
+            info.port,
+        )
+
+    update_service = add_service
+
+    def remove_service(self, z, t, n):
+        for k in self.near.copy():
+            if k.startswith(n.split(".")[0]):
+                self.near.pop(k, None)
+
+    def announce(self):
+        try:
+            self.z = Zeroconf(interfaces=addresses(), ip_version=IPVersion.V4Only)
+            info = ServiceInfo(
+                SERVICE,
+                self.uid[:40] + "." + SERVICE,
+                port=self.port,
+                parsed_addresses=addresses(),
+                properties={
+                    "pair": str(self.pairport),
+                    "name": self.name,
+                    "id": self.uid,
+                },
+                server="pw-" + self.uid[:16] + ".local.",
+            )
+            self.browser = ServiceBrowser(self.z, SERVICE, self)
+            self.z.register_service(info)
+            self.info = info
+        except Exception as e:
+            self.log("mDNS", str(e))
+
+
+class Node(Discovery):
+    def __init__(
+        self, path, name, ask=lambda msg: False, host="0.0.0.0", discover=True
+    ):
+        self.path = Path(path)
+        self.path.mkdir(0o700, parents=True, exist_ok=True)
+        self.inbox = self.path / "Odebrane"
+        self.inbox.mkdir(exist_ok=True)
+        self.name = label(name)
+        self.ask = ask
+        self.pem = identity(self.path)
+        self.uid = fingerprint(ssl.PEM_cert_to_DER_cert(self.pem))
+        self.lock = threading.RLock()
+        self.closed = threading.Event()
+        self.gate = threading.BoundedSemaphore(16)
+        self.onepair = threading.Lock()
+        self.near, self.up, self.jobs, self.busy, self.feeds = {}, {}, {}, set(), {}
+        self.paused = False
+        self.until = 0
+        self.invites = {}
+        self.db = sqlite3.connect(self.path / "activity.db", check_same_thread=False)
+        self.db.execute("create table if not exists log(t,who,what)")
+        self.config = self.path / "peers.json"
+        self.peers = json.loads(self.config.read_text()) if self.config.exists() else {}
+        self.topic_file = self.path / "topics.json"
+        self.topics = (
+            set(json.loads(self.topic_file.read_text()))
+            if self.topic_file.exists()
+            else set()
+        )
+        self.seen = ctypes.create_string_buffer(32784)
+        self.probes = {}
+        self.listeners = []
+        for pairing in (False, True):
+            s = socket.socket()
+            portfile = self.path / ("pairport" if pairing else "port")
+            s.setsockopt(
+                socket.SOL_SOCKET, socket.SO_REUSEADDR, 1
+            ) if os.name != "nt" else None
+            if os.getenv("PW_LOOP"):
+                host = "127.0.0.1"
+            try:
+                s.bind((host, int(portfile.read_text()) if portfile.exists() else 0))
+            except OSError:
+                s.bind((host, 0))
+            portfile.write_text(str(s.getsockname()[1]))
+            s.listen(12)
+            self.listeners.append(s)
+
+        self.port, self.pairport = [s.getsockname()[1] for s in self.listeners]
+        for i, s in enumerate(self.listeners):
+            bg(self.listen, s, bool(i))
+        if discover:
+            bg(self.announce)
+        bg(self.watch)
+
+    def close(self):
+        self.paused = True
+        self.closed.set()
+        for s in self.listeners:
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            s.close()
+        if hasattr(self, "z"):
+            if hasattr(self, "info"):
+                self.z.unregister_service(self.info)
+            self.z.close()
+
+    def save(self):
+        with self.lock:
+            tmp = self.config.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.peers, indent=2))
+            tmp.replace(self.config)
+
+    def log(self, who, what):
+        with self.lock, self.db:
+            self.db.execute(
+                "insert into log values(?,?,?)", (time.time(), who, str(what)[:4096])
+            )
+
+    def history(self):
+        with self.lock:
+            return self.db.execute(
+                "select * from log order by rowid desc limit 120"
+            ).fetchall()
+
+    def forget(self, k):
+        with self.lock:
+            self.peers.pop(k, None)
+            self.up.pop(k, None)
+            self.probes.pop(k, None)
+            with self.db:
+                if self.db.execute(
+                    "select 1 from sqlite_master where name='queue'"
+                ).fetchone():
+                    self.db.execute("delete from queue where peer=?", (k,))
+            self.save()
+
+    def listen(self, s, pairing):
+        while not self.closed.is_set():
+            try:
+                raw, addr = s.accept()
+            except OSError:
+                return
+            if (
+                self.paused
+                or (pairing and time.monotonic() > self.until)
+                or not self.gate.acquire(False)
+            ):
+                raw.close()
+                continue
+            bg(self.handle, raw, addr[0], pairing)
+
+    def handle(self, raw, ip, pairing):
+        try:
+            with raw:
+                raw.settimeout(8)
+                trust = (
+                    None
+                    if pairing
+                    else "".join(p["pem"] for p in self.peers.copy().values())
+                )
+                with context(self.path, True, trust).wrap_socket(
+                    raw, server_side=True
+                ) as s:
+                    if pairing:
+                        self.exchange(s, ip, True)
+                        return
+                    key = fingerprint(s.getpeercert(True))
+                    if key not in self.peers:
+                        return
+                    msg = recv(s, 1)
+                    s.settimeout(95)
+                    result = self.dispatch(key, msg, s)
+                    send(s, 6, result)
+        except (OSError, EOFError, ValueError, KeyError, TypeError, RuntimeError) as e:
+            if pairing:
+                self.log("Parowanie", str(e))
+        finally:
+            self.gate.release()
+
+    def pair(self, ip, port):
+        with socket.create_connection((ip, port), 8) as raw:
+            with context(self.path, False).wrap_socket(raw) as s:
+                return self.exchange(s, ip, False)
+
+    def exchange(self, s, ip, server):
+        if not self.onepair.acquire(False):
+            raise ValueError("Trwa już parowanie")
+        try:
+            if server:
+                if time.monotonic() > self.until:
+                    raise ValueError("Parowanie zamknięte")
+                self.until = 0
+            send(s, 1, dict(name=self.name, pem=self.pem, port=self.port))
+            other = recv(s, 0)
+            der = ssl.PEM_cert_to_DER_cert(other["pem"])
+            if not server and der != s.getpeercert(True):
+                raise ValueError("Błędna tożsamość")
+            uid = fingerprint(der)
+            name = label(other["name"])
+            port = int(other["port"])
+            if uid == self.uid or not 1 <= port <= 65535:
+                raise ValueError("Błędny węzeł")
+            pem = ssl.DER_cert_to_PEM_cert(der)
+            context(self.path, True, pem)
+            code = fingerprint("".join(sorted([uid, self.uid])).encode())[:16].upper()
+            code = " ".join(code[i : i + 4] for i in range(0, 16, 4))
+            s.settimeout(95)
+            ok = self.ask(
+                f"Porównaj cały kod na obu ekranach.\n\n{code}\n\nCzy urządzenie {name} ({ip}) pokazuje ten sam kod?"
+            )
+            send(s, 1, dict(ok=bool(ok)))
+            if recv(s, 0).get("ok") is not True or not ok:
+                raise ValueError("Odrzucono parowanie")
+            with self.lock:
+                self.peers[uid] = dict(name=name, ip=ip, port=port, pem=pem, auto=False)
+                self.save()
+            self.log(name, "Sparowano")
+            return uid
+        finally:
+            self.onepair.release()
+
+    @contextlib.contextmanager
+    def connect(self, key):
+        if self.paused or self.closed.is_set():
+            raise ValueError("Sieć wstrzymana")
+        p = self.peers[key]
+        ip, port = self.near.get(key, (None, p["ip"], p["port"]))[1:]
+        with socket.create_connection((ip, port), 5) as raw:
+            with context(self.path, False, p["pem"]).wrap_socket(raw) as s:
+                if fingerprint(s.getpeercert(True)) != key:
+                    raise ValueError("Niezgodny certyfikat")
+                s.settimeout(100)
+                yield s
+
+    def call(self, key, op, **kwargs):
+        with self.connect(key) as s:
+            send(s, 2, dict(op=op, **kwargs))
+            if op == "ping":
+                s.settimeout(5)
+            r = recv(s, 4)
+            if "error" in r:
+                raise ValueError(r["error"])
+            expected = {"ping": "services", "topics": "names", "feed": "value"}.get(
+                op, "ok"
+            )
+            if expected not in r or (expected == "ok" and r["ok"] is not True):
+                raise ValueError("Odpowiedź nie pasuje do żądania")
+            return r
+
+    def ping(self, k):
+        t = time.monotonic()
+        result = self.call(k, "ping")
+        with self.lock:
+            if k in self.peers and not self.closed.is_set():
+                self.up[k] = (
+                    time.monotonic(),
+                    round(1000 * (time.monotonic() - t)),
+                    result,
+                )
+        return result
+
+    def watch(self):
+        def millis():
+            return time.monotonic_ns() // 1000000
+
+        def probe(k, record):
+            action = 2
+            try:
+                self.ping(k)
+                action = 1
+            except (OSError, ValueError, KeyError, EOFError):
+                pass
+            finally:
+                with self.lock:
+                    core.pw_probe(record, 10, action, millis())
+
+        while not self.closed.wait(1):
+            if self.paused:
+                continue
+            with self.lock:
+                for k in self.peers:
+                    if k not in self.probes:
+                        self.probes[k] = ctypes.create_string_buffer(10)
+                    record = self.probes[k]
+                    if core.pw_probe(record, 10, 0, millis()):
+                        bg(probe, k, record)
+
+    def dispatch(self, k, m, s):
+        p = self.peers[k]
+        op = m["op"]
+        if op == "topics":
+            return dict(names=sorted(self.topics))
+        if op == "event":
+            self.publish(m["topic"], m["text"], k, m["eid"], m["hops"])
+            return dict(ok=True)
+        if op == "ping":
+            return dict(
+                system=platform.system(),
+                services=["Pliki", "Czat", "Schowek"] + list(self.feeds),
+            )
+        if op in ("text", "clip") and not isinstance(m.get("value"), str):
+            return dict(error="Wymagany tekst")
+        if op == "text":
+            self.log(p["name"], "↓ " + m["value"][:4000])
+        elif op == "clip":
+            if not self.ask(f"{p['name']} wysyła tekst. Skopiować do schowka?"):
+                return dict(error="Odmowa")
+            if not hasattr(self, "clip"):
+                return dict(error="Brak schowka")
+            self.clip(m["value"])
+            self.log(p["name"], "Odebrano zawartość schowka")
+        elif op == "file":
+            return self.receive(k, m, s)
+        elif op == "feed" and m["name"] in self.feeds:
+            return dict(value=self.feeds[m["name"]])
+        else:
+            return dict(error="Niedostępna usługa")
+        return dict(ok=True)
+
+    def receive(self, k, m, s):
+        name = filename(m["name"])
+        size = int(m["size"])
+        token = m["hash"]
+        p = self.peers[k]
+        if not re.fullmatch("[a-f0-9]{64}", token) or not 0 <= size <= 2**40:
+            raise ValueError("Błędny plik")
+
+        with self.lock:
+            if token in self.busy:
+                return dict(error="Transfer już trwa")
+            self.busy.add(token)
+        try:
+            granted = p["auto"] or self.ask(
+                f"{p['name']} wysyła {name} ({size:,} B).\nPrzyjąć do folderu Odebrane?"
+            )
+            if not granted:
+                return dict(error="Odmowa")
+            tmp = self.path / (k + token + ".part")
+            pos = tmp.stat().st_size if tmp.exists() else 0
+            if pos > size:
+                tmp.unlink()
+                pos = 0
+            if not core.pw_admit(
+                size,
+                pos,
+                shutil.disk_usage(self.inbox).free,
+                int(k in self.peers),
+                int(granted),
+            ):
+                return dict(error="Brak miejsca lub uprawnień")
+            flow = Transfer(size, pos, lambda: not self.paused and k in self.peers)
+            send(s, 6, dict(offset=pos))
+            with tmp.open("ab") as out:
+                while flow.remaining_chunk:
+                    if self.paused or k not in self.peers:
+                        raise ConnectionAbortedError("Wstrzymano")
+                    chunk = recv(s, 2)
+                    flow.accepted(len(chunk))
+                    out.write(chunk)
+                    pos += len(chunk)
+                    self.jobs[token] = ("↓ " + name, pos, size, k)
+            verified = digest(tmp) == token
+            if not verified:
+                tmp.unlink()
+                return dict(error="Błąd sumy kontrolnej")
+            dest = self.inbox / name
+            with self.lock:
+                flow.finish(verified)
+                if dest.exists() and dest.is_file() and digest(dest) == token:
+                    tmp.unlink()
+                else:
+                    if dest.exists():
+                        dest = self.inbox / (secrets.token_hex(4) + "-" + name)
+                    tmp.rename(dest)
+            self.log(p["name"], "↓ " + dest.name)
+            return dict(ok=True)
+        finally:
+            self.jobs.pop(token, None)
+            with self.lock:
+                self.busy.remove(token)
+
+    def push(self, k, path):
+        path = Path(path)
+        size = path.stat().st_size
+        token = digest(path)
+        job = secrets.token_hex(8)
+        try:
+            with self.connect(k) as s, path.open("rb") as f:
+                send(
+                    s,
+                    3,
+                    dict(op="file", name=filename(path.name), size=size, hash=token),
+                )
+                result = recv(s, 4)
+                if "error" in result:
+                    raise ValueError(result["error"])
+                pos = int(result["offset"])
+                flow = Transfer(size, pos, lambda: not self.paused and k in self.peers)
+                f.seek(pos)
+                while flow.remaining_chunk:
+                    if self.paused or k not in self.peers:
+                        raise ConnectionAbortedError("Wstrzymano")
+                    count = flow.remaining_chunk
+                    data = f.read(count)
+                    if len(data) != count:
+                        raise ValueError("Plik uległ zmianie")
+                    flow.accepted(len(data))
+                    send(s, 4, data)
+                    pos += count
+                    self.jobs[job] = ("↑ " + path.name, pos, size, k)
+                r = recv(s, 4)
+                if not r.get("ok"):
+                    raise ValueError(r.get("error", "Błąd zapisu"))
+                flow.finish(r["ok"] is True)
+                self.log(self.peers[k]["name"], "↑ " + path.name)
+        finally:
+            self.jobs.pop(job, None)
+
+    def subscribe(self, topic):
+        with self.lock:
+            self.topics.symmetric_difference_update([topic])
+            self.topic_file.write_text(json.dumps(sorted(self.topics)))
+
+    def publish(self, topic, text, via=None, eid=None, hops=5):
+        if not isinstance(topic, str) or not isinstance(text, str) or len(text) > 4000:
+            return
+        if not isinstance(hops, int) or not 1 <= hops <= 5:
+            return
+        if via is None:
+            eid = secrets.token_hex(16)
+        if not isinstance(eid, str) or not re.fullmatch("[0-9a-f]{32}", eid):
+            return
+        with self.lock:
+            hops = core.pw_event(
+                self.seen,
+                len(self.seen),
+                bytes.fromhex(eid),
+                16,
+                hops,
+                int(topic in self.topics),
+            )
+            if not hops:
+                return
+        self.log(
+            "#" + topic + " · " + ("przez " + self.peers[via]["name"] if via else "Ty"),
+            text,
+        )
+        if hops <= 1:
+            return
+
+        def relay():
+            for peer in self.peers.copy():
+                if peer == via or self.closed.is_set():
+                    continue
+                try:
+                    if topic in self.call(peer, "topics")["names"]:
+                        self.call(
+                            peer,
+                            "event",
+                            topic=topic,
+                            text=text,
+                            eid=eid,
+                            hops=hops - 1,
+                        )
+                except (OSError, EOFError, KeyError, ValueError):
+                    pass
+
+        bg(relay)

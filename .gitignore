@@ -1,0 +1,27 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/peerweft
+__pycache__/
+.venv/
+.ruff_cache/
+build/
+*.so
+*.dylib
+*.pem
+*.db
+*.part
+
+# Local configuration and Peerweft profile
+.env
+.env.*
+*.key
+*.db-*
+peers.json
+topics.json
+backup.json

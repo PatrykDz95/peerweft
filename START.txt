@@ -1,0 +1,19 @@
+PEERWEFT 0.3  •  prototyp do testów w zaufanej sieci lokalnej
+
+1. Rozpakuj cały ZIP. Na Windows x64 otwórz Peerweft.exe, na macOS 14+ z Apple Silicon otwórz Peerweft.app. Pierwsze otwarcie może wymagać zgody na sieć lokalną. Pakiety są testowe, bez podpisu wydawcy i notaryzacji. Nie wyłączaj zabezpieczeń systemowych, jeżeli system odmówi uruchomienia.
+2. Nadaj komputerom różne nazwy. Na komputerze odbierającym wybierz „Zezwól na parowanie”. Masz 120 sekund.
+3. Na drugim komputerze kliknij „Połącz urządzenie”. Wybierz nazwę lub przepisz adres IPv4 wraz z portem widoczny na pierwszym ekranie.
+4. Sprawdź wszystkie cztery grupy kodu na obu ekranach. Potwierdź wyłącznie przy pełnej zgodności. Nazwy urządzeń są deklarowane przez ich właścicieli.
+5. Wybierz komputer na mapie. Upuść mały plik testowy na jego ikonę lub kliknij „Wyślij pliki”. Na drugim urządzeniu zaakceptuj odbiór i sprawdź folder „Odebrane”.
+6. Przycisk „Kolejka” pokazuje pliki oczekujące na wysłanie. Gdy połączenie wróci, Peerweft ponowi transfer niezmienionego pliku od zapisanego fragmentu. Usunięcie oczekującej pozycji nie zatrzymuje transferu już w toku.
+7. „Dostęp i kopie” pozwala zezwolić konkretnemu urządzeniu na automatyczny odbiór, usunąć zaufanie lub włączyć kopiowanie folderu. Folder jest sprawdzany co 15 sekund. Kopiowane są zwykłe pliki z pierwszego poziomu. Nowa wersja o tej samej nazwie dostaje przedrostek. Usunięcia nie są przenoszone.
+8. „Kanały” pozwalają dołączyć do kanału po nazwie. Kliknij ponownie, żeby wysłać wiadomość. Sparowani subskrybenci przekazują ją dalej. Pośrednicy odczytują treść. Nie publikuj poufnych informacji. Schowek jest wysyłany ręcznie, tylko jako tekst.
+9. „Bluetooth” udostępnia sparowanym komputerom pojedynczy pomiar baterii z wybranego urządzenia BLE. Ponowne kliknięcie usuwa pomiar. Wymaga sprzętu i obsługi Battery Service.
+10. Jeżeli system oferuje zasobnik, zamknięcie okna pozostawia aplikację w tle. Zakończ ją z menu ikony. „Wstrzymaj” nie wyłącza rozgłaszania mDNS.
+
+Testowano wyłącznie lokalnie na Linux x64. W przypadku błędu startu sprawdź Peerweft-startup.log w folderze domowym. Profil, historia wiadomości i klucz są przechowywane lokalnie, bez dodatkowego szyfrowania dysku przez aplikację. Nie przesyłaj nikomu katalogu profilu. Prototyp bez audytu, nie otwieraj portów na routerze.
+
+W widoku „Moja sieć” wybierz „Powiększ ↗”, aby otworzyć mapę w osobnym oknie. Kliknij kartę, aby wybrać urządzenie. Ikony zależą od nazw urządzeń. Kolor miętowy i procenty oznaczają trwający transfer, a pulsowanie pozostałych linii oznacza dostępność. Przy wielu transferach na tym samym połączeniu karta pokazuje jeden z nich. Mapa wyświetla po 6 węzłów z listy, zaznaczenie kolejnego przełącza grupę.
+
+Aktualizacja z 0.2
+Zamknij poprzednią aplikację z menu ikony, a następnie rozpakuj wersję 0.3 w osobnym katalogu. Ścieżka profilu pozostała taka sama. Nie przenoś kluczy pomiędzy komputerami. Po utracie połączenia aplikacja odczekuje przed kolejną próbą od 2 do 60 sekund. W testach lokalnych 0.3 i 0.2 wymieniały wiadomości oraz pliki bez zmiany formatu danych.

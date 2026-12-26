@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key>
+	<string>Peerweft</string>
+	<key>CFBundleIdentifier</key>
+	<string>app.peerweft.desktop</string>
+	<key>CFBundleName</key>
+	<string>Peerweft</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.3.0</string>
+	<key>CFBundleVersion</key>
+	<string>3</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Odczyt poziomu baterii z wybranego czujnika Bluetooth.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>Odczyt poziomu baterii Bluetooth.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_peerweft._tcp</string>
+	</array>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Wykrywanie sparowanych urządzeń i bezpośrednia wymiana plików.</string>
+</dict>
+</plist>
