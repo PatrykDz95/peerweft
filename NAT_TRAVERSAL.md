@@ -1,14 +1,13 @@
 # Direct connections without a VPS
 
-**Start here for the next implementation session.** This is a plan. The TCP and relay features in [NETWORK.md](NETWORK.md) are already available. Direct ICE connections are still unimplemented.
+**Start here for the next implementation session.** N1 and N2 are implemented as isolated experiments. The TCP and relay features in [NETWORK.md](NETWORK.md) are already available. The desktop cannot yet exchange invitations or carry application traffic over WebRTC.
 
 ## Handoff as of 2026-12-26
 
 - Product goal: two previously paired computers on different networks exchange a message and a file without a VPS, port forwarding or a third Peerweft node. The desktop user should need no terminal.
-- Code baseline: [3938bbd](https://github.com/PatrykDz95/peerweft/commit/3938bbdff9eb879c37778f02b31d85630db4cb84). Start from current main, preserve newer work and check open PRs before editing.
-- Verified at handoff: 48 Python tests against the bundled WebAssembly engine and the offscreen Qt test passed on Linux with loopback. No two-NAT field result exists. No new runtime dependency was added for this plan.
-- **Next task: N1.** Start in `test_nat.py` with a regression test that fails if the direct-only trial calls `Mesh._route`, opens a standby connection for the trial, or silently succeeds over existing TCP. Then implement the smallest opt-in seam in `mesh.py`. Do not wait for physical computers.
-- Suggested branch: `feat/direct-ice`. Keep repository prose, tests, identifiers and commit messages in English. Match existing Polish desktop labels. Keep the experiment off by default.
+- Implementation: [17e4f7b](https://github.com/PatrykDz95/peerweft/commit/17e4f7be1b69bd242523ab369927d4d82537946b) on `feat/direct-ice`. Check the PR before editing. If unmerged, continue from its current head. Otherwise start from updated main.
+- **Next task: N3.** First add negative tests in `test_invitation.py` with a spy for remote description application. A modified, expired, wrong-recipient or previously consumed answer must result in zero calls. Read `wire.py` for current profile keys and pins. Document the authenticated format and trust boundary before enabling any import. Keep network input disabled until validation and the Blood lifecycle are tested.
+- Keep repository prose, tests, identifiers and commit messages in English. Match existing Polish desktop labels. Keep the experiment off by default.
 
 ## What “without a VPS” means
 
@@ -22,7 +21,7 @@ A direct connection can fail with restrictive NATs or blocked UDP. Report this h
 
 | Location | Current behavior and integration point |
 | --- | --- |
-| [mesh.py](mesh.py) | `Mesh.direct` opens TCP. `Mesh.connect` prefers direct TCP and can enter `_route`. `_standby` requires a reachable neighbor. A successful reverse slot is not proof of direct ICE. |
+| [mesh.py](mesh.py) | `Mesh.direct` opens TCP. `Mesh.connect` uses only the registered trial for that peer. Otherwise it prefers direct TCP and can enter `_route`. `_standby` requires a reachable neighbor. A successful reverse slot is not proof of direct ICE. |
 | [node.py](node.py) | `Node.connect`, `handle`, `call`, `ping` and `push` implement per-request streams. Observe the admission semaphore, generation checks, pause, close and forget paths. |
 | [wire.py](wire.py) | Reuse TLS contexts, pinned fingerprints, bounded reads, framing and typed replies. Each request expects an ordered byte stream. An address learned over UDP is not a TCP endpoint. |
 | [policy.blood](policy.blood), [protocol.blood](protocol.blood) | Put portable state transitions, limits and trial selection rules in Blood. Keep OS I/O, Qt and third-party transports in the host. Do not duplicate the wire protocol. |
@@ -30,9 +29,17 @@ A direct connection can fail with restrictive NATs or blocked UDP. Report this h
 | [private_dns.py](private_dns.py) | Only authenticated direct IP addresses suitable for existing services belong in A/AAAA. Never publish an ICE candidate, relay IP or local socket adapter as the destination. |
 | [test_mesh.py](test_mesh.py), [gui_test.py](gui_test.py) | Reuse temporary profiles, paired loopback peers and offscreen Qt. Check interoperability with the baseline using [compatibility.py](compatibility.py). |
 
-## Proposed transport and first decision
+## Local experiment and decision
 
-Evaluate a maintained WebRTC implementation such as `aiortc` on Python 3.12 with one ordered, reliable data channel per request over a live peer connection. Run a small experiment before pinning dependencies. Check wheel availability, license metadata, bundle size, headless CI and whether a data-only application can avoid unnecessary media dependencies. Record the decision and alternatives in this document. Do not hand-roll ICE, DTLS or reliable UDP.
+Run `python -m pip install --only-binary=:all: -r requirements-ice.txt` in the development environment, then `PW_LOOP=1 python -m unittest -v test_nat test_ice`. Without aiortc the three WebRTC tests skip. The separate Linux CI job installs it explicitly.
+
+- `test_nat.py` exercises real Peerweft mTLS through a fake socket-pair transport. Register a fresh session with `Mesh.begin_trial`, send incoming streams to `accept_trial`, and observe `routes[key].kind` after ping. Cancellation leaves a blocked entry. Only explicit `end_trial` restores ordinary paths. A transport must close active pipes on shutdown without blocking the node lock.
+- `test_ice.py` exercises real WebRTC with synthetic bytes. A test-only address override restricts gathering to loopback. The test checks bind and send destinations, complete local descriptions, reliable channel reuse of the connection, cancellation, missing answer and socket shutdown. No signaling files or application bridge exist yet. Never reuse this in-process exchange for untrusted input.
+- Keep aiortc 1.18.0 and aioice 0.15.1 optional. The latter pin covers the address override. Linux x86-64 Python 3.12 passed. Binary-only pip dry runs resolved on Windows x64 and macOS 14 arm64 targets. Neither OS was executed locally. Even without media tracks the dependency graph includes PyAV (roughly 107 MiB Linux wheel) and pylibsrtp. The four distributions declare BSD-3-Clause. Review bundled FFmpeg components and licenses before distribution. A smaller native data-channel library such as libdatachannel would require a separate binding and packaging evaluation. Bare aioice alone lacks the reliable channel needed here.
+
+## Transport design
+
+Use one ordered, reliable data channel per request over a live peer connection. Do not hand-roll ICE, DTLS or reliable UDP.
 
 Use one private asyncio loop for transport operations and marshal calls from the existing threaded host. Adapt each data channel to a local socket pair. Pass the application end through the existing TLS machinery on both sides. Use bounded chunks, backpressure and explicit close propagation. A 256 KiB Peerweft frame may span many data-channel messages. Test fragmentation in both directions. Keep one peer connection alive long enough for background probes, chat and file transfers. The transport must own the live ICE sockets from gathering through use.
 
@@ -44,15 +51,15 @@ Dates are suggested working slots. Move unfinished checks forward and record act
 
 ### N1 — 27 Dec · Isolate the experiment
 
-- [ ] Add failing tests for direct-only mode with the existing TCP route available and with all ordinary paths unavailable. Inject a fake transport and count every path attempted. Keep ordinary LAN and legacy mesh behavior unchanged.
-- [ ] Define a per-peer transport interface for opening a request stream, accepting one, observing state and closing the session. Distinguish TCP, ICE direct, relay and disconnected in route metadata. Migrate consumers of `Mesh.routes` together.
-- [ ] Verify explicit trial failure never falls through to a relay and never retries a request after its first bytes. Run the existing suite plus the new tests.
+- [x] Add failing tests for direct-only mode with the existing TCP route available and with all ordinary paths unavailable. Inject a fake transport and count every path attempted. Keep ordinary LAN and legacy mesh behavior unchanged.
+- [x] Define a per-peer transport interface for opening a request stream, accepting one, observing state and closing the session. Distinguish TCP, ICE direct, relay and disconnected in route metadata. Migrate consumers of `Mesh.routes` together.
+- [x] Verify explicit trial failure never falls through to a relay and never retries a request after its first bytes. Run the existing suite plus the new tests.
 
 ### N2 — 28 Dec · Prove two-way communication locally
 
-- [ ] Build an isolated two-peer spike with no external ICE servers and no media tracks. Generate one complete offer and one complete answer after gathering finishes. Disable implicit default STUN servers and check for unexpected outbound requests.
-- [ ] Exchange bytes in both directions on two channels. Exercise cancellation, connection timeout, repeated open/close and resource cleanup. Record the selected transport library and platform constraints.
-- [ ] Exit when the spike passes without the internet, a VPS or the existing relay. Treat this as a host-candidate test only.
+- [x] Build an isolated two-peer spike with no external ICE servers and no media tracks. Generate one complete offer and one complete answer after gathering finishes. Disable implicit default STUN servers and check for unexpected outbound requests.
+- [x] Exchange bytes in both directions on two channels. Exercise cancellation, connection timeout, repeated open/close and resource cleanup. Record the selected transport library and platform constraints.
+- [x] Exit when the spike passes without the internet, a VPS or the existing relay. Treat this as a host-candidate test only.
 
 ### N3 — 29 Dec · Exchange invitations safely
 
@@ -118,6 +125,7 @@ Before stopping, update the checkboxes, the next task at the top and the log bel
 | Date | Step and evidence | Open item | Next action |
 | --- | --- | --- | --- |
 | 2026-12-26 | Planning baseline 3938bbd. Linux WASM 48/48, GUI OK. | No direct ICE transport or real WAN test yet. | N1: add direct-only regression cases in test_nat.py. |
+| 2026-12-26 | N1–N2, 17e4f7b. Four initial regression tests failed before implementation. Linux 58/58 on each engine, both offscreen GUIs and compatibility with the planning baseline passed. Blood 0.0.23 check and VM tests 18/18 passed. | Native Blood test compilation lacked Clang locally. Used the existing native library and bundled WASM. No WAN test. | N3: write rejection tests before parsing any remote description. |
 
 For a field report use the commit, OS versions, anonymous network types, host-only or STUN mode, selected pair type, elapsed seconds, transfer size, digest match, reconnect outcome and failure category. Omit IPs, real names, IDs, codes and raw logs.
 
