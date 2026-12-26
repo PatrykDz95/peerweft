@@ -33,6 +33,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QDialog,
     QFileDialog,
     QHBoxLayout,
     QInputDialog,
@@ -48,7 +49,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from direct import unavailable
 from extras import Backup, Outbox, battery, nearby
+from invitation import Refused, export, load
 from node import Node, addresses, bg, label
 from wire import core
 from profiles import prepare_fresh, selected
@@ -220,6 +223,191 @@ class Map(QWidget):
         p.end()
 
 
+class DirectDialog(QDialog):
+    """Guide two people through one manual offer and answer exchange."""
+
+    ready = Signal(str, str)
+    failed = Signal(str)
+    STATES = {
+        "": "Brak próby. Zwykłe połączenie działa bez zmian.",
+        "gathering": "Przygotowuję opis połączenia…",
+        "waiting": "Oferta gotowa. Wyślij ją na drugi komputer i wczytaj jego odpowiedź.",
+        "answered": "Odpowiedź gotowa. Odeślij ją i poczekaj, aż drugi komputer ją wczyta.",
+        "checking": "Sprawdzam bezpośrednią drogę…",
+        "authenticated": "Połączono bezpośrednio.",
+        "no_answer": "Odpowiedź nie dotarła na czas. Utwórz nową ofertę.",
+        "no_route": "Nie znaleziono bezpośredniej drogi między komputerami.",
+        "identity": "Drugi komputer przedstawił inny certyfikat. Połączenie odrzucono.",
+        "disconnected": "Połączenie bezpośrednie zostało przerwane.",
+        "paused": "Próbę przerwało wstrzymanie sieci.",
+        "ended": "Próba bezpośrednia jest zakończona.",
+    }
+    ADDRESSES = {"host": "adres lokalny", "srflx": "adres za NAT", "prflx": "adres za NAT"}
+    FILTER = "Zaproszenie Peerweft (*.pwinvite)"
+    WARNING = (
+        "Przekaż ją prywatnym kanałem i usuń na obu komputerach, gdy się połączycie. "
+        "Zawiera adresy tego komputera."
+    )
+
+    def __init__(self, window, key):
+        super().__init__(window)
+        self.ui, self.k = window, key
+        # The text stays in memory until the attempt ends. Closing only hides
+        # the window, so that a finished offer is not lost.
+        self.text, self.kind, self.error, self.working = "", "", "", False
+        self.setWindowTitle("Połączenie bezpośrednie")
+        self.setMinimumWidth(560)
+        self.ready.connect(self.created)
+        self.failed.connect(self.refused)
+        base = QVBoxLayout(self)
+        base.setContentsMargins(24, 22, 24, 20)
+        base.setSpacing(14)
+        base.addWidget(txt(window.n.peers[key]["name"], "title"))
+        self.state = txt("", "status")
+        base.addWidget(self.state)
+        self.note = txt("")
+        base.addWidget(self.note)
+        self.create = button("Utwórz ofertę", self.offer, True)
+        self.open = button("Wczytaj ofertę", self.import_file)
+        self.paste = button("Wklej ofertę", self.import_text)
+        row(base, self.create, self.open, self.paste)
+        self.save = button("Zapisz ofertę", self.export_file, True)
+        self.copy = button("Kopiuj jako tekst", self.export_text)
+        row(base, self.save, self.copy)
+        self.end = button("Anuluj próbę", self.stop)
+        row(base, self.end, None, button("Zamknij", self.close))
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(300)
+        self.refresh()
+
+    def refresh(self):
+        n = self.ui.n
+        if self.k not in n.peers:
+            self.text = ""
+            return self.hide()
+        code = n.direct.status(self.k)
+        if self.working and code in ("", "gathering"):
+            code = "gathering"
+        if code not in ("waiting", "answered"):
+            self.text = ""
+        blocked = self.k in n.mesh.trials
+        live = code == "authenticated"
+        idle = code not in ("gathering", "waiting", "answered", "checking", "authenticated")
+        left = n.invitations.seconds(self.k)
+        broken = idle and code not in ("", "ended")
+        self.state.setStyleSheet("color: #ffce80" if broken else "")
+        self.state.setText(self.STATES[code] + (f" Zostało {left // 60}:{left % 60:02}." if left else ""))
+        problem = unavailable() or ("Wznów sieć, aby zacząć." if n.paused else "")
+        if self.error:
+            note = self.error
+        elif live:
+            local, remote = [self.ADDRESSES.get(x, x) for x in n.direct.paths.get(self.k) or ("?", "?")]
+            note = (f"Ten komputer: {local}. Drugi: {remote}. Wiadomości i pliki idą tylko tą drogą.")
+        elif idle and blocked:
+            note = ("Zwykłe połączenie z tym komputerem jest wyłączone, żeby awaria nie "
+                    "przeszła niezauważona. Możesz je przywrócić albo spróbować ponownie.")
+        elif idle:
+            note = problem or (
+                "Oba komputery muszą być sparowane i włączone. Jeden tworzy ofertę, drugi "
+                "ją wczytuje i odsyła odpowiedź. Macie na to 10 minut.")
+        elif self.text:
+            note = self.WARNING
+        else:
+            note = ""
+        self.note.setText(note)
+        self.note.setStyleSheet("color: #ffce80" if self.error else "")
+        for b in (self.create, self.open, self.paste):
+            b.setEnabled(not problem and not self.working)
+        self.create.setVisible(idle)
+        for b, verb in ((self.open, "Wczytaj"), (self.paste, "Wklej")):
+            b.setText(verb + (" odpowiedź" if code == "waiting" else " ofertę"))
+            b.setVisible(idle or code == "waiting")
+        for b in (self.save, self.copy):
+            b.setVisible(bool(self.text))
+        self.save.setText("Zapisz ofertę" if self.kind == "offer" else "Zapisz odpowiedź")
+        self.end.setText("Zakończ połączenie" if live else
+                         "Przywróć zwykłe połączenie" if idle else "Anuluj próbę")
+        self.end.setVisible(not idle or blocked)
+
+    def work(self, fn, kind=""):
+        self.error, self.working = "", True
+
+        def run():
+            try:
+                self.ready.emit(kind, fn() or "")
+            except Exception as error:
+                self.failed.emit(str(error) or type(error).__name__)
+
+        bg(run)
+        self.refresh()
+
+    def created(self, kind, text):
+        self.working = False
+        if text:
+            self.kind, self.text = kind, text
+        self.refresh()
+
+    def refused(self, message):
+        self.working = False
+        self.error = message
+        self.refresh()
+
+    def offer(self):
+        self.work(lambda: self.ui.n.direct.offer(self.k), "offer")
+
+    def receive(self, read):
+        direct = self.ui.n.direct
+
+        def work():
+            text = read()
+            if direct.status(self.k) == "waiting":
+                try:
+                    return direct.accept(self.k, text)
+                except Refused as error:
+                    # Both sides made an offer. Blood decides which one stays.
+                    if error.reason != "role":
+                        raise
+            return direct.answer(self.k, text)
+
+        self.work(work, "answer")
+
+    def import_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, self.open.text(), "", self.FILTER)
+        if path:
+            self.receive(lambda: load(path))
+
+    def import_text(self):
+        text = QApplication.clipboard().text()
+        self.receive(lambda: text)
+
+    def export_file(self):
+        name = ("oferta" if self.kind == "offer" else "odpowiedz") + ".pwinvite"
+        text = self.text
+        path, _ = QFileDialog.getSaveFileName(self, self.save.text(), name, self.FILTER,
+                                              options=QFileDialog.DontConfirmOverwrite)
+        if not path:
+            return
+        try:
+            export(path if path.endswith(".pwinvite") else path + ".pwinvite", text)
+            self.error = ""
+            self.ui.message("Zapisano zaproszenie. Usuń plik, gdy się połączycie.")
+        except FileExistsError:
+            self.error = "Taki plik już istnieje. Wybierz nową nazwę."
+        except OSError as error:
+            self.error = "Nie udało się zapisać pliku: " + (error.strerror or "błąd")
+        self.refresh()
+
+    def export_text(self):
+        QApplication.clipboard().setText(self.text)
+        self.ui.message("Skopiowano zaproszenie do schowka")
+
+    def stop(self):
+        self.error, self.text = "", ""
+        self.ui.n.direct.stop(self.k)
+        self.refresh()
+
+
 class Window(QWidget):
     question = Signal(object)
     notice = Signal(str)
@@ -243,6 +431,7 @@ class Window(QWidget):
         self.n.clip = self.copy.emit
         self.backup = Backup(self.n)
         self.outbox = Outbox(self.n)
+        self.dialogs = {}
         self.prev = None
         self.until = 0
         base = QVBoxLayout(self)
@@ -446,6 +635,9 @@ class Window(QWidget):
             via = " · bezpośrednio" if not hop else " · mesh przez " + self.n.peers.get(hop, {}).get("name", "?")
             if route.kind == "ice":
                 via = " · bezpośrednio (ICE)"
+        trial = self.n.direct.status(k)
+        if trial and trial != "authenticated":
+            services = [DirectDialog.STATES[trial]]
         self.details.setText("ID  " + k[:16] + "   •   mTLS" + via + "\n"
                              + self.n.dns.name(k) + "\n" + ", ".join(services))
 
@@ -801,6 +993,13 @@ class Window(QWidget):
             return
         QApplication.quit()
 
+    def direct_dialog(self, key):
+        if key not in self.dialogs:
+            self.dialogs[key] = DirectDialog(self, key)
+        self.dialogs[key].show()
+        self.dialogs[key].raise_()
+        return self.dialogs[key]
+
     def options_dialog(self):
         k = self.key()
         p = self.n.peers[k]
@@ -812,6 +1011,7 @@ class Window(QWidget):
             "Odczytaj udostępniony poziom baterii BLE",
             "Usuń zaufanie",
             "Internet, mesh i DNS",
+            "Połączenie bezpośrednie (eksperyment)",
         ]
         v, ok = QInputDialog.getItem(self, p["name"], k, opts, 0, False)
         if not ok:
@@ -835,6 +1035,8 @@ class Window(QWidget):
             )
         if i == 4:
             return self.peer_network(k)
+        if i == 5:
+            return self.direct_dialog(k)
         if i == 3 and self.ask_local("Usunąć to urządzenie?"):
             self.backup.toggle(k)
             self.n.forget(k)

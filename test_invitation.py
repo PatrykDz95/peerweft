@@ -100,6 +100,8 @@ class Invitation(unittest.TestCase):
         self.assertEqual(self.phases(), ("idle", "idle"))
         offer = self.offer()
         self.assertEqual(self.phases(), ("waiting", "idle"))
+        self.assertIn(self.a.invitations.seconds(self.b.uid), (599, 600))
+        self.assertEqual(self.b.invitations.seconds(self.a.uid), 0)
         answer = self.answer(offer)
         self.right.create_answer.assert_called_once_with(OFFER)
         self.assertEqual(self.phases(), ("waiting", "checking"))
@@ -109,6 +111,7 @@ class Invitation(unittest.TestCase):
         self.assertFalse(self.a.invitations.confirm(self.b.uid, self.right))
         self.assertTrue(self.a.invitations.confirm(self.b.uid, self.left))
         self.assertEqual(self.phases()[0], "authenticated")
+        self.assertEqual(self.a.invitations.seconds(self.b.uid), 0)
         for t in (self.left, self.right):
             t.close.assert_not_called()
         # Existing TCP traffic is untouched until a transport is registered.

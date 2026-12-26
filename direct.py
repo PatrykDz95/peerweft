@@ -9,6 +9,7 @@ import asyncio
 import concurrent.futures
 import contextlib
 import ctypes as C
+import functools
 import os
 import re
 import socket
@@ -29,6 +30,7 @@ RESTART = 4.0
 LINGER = 10.0
 
 
+@functools.cache
 def unavailable():
     """Reason for the interface, or None when the optional packages are usable."""
     try:

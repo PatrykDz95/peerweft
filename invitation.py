@@ -30,11 +30,11 @@ from wire import certificate_dates, core, fingerprint
 LIMIT = 32768
 LIFETIME = 600
 PHASES = ("idle", "gathering", "waiting", "checking", "authenticated", "closed")
-STATE, OFFER, ANSWER, GATHERED, CONSUMED, CONFIRMED, CANCEL = range(7)
+STATE, OFFER, ANSWER, GATHERED, CONSUMED, CONFIRMED, CANCEL, LEFT = range(8)
 
 REASONS = {
-    "format": "Plik nie jest prawidłowym zaproszeniem Peerweft",
-    "size": "Plik zaproszenia jest za duży",
+    "format": "To nie jest prawidłowe zaproszenie Peerweft",
+    "size": "Zaproszenie jest za duże",
     "version": "Zaproszenie pochodzi z niezgodnej wersji Peerweft",
     "identity": "Zaproszenia nie podpisało wybrane urządzenie",
     "recipient": "Zaproszenie jest przeznaczone dla innego urządzenia",
@@ -176,6 +176,10 @@ class Invitations:
     def phase(self, key):
         with self.node.lock:
             return PHASES[self._step(key, STATE)]
+
+    def seconds(self, key):
+        with self.node.lock:
+            return self._step(key, LEFT)
 
     def _current(self, key, attempt):
         return self.attempts.get(key) is attempt and self.node.active(attempt.generation)

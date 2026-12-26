@@ -6,7 +6,8 @@ namespace peerweft
 // Phases: 0 idle, 1 gathering, 2 waiting, 3 checking, 4 authenticated, 5 closed.
 // Operations: 0 phase, 1 begin an offer, 2 begin an answer (value = seconds left).
 // The rest take the ticket returned by begin: 3 gathered, 4 answer consumed,
-// 5 authenticated. 6 closes any attempt. Zero refuses the operation.
+// 5 authenticated. 6 closes any attempt. 7 returns the seconds left before the
+// deadline of an unfinished attempt. Zero refuses the operation.
 @export("pw_trial")
 pub fn trial(mut state:[u8], op:u8, now:u64, value:u64) -> u64 {
     if state.len()!=18 || state[16]>5 {return 0}
@@ -26,6 +27,10 @@ pub fn trial(mut state:[u8], op:u8, now:u64, value:u64) -> u64 {
         if phase==0 || phase==5 {return 0}
         state[16]=5
         return 1
+    }
+    if op==7 {
+        if phase==0 || phase>3 {return 0}
+        return seconds_left(now,std.bytes.load_u64_le(state,8))
     }
     if value!=count {return 0}
     if op==3 && phase==1 {
@@ -314,7 +319,9 @@ test "an offer waits, is answered once and authenticates" {
     assert trial(mut s,4,1,1)==0
     assert trial(mut s,5,1,1)==0
     assert trial(mut s,3,1,2)==0
+    assert trial(mut s,7,1,0)==600
     assert trial(mut s,3,1,1)==1
+    assert trial(mut s,7,599999,0)==1
     assert trial(mut s,3,2,1)==0
     assert trial(mut s,0,2,0)==2
     assert trial(mut s,5,2,1)==0
@@ -322,6 +329,7 @@ test "an offer waits, is answered once and authenticates" {
     assert trial(mut s,4,599999,1)==0
     assert trial(mut s,5,629998,1)==1
     assert trial(mut s,0,std.u64.MAX,0)==4
+    assert trial(mut s,7,0,0)==0
     assert trial(mut s,5,629998,1)==0
 }
 test "an answer goes straight to checking and never accepts a file" {

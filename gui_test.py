@@ -8,7 +8,10 @@ import tempfile
 import time
 from pathlib import Path
 
-from desktop import STYLE, QApplication, Window
+from unittest.mock import patch
+
+from desktop import STYLE, DirectDialog, QApplication, QFileDialog, QInputDialog, Window
+from direct import unavailable
 from node import Node
 from profiles import selected
 
@@ -20,6 +23,106 @@ def wait(predicate):
             return
         time.sleep(0.025)
     raise RuntimeError("Timeout")
+
+
+def direct_trial(w, peer, folder):
+    """Click through both sides of the exchange in two real windows."""
+    w.select(peer.uid)
+    with patch.object(QInputDialog, "getItem",
+                      return_value=("Połączenie bezpośrednie (eksperyment)", True)):
+        w.options_dialog()
+    a = w.dialogs[peer.uid]
+    assert a.isVisible() and "Brak próby" in a.state.text()
+    if unavailable():
+        assert not a.create.isEnabled() and "requirements-ice" in a.note.text()
+        a.close()
+        print("Direct trial skipped: " + unavailable())
+        return
+
+    class Other:
+        n = peer
+        message = w.message
+
+    b = DirectDialog(w, peer.uid)
+    b.ui, b.k = Other, w.n.uid
+    b.show()
+
+    def save(dialog, name):
+        with patch.object(QFileDialog, "getSaveFileName", return_value=(str(folder / name), "")):
+            dialog.save.click()
+
+    def open_file(dialog, name):
+        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(folder / name), "")):
+            dialog.open.click()
+
+    def status(dialog, code):
+        def check():
+            dialog.refresh()
+            return dialog.STATES[code] in dialog.state.text()
+        wait(check)
+
+    with patch("aioice.ice.get_host_addresses", return_value=["127.0.0.1"]):
+        # Cancel, then both sides make an offer.
+        a.create.click()
+        assert not a.create.isEnabled()
+        status(a, "waiting")
+        a.end.click()
+        assert not a.text and a.create.isVisible()
+        for dialog in (a, b):
+            dialog.create.click()
+            status(dialog, "waiting")
+            assert dialog.save.isVisible() and "Zostało" in dialog.state.text()
+        low, high = sorted((a, b), key=lambda x: x.ui.n.uid)
+        save(low, "oferta")
+        save(low, "oferta.pwinvite")
+        assert "już istnieje" in low.error
+        high.copy.click()
+        low.paste.click()
+        wait(lambda: not low.working)
+        assert "Oba urządzenia" in low.note.text()
+        # The first window can be closed and opened again without losing the offer.
+        low.close()
+        low.show()
+        assert low.text and low.save.isVisible()
+        (folder / "zepsuta.pwinvite").write_text("nie zaproszenie")
+        open_file(high, "zepsuta.pwinvite")
+        wait(lambda: not high.working)
+        assert "nie jest prawidłowe" in high.note.text() and high.text
+        open_file(high, "oferta.pwinvite")
+        status(high, "answered")
+        assert high.save.text() == "Zapisz odpowiedź"
+        save(high, "odpowiedz")
+        assert low.open.text() == "Wczytaj odpowiedź"
+        open_file(low, "odpowiedz.pwinvite")
+        for dialog in (low, high):
+            status(dialog, "authenticated")
+            assert not dialog.text and not dialog.save.isVisible()
+            assert "adres lokalny" in dialog.note.text()
+        assert w.grab() and a.grab().save(str(Path(tempfile.gettempdir()) / "direct.png"))
+        w.refresh()
+        assert "(ICE)" in w.details.text() and "ICE" in w.status(peer.uid)
+        w.chat.setText("Bezpośrednio")
+        w.saybtn.click()
+        wait(lambda: any("Bezpośrednio" in row[2] for row in peer.history()))
+        assert w.n.mesh.routes[peer.uid].kind == "ice"
+        # Loss is visible and never hidden by the working LAN path.
+        b.end.click()
+        status(a, "disconnected")
+        assert a.end.text() == "Przywróć zwykłe połączenie" and a.end.isVisible()
+        w.refresh()
+        assert a.STATES["disconnected"] in w.details.text()
+        a.end.click()
+        status(a, "")
+        assert not a.end.isVisible()
+    w.n.ping(peer.uid)
+    assert w.n.mesh.routes[peer.uid].kind == "tcp"
+    w.toggle()
+    a.refresh()
+    assert not a.create.isEnabled()
+    w.toggle()
+    b.timer.stop()
+    a.close()
+    b.close()
 
 
 with tempfile.TemporaryDirectory() as d:
@@ -51,8 +154,6 @@ with tempfile.TemporaryDirectory() as d:
         w.files(w.key(), [f])
         wait(lambda: (peers[0].inbox / f.name).exists())
         assert (peers[0].inbox / f.name).read_bytes() == f.read_bytes()
-        from unittest.mock import patch
-        from desktop import QInputDialog
         with patch.object(QInputDialog, "getItem", return_value=("Zmień nazwę DNS", True)), \
                 patch.object(QInputDialog, "getText", return_value=("studio", True)):
             w.peer_network(peers[0].uid)
@@ -62,6 +163,7 @@ with tempfile.TemporaryDirectory() as d:
                 patch.object(QInputDialog, "getText", return_value=("studio.peerweft.home.arpa", True)):
             w.network_settings()
         assert w.key() == peers[0].uid
+        direct_trial(w, peers[2], path)
         original = w.n.validity
         w.n.validity = (0, int(time.time()) + 3600)
         w.refresh()
