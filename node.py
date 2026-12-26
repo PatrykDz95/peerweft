@@ -180,6 +180,8 @@ class Node(Discovery):
         self.lock = threading.RLock()
         self.closed = threading.Event()
         self.gate = threading.BoundedSemaphore(16)
+        # Connections per address that have not proved a paired identity yet.
+        self.strangers = {}
         self.onepair = threading.Lock()
         self.near, self.up, self.jobs, self.busy, self.feeds = {}, {}, {}, set(), {}
         self._session = ctypes.create_string_buffer(17)
@@ -335,13 +337,32 @@ class Node(Discovery):
             if (
                 not self.active(generation)
                 or (pairing and not self.invitation_seconds())
-                or not self.gate.acquire(False)
+                or not self.greet(addr[0])
             ):
                 raw.close()
                 continue
-            bg(self.handle, raw, addr[0], pairing, generation)
+            if not self.gate.acquire(False):
+                self.settle(addr[0])
+                raw.close()
+                continue
+            bg(self.handle, raw, addr[0], pairing, generation, None, None, True)
 
-    def handle(self, raw, ip, pairing, generation, origin=None, trial=None):
+    def greet(self, ip):
+        """One address may hold at most half of the workers before it signs in."""
+        with self.lock:
+            count = self.strangers.get(ip, 0)
+            if count >= 8:
+                return False
+            self.strangers[ip] = count + 1
+            return True
+
+    def settle(self, ip):
+        with self.lock:
+            count = self.strangers.pop(ip) - 1
+            if count:
+                self.strangers[ip] = count
+
+    def handle(self, raw, ip, pairing, generation, origin=None, trial=None, greeted=False):
         try:
             with raw:
                 raw.settimeout(8)
@@ -359,6 +380,9 @@ class Node(Discovery):
                     key = fingerprint(s.getpeercert(True))
                     if key not in self.peers or (origin and key != origin):
                         return
+                    if greeted:
+                        self.settle(ip)
+                        greeted = False
                     msg = recv(s, 1)
                     with self.lock:
                         if key in self.mesh.trials:
@@ -377,6 +401,8 @@ class Node(Discovery):
             if pairing:
                 self.log("Parowanie", str(e))
         finally:
+            if greeted:
+                self.settle(ip)
             self.gate.release()
 
     def pair(self, ip, port):

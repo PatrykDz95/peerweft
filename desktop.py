@@ -103,6 +103,29 @@ def row(parent, *items):
     return layout
 
 
+def pace(previous, now, pos):
+    """Smoothed bytes per second from two or more readings of one transfer."""
+    if previous is None or pos < previous[1]:
+        return now, pos, 0.0
+    before, start, rate = previous
+    if now - before < 0.5:
+        return previous
+    latest = (pos - start) / (now - before)
+    return now, pos, latest if not rate else rate * 0.7 + latest * 0.3
+
+
+def progress(name, pos, size, rate):
+    text = f"{name}   {pos * 100 / max(size, 1):.0f}%"
+    if rate < 1 or pos >= size:
+        return text
+    speed = f"{rate / 1e6:.1f} MB/s" if rate >= 1e5 else f"{rate / 1e3:.0f} kB/s"
+    left = math.ceil((size - pos) / rate)
+    remaining = (f"{left} s" if left < 60 else f"{math.ceil(left / 60)} min" if left < 3600
+                 else f"{left / 3600:.1f} h")
+    # Polish decimal comma. The file name keeps its dots.
+    return f"{text}   " + speed.replace(".", ",") + "   ok. " + remaining.replace(".", ",")
+
+
 class Map(QWidget):
     def __init__(self, owner):
         super().__init__()
@@ -449,6 +472,7 @@ class Window(QWidget):
         self.backup = Backup(self.n)
         self.outbox = Outbox(self.n)
         self.dialogs = {}
+        self.paces = {}
         self.prev = None
         self.until = 0
         base = QVBoxLayout(self)
@@ -512,6 +536,7 @@ class Window(QWidget):
         row(right, self.options, self.ble)
         self.chat = QLineEdit()
         self.chat.setPlaceholderText("Wiadomość do wybranego urządzenia")
+        self.chat.setMaxLength(4000)
         self.chat.returnPressed.connect(self.say)
         self.saybtn = button("Wyślij", self.say)
         row(base, button("Kanały", self.channels), self.chat, self.saybtn)
@@ -736,11 +761,13 @@ class Window(QWidget):
                 )
             if not history:
                 self.activity.addItem("Tutaj pojawią się wiadomości i transfery.")
+        jobs = n.jobs.copy()
+        self.paces = {job: pace(self.paces.get(job), now, item[1]) for job, item in jobs.items()}
         if now > self.until:
             self.footer.setText(
-                "   ".join(
-                    f"{name}   {pos * 100 / max(size, 1):.0f}%"
-                    for name, pos, size, _ in n.jobs.copy().values()
+                "      ".join(
+                    progress(name, pos, size, self.paces[job][2])
+                    for job, (name, pos, size, _) in jobs.items()
                 )
                 or f"Peerweft   /   W kolejce: {len(self.outbox.items())}   /   Wykryto: {len(n.near)}   /   Port mTLS: {n.port}"
             )
@@ -1068,6 +1095,10 @@ class Window(QWidget):
         if not ok:
             return
         i = opts.index(v)
+        # The record may have been replaced or removed while the dialog was open.
+        p = self.n.peers.get(k)
+        if not p:
+            return
         if i == 0:
             p["auto"] = not p["auto"]
             self.n.save()

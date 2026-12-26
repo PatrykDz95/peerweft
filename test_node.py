@@ -1,6 +1,7 @@
 import os
 import socket
 import ssl
+import sys
 import tempfile
 import threading
 import time
@@ -373,6 +374,21 @@ class Local(unittest.TestCase):
         self.b.close()
         worker.join(5)
         self.assertFalse(worker.is_alive())
+
+    @unittest.skipUnless(sys.platform == "linux", "needs a second loopback address")
+    def test_silent_strangers_do_not_lock_out_paired_devices(self):
+        idle = []
+        try:
+            for _ in range(40):
+                idle.append(socket.create_connection(
+                    ("127.0.0.1", self.b.port), source_address=("127.0.0.2", 0)))
+            self.wait(lambda: self.b.strangers.get("127.0.0.2") == 8)
+            for _ in range(20):
+                self.a.ping(self.key)
+        finally:
+            for s in idle:
+                s.close()
+        self.wait(lambda: not self.b.strangers)
 
     def test_queue_survives_a_connection_that_broke_silently(self):
         f = self.path / "queued.bin"

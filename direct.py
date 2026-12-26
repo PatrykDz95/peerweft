@@ -450,11 +450,13 @@ class Links:
         n = self.node
         with n.lock:
             phase = n.invitations.phase(key)
-            if key in self.transports:
-                return "answered" if phase == "checking" and self.stages[key] == "answer" else phase
-            if phase == "gathering":
+            if phase == "checking" and self.stages.get(key) == "answer":
+                return "answered"
+            if phase not in ("idle", "closed"):
                 return phase
-            return self.outcomes.get(key, "ended" if key in n.mesh.trials else "")
+            # A closing transport reports its outcome a moment later.
+            active = key in self.transports or key in n.mesh.trials
+            return self.outcomes.get(key, "ended" if active else "")
 
     def _accept(self, transport, sock):
         # The other computer may finish connecting first and send a request early.

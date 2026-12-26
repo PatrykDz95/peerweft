@@ -10,7 +10,16 @@ from pathlib import Path
 
 from unittest.mock import patch
 
-from desktop import STYLE, DirectDialog, QApplication, QFileDialog, QInputDialog, Window
+from desktop import (
+    STYLE,
+    DirectDialog,
+    QApplication,
+    QFileDialog,
+    QInputDialog,
+    Window,
+    pace,
+    progress,
+)
 from direct import unavailable
 from node import Node
 from profiles import selected
@@ -138,6 +147,22 @@ def direct_trial(w, peer, folder):
     b.close()
 
 
+def readout():
+    first = pace(None, 10.0, 0)
+    assert first == (10.0, 0, 0.0)
+    assert pace(first, 10.1, 999) is first
+    second = pace(first, 11.0, 8_250_000)
+    assert second[2] == 8_250_000
+    # A resumed transfer starts over instead of showing a negative speed.
+    assert pace(second, 12.0, 0) == (12.0, 0, 0.0)
+    assert progress("↑ a.bin", 0, 0, 0) == "↑ a.bin   0%"
+    assert progress("↑ a.bin", 10, 10, 5) == "↑ a.bin   100%"
+    assert progress("↑ a.b", 10**6, 9 * 10**6, 8.25e6) == "↑ a.b   11%   8,2 MB/s   ok. 1 s"
+    assert progress("x", 0, 10**7, 5e4) == "x   0%   50 kB/s   ok. 4 min"
+    assert progress("x", 0, 10**10, 10**6) == "x   0%   1,0 MB/s   ok. 2,8 h"
+
+
+readout()
 with tempfile.TemporaryDirectory() as d:
     app = QApplication([])
     app.setStyleSheet(STYLE)
@@ -162,6 +187,13 @@ with tempfile.TemporaryDirectory() as d:
         w.chat.setText("Test połączenia")
         w.saybtn.click()
         wait(lambda: any("Test połączenia" in row[2] for row in peers[0].history()))
+        def replaced(*args):
+            w.n.mesh._reset_path(peers[0].uid)
+            return "Przyjmuj pliki bez pytania", True
+
+        with patch.object(QInputDialog, "getItem", replaced):
+            w.options_dialog()
+        assert w.n.peers[peers[0].uid]["auto"]
         with patch.object(w.n, "call", side_effect=OSError("offline")):
             w.chat.setText("Niedoręczona")
             w.saybtn.click()

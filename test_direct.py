@@ -494,6 +494,13 @@ class Traffic(Loopback):
         self.a.ping(self.b.uid)
         self.assertEqual(self.a.mesh.routes[self.b.uid].kind, "tcp")
 
+    def test_status_while_a_transport_closes(self):
+        self.a.direct.offer(self.b.uid)
+        with self.a.lock:
+            self.a.invitations.cancel(self.b.uid)
+            self.assertEqual(self.a.direct.status(self.b.uid), "ended")
+        wait(lambda: self.a.direct.status(self.b.uid) == "no_answer")
+
     def test_refused_file_keeps_the_offer(self):
         offer = self.a.direct.offer(self.b.uid)
         with self.assertRaises(Refused):
