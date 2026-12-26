@@ -43,6 +43,7 @@ See the [standalone Blood GTK experiment](experiments/gtk/README.md) for a Linux
 | [map.blood](map.blood) | SVG device cards, connections, progress and animation |
 | [wire.py](wire.py) and [wasmcore.py](wasmcore.py) | Native and portable bindings, framing and TLS contexts. [bindings.py](bindings.py) reads signatures from the generated out.h |
 | [mesh.py](mesh.py) and [private_dns.py](private_dns.py) | Authenticated relay sessions, reverse connections and the optional local DNS responder |
+| [invitation.py](invitation.py) and [trial.blood](trial.blood) | Signed offer and answer files for the direct trial. Not reachable from the desktop yet. See [INVITATIONS.md](INVITATIONS.md) |
 | [node.py](node.py) | IPv4 sockets, discovery, pairing, messaging and file I/O |
 | [desktop.py](desktop.py) and [extras.py](extras.py) | Qt desktop, persistent queue, folder copies and BLE battery readings |
 

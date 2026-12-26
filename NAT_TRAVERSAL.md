@@ -1,13 +1,29 @@
 # Direct connections without a VPS
 
-**Start here for the next implementation session.** N1 and N2 are implemented as isolated experiments. The TCP and relay features in [NETWORK.md](NETWORK.md) are already available. The desktop cannot yet exchange invitations or carry application traffic over WebRTC.
+**Start here for the next implementation session.** N1 to N3 are implemented as isolated experiments. The TCP and relay features in [NETWORK.md](NETWORK.md) are already available. Signed offer and answer files work in tests only. The desktop cannot yet exchange them or carry application traffic over WebRTC.
 
 ## Handoff as of 2026-12-26
 
 - Product goal: two previously paired computers on different networks exchange a message and a file without a VPS, port forwarding or a third Peerweft node. The desktop user should need no terminal.
-- Implementation: [17e4f7b](https://github.com/PatrykDz95/peerweft/commit/17e4f7be1b69bd242523ab369927d4d82537946b) on `feat/direct-ice`. Check the PR before editing. If unmerged, continue from its current head. Otherwise start from updated main.
-- **Next task: N3.** First add negative tests in `test_invitation.py` with a spy for remote description application. A modified, expired, wrong-recipient or previously consumed answer must result in zero calls. Read `wire.py` for current profile keys and pins. Document the authenticated format and trust boundary before enabling any import. Keep network input disabled until validation and the Blood lifecycle are tested.
+- Implementation: `feat/direct-ice`, [PR #1](https://github.com/PatrykDz95/peerweft/pull/1). N1–N2 are in [17e4f7b](https://github.com/PatrykDz95/peerweft/commit/17e4f7be1b69bd242523ab369927d4d82537946b). N3 is in [078538e](https://github.com/PatrykDz95/peerweft/commit/078538e7d7a939dd4b85539cf1fdeb51e28963fd). Check the PR before editing. If unmerged, continue from its current head. Otherwise start from updated main.
+- **Next task: N4.** Read [INVITATIONS.md](INVITATIONS.md) first. Fix the late answer problem below before writing the bridge. Start with a failing test in `test_ice.py`: the offering side drops all UDP until it imports the answer 60 seconds later, and the channel must still open. Then implement `Negotiator` and `TrialTransport` in one class on a private asyncio loop, register it with `Mesh.begin_trial` and call `Invitations.confirm` only after an authenticated ping.
 - Keep repository prose, tests, identifiers and commit messages in English. Match existing Polish desktop labels. Keep the experiment off by default.
+
+## Open problem: the answer arrives too late behind a NAT
+
+aiortc starts connectivity checks on the answering side as soon as it creates the answer. A person still has to carry that file back. Until the offering side imports it, its router drops those checks. aioice 0.15.1 retransmits at growing intervals and gives up after about 63 seconds. Measured on loopback on 2026-12-26, with the offering side dropping all UDP until it imported the answer:
+
+| Answer imported after | Blocked until import | Blocked, retransmission every 2 s | Never blocked |
+| --- | --- | --- | --- |
+| 5 s | Connected at 7.5 s | 5.5 s | 5.0 s |
+| 20 s | 31.5 s | Not run | Not run |
+| 40 s | No channel within 20 s | 41.6 s | 40.0 s |
+| 90 s | Failed at 63.5 s | 91.6 s | 90.0 s |
+| 150 s | Not run | 151.7 s | 150.1 s |
+
+A LAN trial therefore works at human speed. A trial across two routers would need the answer back within about 30 seconds. The invitation lifetime of 10 minutes does not help, because the transport ends first.
+
+The third column replaced the doubling delay in `aioice.stun.Transaction` with a cap of 2 seconds and enough retries for the whole attempt. That is a private method, so aiortc can stay only with a small, version-checked override or an upstream option. Decide which in N4, limit the override to connectivity checks of a trial, and keep the attempt deadline as the outer bound. The measurement used one simulated filter on loopback, not a real router. Do not run N7 before this is solved.
 
 ## What “without a VPS” means
 
@@ -25,16 +41,17 @@ A direct connection can fail with restrictive NATs or blocked UDP. Report this h
 | [node.py](node.py) | `Node.connect`, `handle`, `call`, `ping` and `push` implement per-request streams. Observe the admission semaphore, generation checks, pause, close and forget paths. |
 | [wire.py](wire.py) | Reuse TLS contexts, pinned fingerprints, bounded reads, framing and typed replies. Each request expects an ordered byte stream. An address learned over UDP is not a TCP endpoint. |
 | [policy.blood](policy.blood), [protocol.blood](protocol.blood) | Put portable state transitions, limits and trial selection rules in Blood. Keep OS I/O, Qt and third-party transports in the host. Do not duplicate the wire protocol. |
+| [invitation.py](invitation.py), [trial.blood](trial.blood) | `Invitations.offer`, `answer` and `accept` verify files and own one attempt per peer. They call the transport only after every check. `Refused.reason` is a stable code for the interface. |
 | [desktop.py](desktop.py) | Extend `Window.peer_network`, `status` and `detail`. Use Qt signals for worker results. Keep the separate GTK experiment out of this change. |
 | [private_dns.py](private_dns.py) | Only authenticated direct IP addresses suitable for existing services belong in A/AAAA. Never publish an ICE candidate, relay IP or local socket adapter as the destination. |
 | [test_mesh.py](test_mesh.py), [gui_test.py](gui_test.py) | Reuse temporary profiles, paired loopback peers and offscreen Qt. Check interoperability with the baseline using [compatibility.py](compatibility.py). |
 
 ## Local experiment and decision
 
-Run `python -m pip install --only-binary=:all: -r requirements-ice.txt` in the development environment, then `PW_LOOP=1 python -m unittest -v test_nat test_ice`. Without aiortc the three WebRTC tests skip. The separate Linux CI job installs it explicitly.
+Run `python -m pip install --only-binary=:all: -r requirements-ice.txt` in the development environment, then `PW_LOOP=1 python -m unittest -v test_nat test_ice test_invitation`. Without aiortc the four WebRTC tests skip. The separate Linux CI job installs it explicitly.
 
 - `test_nat.py` exercises real Peerweft mTLS through a fake socket-pair transport. Register a fresh session with `Mesh.begin_trial`, send incoming streams to `accept_trial`, and observe `routes[key].kind` after ping. Cancellation leaves a blocked entry. Only explicit `end_trial` restores ordinary paths. A transport must close active pipes on shutdown without blocking the node lock.
-- `test_ice.py` exercises real WebRTC with synthetic bytes. A test-only address override restricts gathering to loopback. The test checks bind and send destinations, complete local descriptions, reliable channel reuse of the connection, cancellation, missing answer and socket shutdown. No signaling files or application bridge exist yet. Never reuse this in-process exchange for untrusted input.
+- `test_ice.py` exercises real WebRTC with synthetic bytes. A test-only address override restricts gathering to loopback. The test checks bind and send destinations, complete local descriptions, reliable channel reuse of the connection, cancellation, missing answer and socket shutdown. `test_signed_exchange` passes the same descriptions through signed files. No application bridge exists yet. Its `Negotiation` helper is test-only.
 - Keep aiortc 1.18.0 and aioice 0.15.1 optional. The latter pin covers the address override. Linux x86-64 Python 3.12 passed. Binary-only pip dry runs resolved on Windows x64 and macOS 14 arm64 targets. Neither OS was executed locally. Even without media tracks the dependency graph includes PyAV (roughly 107 MiB Linux wheel) and pylibsrtp. The four distributions declare BSD-3-Clause. Review bundled FFmpeg components and licenses before distribution. A smaller native data-channel library such as libdatachannel would require a separate binding and packaging evaluation. Bare aioice alone lacks the reliable channel needed here.
 
 ## Transport design
@@ -63,9 +80,9 @@ Dates are suggested working slots. Move unfinished checks forward and record act
 
 ### N3 — 29 Dec · Exchange invitations safely
 
-- [ ] Define a separate, versioned offer and answer envelope with a size cap, expiry, random session ID, paired identities, role and complete transport description. Bind the answer to the specific offer. Reject malformed, oversized, replayed, expired, wrong-peer or modified files before dialing.
-- [ ] Implement portable lifecycle rules in Blood. Suggested states: idle → gathering → waiting → checking → authenticated → closed. Cancel on pause, unpair, identity change or shutdown. Give each attempt a fresh generation.
-- [ ] Keep live credentials in memory apart from explicit temporary export files. Explain deletion to the user. Test invalid transitions, simultaneous offers, clock skew and late replies. Do not log descriptions, credentials or candidate addresses.
+- [x] Define a separate, versioned offer and answer envelope with a size cap, expiry, random session ID, paired identities, role and complete transport description. Bind the answer to the specific offer. Reject malformed, oversized, replayed, expired, wrong-peer or modified files before dialing.
+- [x] Implement portable lifecycle rules in Blood. Suggested states: idle → gathering → waiting → checking → authenticated → closed. Cancel on pause, unpair, identity change or shutdown. Give each attempt a fresh generation.
+- [x] Keep live credentials in memory apart from explicit temporary export files. Test invalid transitions, simultaneous offers, clock skew and late replies. Do not log descriptions, credentials or candidate addresses.
 
 ### N4 — 30 Dec · Carry real Peerweft traffic
 
@@ -75,7 +92,7 @@ Dates are suggested working slots. Move unfinished checks forward and record act
 
 ### N5 — 31 Dec · Make the trial usable from the desktop
 
-- [ ] Add “Połączenie bezpośrednie” to the selected peer. A chooses “Utwórz ofertę”. B chooses “Wczytaj ofertę” and “Zapisz odpowiedź”. A chooses “Wczytaj odpowiedź”. Both can cancel. Keep the UI responsive while gathering.
+- [ ] Add “Połączenie bezpośrednie” to the selected peer. A chooses “Utwórz ofertę”. B chooses “Wczytaj ofertę” and “Zapisz odpowiedź”. A chooses “Wczytaj odpowiedź”. Both can cancel. Keep the UI responsive while gathering. When saving a file, tell the user to delete it on both computers after the exchange.
 - [ ] Show the active path and precise failures: waiting for answer, expired, incompatible version, no direct route, identity rejected, disconnected. Only label a route connected after the application handshake and authenticated ping.
 - [ ] Check the actual selected ICE candidate pair using a supported API or equivalent transport evidence. If unavailable, record the limitation. Never infer the path from latency. Exercise success, cancellation and timeout in offscreen Qt.
 
@@ -126,6 +143,7 @@ Before stopping, update the checkboxes, the next task at the top and the log bel
 | --- | --- | --- | --- |
 | 2026-12-26 | Planning baseline 3938bbd. Linux WASM 48/48, GUI OK. | No direct ICE transport or real WAN test yet. | N1: add direct-only regression cases in test_nat.py. |
 | 2026-12-26 | N1–N2, 17e4f7b. Four initial regression tests failed before implementation. Linux 58/58 on each engine, both offscreen GUIs and compatibility with the planning baseline passed. Blood 0.0.23 check and VM tests 18/18 passed. | Native Blood test compilation lacked Clang locally. Used the existing native library and bundled WASM. No WAN test. | N3: write rejection tests before parsing any remote description. |
+| 2026-12-26 | N3, 078538e. Linux 90/90 on each engine, both offscreen GUIs and compatibility with 3938bbd passed. Blood 0.0.23 with LLVM 19: 25/25 tests, and a clean copy rebuilt identical `out.h` and `peerweft.wasm`. Disabling each of 26 host checks in turn made `test_invitation.py` fail. 60,000 mutated inputs gave equal results on both engines. | A late answer cannot connect through a NAT with stock aioice. Windows, macOS and hosted CI not run for this commit. No WAN test. | N4: add the failing late-answer test, then the bridge. |
 
 For a field report use the commit, OS versions, anonymous network types, host-only or STUN mode, selected pair type, elapsed seconds, transfer size, digest match, reconnect outcome and failure category. Omit IPs, real names, IDs, codes and raw logs.
 
