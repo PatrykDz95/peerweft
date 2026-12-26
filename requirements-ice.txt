@@ -1,0 +1,3 @@
+# Optional loopback experiment only. Keep out of desktop distributions.
+aiortc==1.18.0
+aioice==0.15.1

@@ -261,6 +261,7 @@ class Node(Discovery):
 
     def forget(self, k):
         with self.lock:
+            self.mesh.end_trial(k)
             self.mesh.cancel(k)
             self.peers.pop(k, None)
             self.up.pop(k, None)
@@ -289,7 +290,7 @@ class Node(Discovery):
                 continue
             bg(self.handle, raw, addr[0], pairing, generation)
 
-    def handle(self, raw, ip, pairing, generation, origin=None):
+    def handle(self, raw, ip, pairing, generation, origin=None, trial=None):
         try:
             with raw:
                 raw.settimeout(8)
@@ -308,6 +309,12 @@ class Node(Discovery):
                     if key not in self.peers or (origin and key != origin):
                         return
                     msg = recv(s, 1)
+                    with self.lock:
+                        if key in self.mesh.trials:
+                            if trial is None or self.mesh.trials[key] is not trial:
+                                return
+                        elif trial is not None:
+                            return
                     s.settimeout(95)
                     if msg.get("op") in ("tunnel", "standby"):
                         if not origin:
@@ -365,6 +372,7 @@ class Node(Discovery):
             with self.lock:
                 if not self.active(generation):
                     raise ConnectionAbortedError("Sieć wstrzymana")
+                self.mesh.cancel(uid)
                 self.peers[uid] = dict(name=name, ip=ip, port=port, pem=pem, auto=False)
                 self.save()
             self.log(name, "Sparowano")
@@ -392,9 +400,11 @@ class Node(Discovery):
         if k not in self.peers:
             k = self.dns.lookup(k) or k
         t = time.monotonic()
+        peer = self.peers[k]
+        generation = self._transition(0)
         result = self.call(k, "ping")
         with self.lock:
-            if k in self.peers and not self.closed.is_set():
+            if self.peers.get(k) is peer and self.active(generation):
                 self.up[k] = (
                     time.monotonic(),
                     round(1000 * (time.monotonic() - t)),

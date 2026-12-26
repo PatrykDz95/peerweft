@@ -422,7 +422,8 @@ class Window(QWidget):
         )
 
     def status(self, k):
-        prefix = "mesh · " if self.n.mesh.routes.get(k, (None,))[0] else ""
+        route = self.n.mesh.routes.get(k)
+        prefix = {"relay": "mesh · ", "ice": "ICE · "}.get(route.kind, "") if route else ""
         return ("offline", prefix + str(self.n.up.get(k, (0, 0))[1]) + " ms", "brak odpowiedzi")[
             self.state(k)
         ]
@@ -441,8 +442,10 @@ class Window(QWidget):
         route = self.n.mesh.routes.get(k)
         via = ""
         if route and self.state(k):
-            hop = route[0]
+            hop = route.hop
             via = " · bezpośrednio" if not hop else " · mesh przez " + self.n.peers.get(hop, {}).get("name", "?")
+            if route.kind == "ice":
+                via = " · bezpośrednio (ICE)"
         self.details.setText("ID  " + k[:16] + "   •   mTLS" + via + "\n"
                              + self.n.dns.name(k) + "\n" + ", ".join(services))
 

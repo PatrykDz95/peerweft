@@ -83,8 +83,8 @@ class PrivateDNS:
                 else:
                     route = n.mesh.routes.get(key)
                     if item.rdtype in (dns.rdatatype.A, dns.rdatatype.AAAA) and route:
-                        hop, ip, stamp = route
-                        if not hop and ip and time.monotonic() - stamp < 30:
+                        ip = route.ip
+                        if route.kind == "tcp" and ip and time.monotonic() - route.stamp < 30:
                             addr = ipaddress.ip_address(ip)
                             kind = "A" if addr.version == 4 else "AAAA"
                             if item.rdtype == dns.rdatatype.from_text(kind):
