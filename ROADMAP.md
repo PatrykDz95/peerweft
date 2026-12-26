@@ -13,7 +13,7 @@ The next milestone is a reliable two-computer LAN trial. Keep the desktop usable
 
 1. [x] Publish English setup, architecture and test instructions.
 2. [ ] Run the portable engine and offscreen desktop tests automatically on changes.
-3. [ ] Keep queued files safe across restarts, removal during a transfer and offline retries. Show the retry state in the desktop.
+3. [x] Keep queued files safe across restarts, removal during a transfer and offline retries. Show the retry state in the desktop.
 4. [ ] Make pause apply to pairing and pending approvals. Test that resuming never restores an old pairing window.
 5. [ ] Validate discovery, pairing and interrupted transfers on two physical computers. Record OS versions and outcomes without sharing private data.
 6. [ ] Check the battery service with a physical BLE device and verify that unsharing removes the reading.

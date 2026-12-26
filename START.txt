@@ -20,7 +20,7 @@ Using the desktop
   the list switches to its six-device page. Icons depend on device names.
   Mint progress lines show one active transfer per link. Pulsing lines indicate
   availability. Only direct connections appear.
-- “Kolejka” lists pending files. Unchanged files resume from the last saved
+- “Kolejka” shows pending files and approximate retry delays at opening. Unchanged files resume from the last saved
   chunk. Retries wait 2 to 60 seconds. Restarting resets the delay. Removing
   a queue entry does not cancel a transfer already in progress.
 - “Dostęp i kopie” controls automatic acceptance, local trust and one-way

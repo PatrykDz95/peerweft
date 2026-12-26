@@ -86,10 +86,25 @@ class Outbox:
     def __init__(self, node):
         self.n = node
         self.retries = {}
-        with node.lock, node.db:
-            node.db.execute(
-                "create table if not exists queue(id integer primary key, peer, path, size, stamp, state)"
+        # A worker may still finish an entry after the UI removed it.
+        # Never assign that ID to another file, even when the queue is empty.
+        with node.lock, node.db as db:
+            db.execute("begin immediate")
+            schema = db.execute(
+                "select sql from sqlite_master where type='table' and name='queue'"
+            ).fetchone()
+            migrate = schema and "AUTOINCREMENT" not in schema[0].upper()
+            if migrate:
+                db.execute("alter table queue rename to queue_legacy")
+            db.execute(
+                "create table if not exists queue("
+                "id integer primary key autoincrement, peer, path, size, stamp, state)"
             )
+            if migrate:
+                db.execute(
+                    "insert into queue select id,peer,path,size,stamp,state from queue_legacy"
+                )
+                db.execute("drop table queue_legacy")
         bg(self.run)
 
     def add(self, k, paths):
@@ -109,9 +124,15 @@ class Outbox:
             return self.n.db.execute("select * from queue order by id").fetchall()
 
     def remove(self, i):
-        self.retries.pop(i, None)
         with self.n.lock, self.n.db:
+            self.retries.pop(i, None)
             self.n.db.execute("delete from queue where id=?", (i,))
+
+    def retry_seconds(self, i):
+        with self.n.lock:
+            due = self.retries.get(i, (0, 0))[1]
+        now = time.monotonic_ns() // 1000000
+        return max(0, (due - now + 999) // 1000)
 
     def once(self, scheduled=False):
         for i, k, path, size, stamp, state in self.items():
@@ -151,11 +172,13 @@ class Outbox:
                 self.n.push(k, f)
                 self.remove(i)
             except (OSError, EOFError):
-                self.retries[i] = (
-                    attempts + 1,
-                    time.monotonic_ns() // 1000000
-                    + 1000 * core.pw_backoff(attempts + 1),
-                )
+                with self.n.lock:
+                    if self.n.db.execute("select 1 from queue where id=?", (i,)).fetchone():
+                        self.retries[i] = (
+                            attempts + 1,
+                            time.monotonic_ns() // 1000000
+                            + 1000 * core.pw_backoff(attempts + 1),
+                        )
                 continue
             except Exception as e:
                 if self.n.paused:

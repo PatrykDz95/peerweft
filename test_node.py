@@ -198,3 +198,59 @@ class Local(unittest.TestCase):
         f.touch()
         self.a.push(self.key, f)
         self.assertEqual((self.b.inbox / f.name).read_bytes(), b"")
+
+    def test_removal_during_send_preserves_next_file(self):
+        from extras import Outbox
+
+        q = Outbox(self.a)
+        first, second = self.path / "first", self.path / "second"
+        first.touch()
+        second.touch()
+        q.add(self.key, [first])
+        old_id = q.items()[0][0]
+
+        def replace_entry(*args):
+            q.remove(old_id)
+            q.add(self.key, [second])
+
+        self.a.push = replace_entry
+        q.once()
+        self.assertEqual([row[2] for row in q.items()], [str(second)])
+        self.assertNotEqual(q.items()[0][0], old_id)
+
+    def test_upgrade_legacy_queue(self):
+        from extras import Outbox
+
+        path = self.path / "legacy"
+        path.write_bytes(b"old")
+        with self.a.db as db:
+            db.execute("create table queue(id integer primary key, peer, path, size, stamp, state)")
+            db.execute("insert into queue values(7,?,?,?,?,?)",
+                       (self.key, str(path), 3, path.stat().st_mtime_ns, "ready"))
+        q = Outbox(self.a)
+        self.assertEqual(q.items()[0][0], 7)
+        q.once()
+        self.assertEqual((self.b.inbox / path.name).read_bytes(), b"old")
+        q.add(self.key, [path])
+        self.assertGreater(q.items()[0][0], 7)
+
+    def test_queue_restart_and_retry(self):
+        from extras import Outbox
+
+        path = self.path / "pending"
+        path.write_bytes(b"pending")
+        q = Outbox(self.a)
+        self.b.close()
+        q.add(self.key, [path])
+        q.once()
+        entry = q.items()[0][0]
+        self.assertGreater(q.retry_seconds(entry), 0)
+        self.a.close()
+        self.a = self.start("a")
+        q = Outbox(self.a)
+        self.assertEqual(q.items()[0][0], entry)
+        self.assertEqual(q.retry_seconds(entry), 0)
+        self.b = self.start("b")
+        q.once(scheduled=True)
+        self.assertFalse(q.items())
+        self.assertEqual((self.b.inbox / path.name).read_bytes(), b"pending")

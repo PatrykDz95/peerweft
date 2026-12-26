@@ -536,6 +536,12 @@ class Window(QWidget):
             except Exception as e:
                 self.message(str(e))
 
+    def queue_status(self, i):
+        if self.n.paused:
+            return "Wstrzymano"
+        delay = self.outbox.retry_seconds(i)
+        return f"Ponowna próba za ok. {delay} s" if delay else "W kolejce"
+
     def queue(self):
         items = self.outbox.items()
         if not items:
@@ -546,6 +552,7 @@ class Window(QWidget):
             + Path(path).name
             + "  →  "
             + self.n.peers.get(k, {}).get("name", "?")
+            + "  ·  " + self.queue_status(i)
             for i, k, path, *_ in items
         ]
         x, ok = QInputDialog.getItem(
