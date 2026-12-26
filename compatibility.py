@@ -1,4 +1,4 @@
-"""Loopback-only test against an unpacked 0.2 source distribution."""
+"""Loopback-only test against an earlier trusted source tree."""
 
 import os
 import subprocess
@@ -14,7 +14,10 @@ from pathlib import Path
 from node import Node
 root=Path(sys.argv[1])
 b=Node(root/'old','older',lambda _:True,'127.0.0.1',False)
-b.until=time.monotonic()+20
+if hasattr(b, "toggle_invitation"):
+    b.toggle_invitation()
+else:
+    b.until=time.monotonic()+20
 print(b.pairport,flush=True)
 try:
     line=sys.stdin.readline().strip()
@@ -51,7 +54,7 @@ def check(source):
             assert child.returncode == 0 and out.strip() == "ok"
             assert (a.inbox / f.name).read_bytes() == f.read_bytes()
             assert any("Odpowiedź 0.2" in v for _, _, v in a.history())
-            print("0.2 <-> 0.3 OK")
+            print("Previous <-> current OK")
         finally:
             a.close()
             if child.poll() is None:

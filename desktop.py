@@ -610,7 +610,7 @@ class Window(QWidget):
         )
         if not ok or not name.strip():
             return
-        name = name.strip()[:48]
+        name = name.strip()
         if name in self.n.topics:
             action, ok = QInputDialog.getItem(
                 self,
@@ -627,9 +627,15 @@ class Window(QWidget):
                     self, name, "Wiadomość dla uczestników kanału"
                 )
                 if ok and text:
-                    self.n.publish(name, text)
+                    try:
+                        self.n.publish(name, text)
+                    except ValueError:
+                        self.message("Nieprawidłowa wiadomość (1–4000 znaków)")
                 return
-        self.n.subscribe(name)
+        try:
+            self.n.subscribe(name)
+        except ValueError as exc:
+            return self.message(str(exc))
         self.message("Subskrypcje: " + ", ".join(self.n.topics))
 
     def clipboard(self):

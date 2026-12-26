@@ -33,11 +33,11 @@ The app stores its profile in the Qt application data directory. Set `PEERWEFT_H
 | Component | Responsibility |
 | --- | --- |
 | [main.blood](main.blood) | Frame headers, phase transitions, filename checks, transfer limits, availability and routing rules |
-| [protocol.blood](protocol.blood) | Typed validation and serialization of JSON control messages |
+| [protocol.blood](protocol.blood) | Typed JSON, RPC reply matching, channel limits and battery response validation |
 | [engine.blood](engine.blood) | Transfer state, duplicate suppression, address selection, probes, queue and copy policies |
 | [policy.blood](policy.blood) | Pause and approval tickets, single-use invitations, retry deadlines, BLE sample validation and certificate warnings |
 | [map.blood](map.blood) | SVG device cards, connections, progress and animation |
-| [wire.py](wire.py) and [wasmcore.py](wasmcore.py) | Native and portable bindings, framing and TLS contexts |
+| [wire.py](wire.py) and [wasmcore.py](wasmcore.py) | Native and portable bindings, framing and TLS contexts. [bindings.py](bindings.py) reads signatures from the generated out.h |
 | [node.py](node.py) | IPv4 sockets, discovery, pairing, messaging and file I/O |
 | [desktop.py](desktop.py) and [extras.py](extras.py) | Qt desktop, persistent queue, folder copies and BLE battery readings |
 
@@ -65,7 +65,7 @@ PW_WASM=1 python -m unittest -v
 PW_WASM=1 python gui_test.py
 ```
 
-The first command uses the native library if present. In PowerShell set `$env:PW_WASM = "1"` before portable tests. The GUI test starts a real offscreen Qt window and three loopback peers with temporary profiles and automated approvals. It checks discovery, pairing, messaging, file delivery and pause. Use `compatibility.py` only with your own trusted, unpacked 0.2 source tree as its argument. It executes that code to check transfers in both directions.
+The first command uses the native library if present. In PowerShell set `$env:PW_WASM = "1"` before portable tests. The GUI test starts a real offscreen Qt window and three loopback peers with temporary profiles and automated approvals. It checks discovery, pairing, messaging, file delivery and pause. Use `compatibility.py` only with your own trusted, unpacked 0.2 or 0.3 source tree as its argument. It executes that code to check transfers in both directions.
 
 ## Contributing
 

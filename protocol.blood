@@ -43,17 +43,22 @@ fn control(kind: u8, src: [u8]) -> str fails { std.json.Bad } {
         if op == "feed" { return std.json.encode(std.json.decode_bytes<Feed>(src)?) }
         if op == "event" {
             let event = std.json.decode_bytes<Event>(src)?
-            if event.hops < 1 || event.hops > 5 || !hex_id(event.eid,32) || event.topic.len() == 0 || event.topic.len() > 192 { return "" }
+            if event.hops < 1 || event.hops > 5 || !hex_id(event.eid,32) || !valid_topic(event.topic) || !fits_text(event.text,4000) { return "" }
             return std.json.encode(event)
         }
     }
     if kind == 6 {
-        if c.get_field("error")?.is_some() { return std.json.encode(std.json.decode_bytes<Failure>(src)?) }
-        if c.get_field("ok")?.is_some() { return std.json.encode(std.json.decode_bytes<Answer>(src)?) }
-        if c.get_field("offset")?.is_some() { return std.json.encode(std.json.decode_bytes<Offset>(src)?) }
-        if c.get_field("services")?.is_some() { return std.json.encode(std.json.decode_bytes<Status>(src)?) }
-        if c.get_field("names")?.is_some() { return std.json.encode(std.json.decode_bytes<Names>(src)?) }
-        if c.get_field("value")?.is_some() { return std.json.encode(std.json.decode_bytes<Reading>(src)?) }
+        let tag=response_type(src)?
+        if tag==1 {return std.json.encode(std.json.decode_bytes<Failure>(src)?)}
+        if tag==2 {return std.json.encode(std.json.decode_bytes<Answer>(src)?)}
+        if tag==3 {return std.json.encode(std.json.decode_bytes<Offset>(src)?)}
+        if tag==4 {return std.json.encode(std.json.decode_bytes<Status>(src)?)}
+        if tag==5 {return std.json.encode(std.json.decode_bytes<Names>(src)?)}
+        if tag==6 {
+            let reading=std.json.decode_bytes<Reading>(src)?
+            if reading.value>100 {return ""}
+            return std.json.encode(reading)
+        }
     }
     ""
 }
@@ -91,4 +96,74 @@ test "typed packets" {
     assert valid_name("NuL .zip") == 0
     assert valid_name("com1.bin") == 0
     assert valid_name("pamięć.txt") == 1
+}
+
+fn fits_text(value:str, max_chars:u64) -> bool {
+    if value.is_empty() || value.len()>4*max_chars {return false}
+    let count=0u64
+    for _ch in value.chars() {
+        count+=1
+        if count>max_chars {return false}
+    }
+    true
+}
+
+fn valid_topic(value:str) -> bool {
+    if !fits_text(value,48) || value.trim()!=value {return false}
+    for ch in value.chars() {
+        if ch<32 || ch==127 {return false}
+    }
+    true
+}
+
+@export("pw_topic")
+pub fn topic_name(src:[u8]) -> u8 {
+    if src.len()>192 {return 0}
+    let name=std.text.from_utf8_slice(src) ?? ""
+    if valid_topic(name) {return 1}
+    0
+}
+
+// A result must have one discriminator, even before canonicalization.
+// Values are decoded by control() before the host consumes the payload.
+fn response_type(src:[u8]) -> u8 fails { std.json.Bad } {
+    let c=std.json.Cursor.new(src)
+    let tag=0u8
+    if c.get_field("error")?.is_some() {tag=1}
+    if c.get_field("ok")?.is_some() {if tag!=0 {return 0}; tag=2}
+    if c.get_field("offset")?.is_some() {if tag!=0 {return 0}; tag=3}
+    if c.get_field("services")?.is_some() {if tag!=0 {return 0}; tag=4}
+    if c.get_field("names")?.is_some() {if tag!=0 {return 0}; tag=5}
+    if c.get_field("value")?.is_some() {if tag!=0 {return 0}; tag=6}
+    tag
+}
+
+// Input is the typed result emitted by pw_control. Failures are valid for
+// every request and are surfaced to the caller as peer errors.
+@export("pw_reply")
+pub fn matches_reply(operation:[u8], src:[u8]) -> u8 {
+    if operation.len()>16 || src.len()>65536 {return 0}
+    let op=std.text.from_utf8_slice(operation) ?? ""
+    let tag=response_type(src) ?? 0
+    if tag==1 {return 1}
+    if op=="ping" && tag==4 {return 1}
+    if op=="topics" && tag==5 {return 1}
+    if op=="feed" && tag==6 {return 1}
+    if op=="file" && tag==3 {return 1}
+    if tag==2 && (op=="text" || op=="clip" || op=="event" || op=="receipt") {
+        let answer=std.json.decode_bytes<Answer>(src) ?? Answer {ok:false}
+        if answer.ok {return 1}
+    }
+    0
+}
+
+test "channel and reply contracts" {
+    assert topic_name("Café 🌍")==1
+    assert topic_name(" trailing ")==0
+    assert topic_name("a\nb")==0
+    assert matches_reply("text","{\"ok\":true}")==1
+    assert matches_reply("receipt","{\"ok\":false}")==0
+    assert matches_reply("ping","{\"ok\":true}")==0
+    assert matches_reply("file","{\"offset\":0}")==1
+    assert matches_reply("feed","{\"value\":0,\"names\":[]}")==0
 }

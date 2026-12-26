@@ -17,6 +17,7 @@ from zeroconf import IPVersion, ServiceBrowser, ServiceInfo, Zeroconf
 
 from wire import (
     Transfer,
+    canonical,
     certificate_dates,
     context,
     core,
@@ -372,15 +373,7 @@ class Node(Discovery):
             send(s, 2, dict(op=op, **kwargs))
             if op == "ping":
                 s.settimeout(5)
-            r = recv(s, 4)
-            if "error" in r:
-                raise ValueError(r["error"])
-            expected = {"ping": "services", "topics": "names", "feed": "value"}.get(
-                op, "ok"
-            )
-            if expected not in r or (expected == "ok" and r["ok"] is not True):
-                raise ValueError("Odpowiedź nie pasuje do żądania")
-            return r
+            return recv(s, 4, op)
 
     def ping(self, k):
         t = time.monotonic()
@@ -533,9 +526,7 @@ class Node(Discovery):
                     3,
                     dict(op="file", name=filename(path.name), size=size, hash=token),
                 )
-                result = recv(s, 4)
-                if "error" in result:
-                    raise ValueError(result["error"])
+                result = recv(s, 4, "file")
                 pos = int(result["offset"])
                 flow = Transfer(size, pos, lambda: self.active(generation) and self.peers.get(k) is p)
                 f.seek(pos)
@@ -550,28 +541,26 @@ class Node(Discovery):
                     send(s, 4, data)
                     pos += count
                     self.jobs[job] = ("↑ " + path.name, pos, size, k)
-                r = recv(s, 4)
-                if not r.get("ok"):
-                    raise ValueError(r.get("error", "Błąd zapisu"))
-                flow.finish(r["ok"] is True)
+                recv(s, 4, "receipt")
+                flow.finish(True)
                 self.log(self.peers[k]["name"], "↑ " + path.name)
         finally:
             self.jobs.pop(job, None)
 
     def subscribe(self, topic):
         with self.lock:
+            raw = topic.encode("utf-8")
+            if topic not in self.topics and not core.pw_topic(raw, len(raw)):
+                raise ValueError("Nieprawidłowa nazwa kanału (1–48 znaków)")
             self.topics.symmetric_difference_update([topic])
             self.topic_file.write_text(json.dumps(sorted(self.topics)))
 
     def publish(self, topic, text, via=None, eid=None, hops=5):
-        if not isinstance(topic, str) or not isinstance(text, str) or len(text) > 4000:
-            return
-        if not isinstance(hops, int) or not 1 <= hops <= 5:
-            return
         if via is None:
             eid = secrets.token_hex(16)
-        if not isinstance(eid, str) or not re.fullmatch("[0-9a-f]{32}", eid):
-            return
+        # Reuse the wire schema before updating the local event ring or history.
+        event = dict(op="event", topic=topic, text=text, hops=hops, eid=eid)
+        canonical(2, json.dumps(event, ensure_ascii=False).encode())
         with self.lock:
             hops = core.pw_event(
                 self.seen,

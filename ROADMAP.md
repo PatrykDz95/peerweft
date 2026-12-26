@@ -30,8 +30,8 @@ The next milestone is a reliable two-computer LAN trial. Keep the desktop usable
 
 Blood owns packet parsing, transfer and session state, queue decisions, discovery selection, channel routing and SVG generation. The app still needs Python at runtime. Python runs the Qt event loop, holds OS resources and handles sockets, TLS, SQLite, files, BLE and the engine bindings. The optional Windows executable uses a small C launcher. The generated C header describes the native interface.
 
-- [ ] Move remaining request/response matching and channel input rules into Blood. Keep the existing wire format and test both engines.
-- [ ] Reduce duplicate host declarations by checking the bindings against generated exports.
+- [x] Move remaining request/response matching and channel input rules into Blood. Keep the existing wire format and test both engines.
+- [x] Reduce duplicate host declarations by checking the bindings against generated exports.
 - [ ] Evaluate a native Blood desktop host in an isolated prototype. Require working tray controls, drag and drop, local discovery and mutual TLS on all target platforms before replacing the current host.
 
 ## Longer-term work
@@ -48,8 +48,8 @@ Each step has an observable exit condition. Hardware trials can run independentl
 
 | Step | Scope | Acceptance check |
 | --- | --- | --- |
-| A | Blood protocol policy | Match each RPC and transfer phase to its reply, reject mixed results and invalid battery readings. Apply the same Unicode topic and message limits in the desktop and on the wire. |
-| B | Engine interface | Read native signatures from the compiler header. Fail tests on missing or incompatible WASM exports. Compare results with native execution and rebuild from a clean checkout. |
+| A · done | Blood protocol policy | Match each RPC and transfer phase to its reply, reject mixed results and invalid battery readings. Apply the same Unicode topic and message limits in the desktop and on the wire. |
+| B · done | Engine interface | Read native signatures from the compiler header. Fail tests on missing or incompatible WASM exports. Compare results with native execution and rebuild from a clean checkout. |
 | C | Standalone desktop feasibility | Compile an isolated Linux window in Blood. Exercise it with a virtual display and record the boundary between the experiment and the shipping Qt app. |
 | D | Profile recovery | Provide a documented recovery path that preserves the old profile, never activates old trust under a new identity and requires fresh pairing. Verify with temporary profiles. |
 | E | Release readiness | Complete the two-device and BLE checks in TRIAL.md. Record macOS CI separately from physical testing. Check distribution rights and sign only with authorized publisher credentials. |

@@ -43,3 +43,7 @@ Upgrading from 0.2
 Quit the old app and extract 0.3 into a separate directory. The profile path
 is unchanged. Never move private keys between computers. Local tests covered
 0.2 and 0.3 message and file exchange. Physical devices still need testing.
+
+Channel names can contain up to 48 Unicode characters. Choose a name without
+control characters or leading or trailing whitespace. Messages can contain
+1 to 4,000 Unicode characters. Longer input is rejected without publishing.

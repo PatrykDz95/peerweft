@@ -24,37 +24,9 @@ if not Path(__file__).with_name(LIB).exists() or os.getenv("PW_WASM"):
 
     core = Portable()
 else:
-    core = C.CDLL(str(Path(__file__).with_name(LIB)))
-    U, B, P = C.c_uint64, C.c_uint8, C.c_void_p
-    for name, types, result in [
-        ("session", [P, U, B, U, U], U),
-        ("seconds", [U, U], U),
-        ("retry_at", [U, U], U),
-        ("validity", [U, U, U], B),
-        ("battery", [P, U], B),
-        ("frame", [B, U, P, U], U),
-        ("scene", [P, U, P, U], U),
-        ("select", [P, U, P, U], U),
-        ("invite", [P, U], U),
-        ("event", [P, U, P, U, U, B], U),
-        ("step", [P, U, B, U, U, B], U),
-        ("probe", [P, U, B, U], B),
-        ("queue", [B, B, U, U, B], B),
-        ("copy", [U, U, U, U, B, U], B),
-        ("backoff", [U], U),
-        ("control", [B, P, U, P, U], U),
-        ("size", [P, U], U),
-        ("allowed", [B, B], B),
-        ("layout", [U, U], U),
-        ("motion", [U, B, B], U),
-        ("route", [B, B, B], B),
-        ("admit", [U, U, U, B, B], B),
-        ("chunk", [U, U], U),
-        ("state", [U], B),
-        ("name", [P, U], B),
-    ]:
-        f = getattr(core, "pw_" + name)
-        f.argtypes, f.restype = types, result
+    from bindings import native
+
+    core = native(Path(__file__).with_name(LIB))
 
 
 def read(sock, n):
@@ -88,7 +60,7 @@ def send(s, k, data):
     s.sendall(h.raw + data)
 
 
-def recv(s, phase):
+def recv(s, phase, operation=None):
     h = read(s, 8)
     n = core.pw_size(h, 8)
     k = h[3]
@@ -97,7 +69,15 @@ def recv(s, phase):
     data = read(s, n)
     if k == 4:
         return data
-    return json.loads(canonical(k, data))
+    payload = canonical(k, data)
+    if operation is not None:
+        op = operation.encode("ascii")
+        if not core.pw_reply(op, len(op), payload, len(payload)):
+            raise ValueError("Odpowiedź nie pasuje do żądania")
+    result = json.loads(payload)
+    if operation is not None and "error" in result:
+        raise ValueError(result["error"])
+    return result
 
 
 def fingerprint(der):

@@ -68,6 +68,11 @@ class Portable:
     def pw_step(self, record, n, *args):
         return self._buffers("pw_step", record, n, b"", *args)
 
+    def pw_reply(self, operation, n, payload, m):
+        if len(payload) != m:
+            return 0
+        return self._buffers("pw_reply", operation, n, payload)
+
     def pw_select(self, ips, n, nets, m):
         if len(nets) != m:
             return 0

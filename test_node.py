@@ -323,3 +323,14 @@ class Local(unittest.TestCase):
         q.once()
         with self.assertRaises(sqlite3.ProgrammingError):
             self.a.db.execute("select 1")
+
+    def test_invalid_channel_does_not_change_state(self):
+        self.a.subscribe("room")
+        before = self.a.topic_file.read_bytes()
+        with self.assertRaises(ValueError):
+            self.a.subscribe("x" * 49)
+        self.assertEqual(self.a.topic_file.read_bytes(), before)
+        history = self.a.history()
+        with self.assertRaises(ValueError):
+            self.a.publish("room", "x" * 4001)
+        self.assertEqual(history, self.a.history())
