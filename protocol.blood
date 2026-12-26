@@ -8,6 +8,7 @@ namespace peerweft
 @derive(std.Json) struct Names { names: Vec<str> }
 @derive(Copy, std.Json) struct Offset { offset: u64 }
 @derive(Copy, std.Json) struct Reading { value: u64 }
+@derive(std.Json) struct Tunnel { op:str, target:str, visited:Vec<str>, rid:str }
 @derive(std.Json) struct Call { op: str }
 @derive(std.Json) struct TextCall { op: str, value: str }
 @derive(std.Json) struct Feed { op: str, name: str }
@@ -38,7 +39,12 @@ fn control(kind: u8, src: [u8]) -> str fails { std.json.Bad } {
     }
     if kind == 2 {
         let op = c.field("op")?.as_str()?
-        if op == "ping" || op == "topics" { return std.json.encode(std.json.decode_bytes<Call>(src)?) }
+        if op=="tunnel" {
+            let req=std.json.decode_bytes<Tunnel>(src)?
+            if !hex_id(req.rid,32) || !valid_path(req.target,req.visited) {return ""}
+            return std.json.encode(req)
+        }
+        if op == "ping" || op == "topics" || op == "standby" { return std.json.encode(std.json.decode_bytes<Call>(src)?) }
         if op == "text" || op == "clip" { return std.json.encode(std.json.decode_bytes<TextCall>(src)?) }
         if op == "feed" { return std.json.encode(std.json.decode_bytes<Feed>(src)?) }
         if op == "event" {
@@ -150,7 +156,7 @@ pub fn matches_reply(operation:[u8], src:[u8]) -> u8 {
     if op=="topics" && tag==5 {return 1}
     if op=="feed" && tag==6 {return 1}
     if op=="file" && tag==3 {return 1}
-    if tag==2 && (op=="text" || op=="clip" || op=="event" || op=="receipt") {
+    if tag==2 && (op=="text" || op=="clip" || op=="event" || op=="receipt" || op=="tunnel" || op=="standby") {
         let answer=std.json.decode_bytes<Answer>(src) ?? Answer {ok:false}
         if answer.ok {return 1}
     }
@@ -166,4 +172,34 @@ test "channel and reply contracts" {
     assert matches_reply("ping","{\"ok\":true}")==0
     assert matches_reply("file","{\"offset\":0}")==1
     assert matches_reply("feed","{\"value\":0,\"names\":[]}")==0
+}
+
+// A route carries only device fingerprints. Never accept a hostname, port or
+// arbitrary forwarding address from the network. The last entry is the sender.
+fn valid_path(target:str, visited:Vec<str>) -> bool {
+    if !hex_id(target,64) || visited.len()==0 || visited.len()>5 {return false}
+    for i in 0..visited.len() {
+        if !hex_id(visited[i],64) || visited[i]==target {return false}
+        for j in 0..i {
+            if visited[i]==visited[j] {return false}
+        }
+    }
+    true
+}
+
+@export("pw_alias")
+pub fn alias_label(name:[u8]) -> u8 {
+    if name.len()==0 || name.len()>63 || name[0]==45 || name[name.len()-1]==45 {return 0}
+    for i in 0..name.len() {
+        let c=name[i]
+        if c!=45 && (c<97 || c>122) && (c<48 || c>57) {return 0}
+    }
+    1
+}
+
+test "private DNS labels" {
+    assert alias_label("mini-pc")==1
+    assert alias_label("-pc")==0
+    assert alias_label("pc.")==0
+    assert alias_label("pc-")==0
 }

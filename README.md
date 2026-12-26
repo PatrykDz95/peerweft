@@ -1,10 +1,10 @@
 # Peerweft
 
-Peerweft is an experimental desktop app for sharing files and messages between computers on a trusted local network. Pair two computers, select a device on the live map and drop a file on its card. The desktop currently uses Polish labels. The [quick start](START.txt) includes the labels you will see.
+Peerweft is an experimental desktop app for sharing files and messages between paired computers on a LAN or across networks. Pair two computers, select a device on the live map and drop a file on its card. The desktop currently uses Polish labels. The [quick start](START.txt) includes the labels you will see.
 
 **0.3 prototype** · [Roadmap](ROADMAP.md) · [Apache 2.0](LICENSE)
 
-Use non-sensitive test data. The project has not undergone a security audit. Keep the app on a trusted LAN and do not forward its ports on your router.
+Use non-sensitive test data. The project has not undergone a security audit. Start on a trusted LAN. See [Internet links, private DNS and mesh routing](NETWORK.md) before enabling any optional networking features.
 
 ## Run from source
 
@@ -40,6 +40,7 @@ See the [standalone Blood GTK experiment](experiments/gtk/README.md) for a Linux
 | [policy.blood](policy.blood) | Pause and approval tickets, single-use invitations, retry deadlines, BLE sample validation and certificate warnings |
 | [map.blood](map.blood) | SVG device cards, connections, progress and animation |
 | [wire.py](wire.py) and [wasmcore.py](wasmcore.py) | Native and portable bindings, framing and TLS contexts. [bindings.py](bindings.py) reads signatures from the generated out.h |
+| [mesh.py](mesh.py) and [private_dns.py](private_dns.py) | Authenticated relay sessions, reverse connections and the optional local DNS responder |
 | [node.py](node.py) | IPv4 sockets, discovery, pairing, messaging and file I/O |
 | [desktop.py](desktop.py) and [extras.py](extras.py) | Qt desktop, persistent queue, folder copies and BLE battery readings |
 
@@ -51,7 +52,7 @@ Each request opens a TLS connection. An eight-byte header carries the PW marker,
 - Each device generates a self-signed certificate valid for one year. Revocation is local. A warning appears during the final 30 days, on expiry or if the certificate is not yet valid. There is no automatic rotation. Use the [profile change procedure](START.txt) before expiry. Each new identity requires independent verification on both computers.
 - Keys, chat history and received files stay on disk without additional encryption by the app. Never publish your profile or attach it to issues.
 - Channels forward messages through paired subscribers for up to five hops. Intermediaries can read and modify content. Paired peers can see subscription names. Each node remembers the latest 2,048 event IDs in memory. Delivery is best effort.
-- The map shows direct peers. There is no internet relay, NAT traversal, private DNS resolver, remote command execution or general Bluetooth proxy.
+- The map shows paired peers and labels routed sessions. Mesh links can use an operator-provided reachable peer for reverse connections. Private DNS is loopback-only. No system VPN or public rendezvous service is installed.
 
 ## Build and test
 

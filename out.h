@@ -23,6 +23,7 @@ extern "C" {
 #endif
 
 extern uint8_t pw_admit(uint64_t total, uint64_t offset, uint64_t free, uint8_t trusted, uint8_t grant);
+extern uint8_t pw_alias(const uint8_t *name_ptr, size_t name_len);
 extern uint8_t pw_allowed(uint8_t phase, uint8_t kind);
 extern uint64_t pw_backoff(uint64_t attempt);
 extern uint8_t pw_battery(const uint8_t *sample_ptr, size_t sample_len);

@@ -62,3 +62,9 @@ Changing the local identity
 A new profile does not revoke a certificate on other computers. Never share
 the profile directory. Older builds ignore the active-profile selector and
 may reopen the original identity. Do not downgrade against this directory.
+
+Optional networking
+
+Select a paired computer and open “Dostęp i kopie” → “Internet, mesh i DNS”.
+For DNS and the local data port use “Ustawienia” → “Sieć i prywatny DNS”.
+Read NETWORK.md for the three-computer setup and trust requirements.

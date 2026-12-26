@@ -40,7 +40,9 @@ Blood owns packet parsing, transfer and session state, queue decisions, discover
 - [x] Support explicit identity replacement without importing trust. The old profile stays on disk. Follow [the recovery guide](START.txt) to remove old trust on other computers.
 - [x] Record the Linux inventory and add dependency summaries for each desktop CI runner.
 - [ ] Complete [release checks](RELEASE.md), including distribution review, signed Windows and notarized macOS packages, clean installs and upgrades.
-- Evaluate multi-hop topology with explicit consent and distinguish direct links from reported routes. Keep internet routing out of the LAN trial.
+- [x] Add [opt-in application mesh, reachable internet endpoints and private DNS](NETWORK.md). Verify failover, reverse slots, traffic across two intermediates and rejection of untrusted peers with isolated loopback profiles.
+- [ ] Repeat the WAN trial across two real NATs with a reachable third host. Measure reconnection and throughput. Review relay quotas and access policies before public deployment.
+- [ ] Evaluate topology sharing with explicit consent. Distinguish the verified first hop from any reported route.
 
 Update this checklist with each implementation. Mark hardware checks complete only after recording the observation.
 

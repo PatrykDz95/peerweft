@@ -15,6 +15,8 @@ from pathlib import Path
 
 from zeroconf import IPVersion, ServiceBrowser, ServiceInfo, Zeroconf
 
+from mesh import Mesh
+from private_dns import PrivateDNS
 from wire import (
     Transfer,
     canonical,
@@ -153,6 +155,8 @@ class Node(Discovery):
         self.db.execute("create table if not exists log(t,who,what)")
         self.config = self.path / "peers.json"
         self.peers = json.loads(self.config.read_text()) if self.config.exists() else {}
+        self.mesh = Mesh(self)
+        self.dns = PrivateDNS(self)
         self.topic_file = self.path / "topics.json"
         self.topics = (
             set(json.loads(self.topic_file.read_text()))
@@ -183,6 +187,7 @@ class Node(Discovery):
             bg(self.listen, s, bool(i))
         if discover:
             bg(self.announce)
+        self.dns.restore()
         bg(self.watch)
 
     def _transition(self, command, ticket=0):
@@ -199,6 +204,9 @@ class Node(Discovery):
     @paused.setter
     def paused(self, value):
         self._transition(1 if value else 2)
+        if value:
+            self.mesh.cancel()
+            self.mesh.routes.clear()
 
     def toggle_invitation(self):
         return self._transition(3)
@@ -216,6 +224,7 @@ class Node(Discovery):
             self.paused = True
             self.closed.set()
             self.db.close()
+            self.dns.close()
         for s in self.listeners:
             try:
                 s.shutdown(socket.SHUT_RDWR)
@@ -252,9 +261,11 @@ class Node(Discovery):
 
     def forget(self, k):
         with self.lock:
+            self.mesh.cancel(k)
             self.peers.pop(k, None)
             self.up.pop(k, None)
             self.probes.pop(k, None)
+            self.mesh.routes.clear()
             with self.db:
                 if self.db.execute(
                     "select 1 from sqlite_master where name='queue'"
@@ -278,7 +289,7 @@ class Node(Discovery):
                 continue
             bg(self.handle, raw, addr[0], pairing, generation)
 
-    def handle(self, raw, ip, pairing, generation):
+    def handle(self, raw, ip, pairing, generation, origin=None):
         try:
             with raw:
                 raw.settimeout(8)
@@ -294,10 +305,14 @@ class Node(Discovery):
                         self.exchange(s, ip, True, generation)
                         return
                     key = fingerprint(s.getpeercert(True))
-                    if key not in self.peers:
+                    if key not in self.peers or (origin and key != origin):
                         return
                     msg = recv(s, 1)
                     s.settimeout(95)
+                    if msg.get("op") in ("tunnel", "standby"):
+                        if not origin:
+                            self.mesh.serve(key, msg, s, generation)
+                        return
                     result = self.dispatch(key, msg, s, generation)
                     send(s, 6, result)
         except (OSError, EOFError, ValueError, KeyError, TypeError, RuntimeError) as e:
@@ -307,6 +322,8 @@ class Node(Discovery):
             self.gate.release()
 
     def pair(self, ip, port):
+        if ip.lower().rstrip(".").endswith(".peerweft.home.arpa"):
+            raise ValueError("Użyj adresu IP do parowania")
         generation = self._transition(0)
         if not self.active(generation):
             raise ConnectionAbortedError("Sieć wstrzymana")
@@ -357,16 +374,12 @@ class Node(Discovery):
 
     @contextlib.contextmanager
     def connect(self, key):
+        if key not in self.peers:
+            key = self.dns.lookup(key) or key
         if self.paused or self.closed.is_set():
             raise ValueError("Sieć wstrzymana")
-        p = self.peers[key]
-        ip, port = self.near.get(key, (None, p["ip"], p["port"]))[1:]
-        with socket.create_connection((ip, port), 5) as raw:
-            with context(self.path, False, p["pem"]).wrap_socket(raw) as s:
-                if fingerprint(s.getpeercert(True)) != key:
-                    raise ValueError("Niezgodny certyfikat")
-                s.settimeout(100)
-                yield s
+        with self.mesh.connect(key) as s:
+            yield s
 
     def call(self, key, op, **kwargs):
         with self.connect(key) as s:
@@ -376,6 +389,8 @@ class Node(Discovery):
             return recv(s, 4, op)
 
     def ping(self, k):
+        if k not in self.peers:
+            k = self.dns.lookup(k) or k
         t = time.monotonic()
         result = self.call(k, "ping")
         with self.lock:
@@ -405,6 +420,7 @@ class Node(Discovery):
         while not self.closed.wait(1):
             if self.paused:
                 continue
+            self.mesh.maintain()
             with self.lock:
                 for k in self.peers:
                     if k not in self.probes:
@@ -513,6 +529,8 @@ class Node(Discovery):
                 self.busy.remove(token)
 
     def push(self, k, path):
+        if k not in self.peers:
+            k = self.dns.lookup(k) or k
         generation = self._transition(0)
         p = self.peers[k]
         path = Path(path)

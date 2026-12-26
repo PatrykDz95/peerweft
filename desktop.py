@@ -422,7 +422,8 @@ class Window(QWidget):
         )
 
     def status(self, k):
-        return ("offline", str(self.n.up.get(k, (0, 0))[1]) + " ms", "brak odpowiedzi")[
+        prefix = "mesh · " if self.n.mesh.routes.get(k, (None,))[0] else ""
+        return ("offline", prefix + str(self.n.up.get(k, (0, 0))[1]) + " ms", "brak odpowiedzi")[
             self.state(k)
         ]
 
@@ -437,7 +438,13 @@ class Window(QWidget):
             )
             return
         services = self.n.up.get(k, (0, 0, {}))[2].get("services", [])
-        self.details.setText("ID  " + k[:16] + "   •   mTLS\n" + ", ".join(services))
+        route = self.n.mesh.routes.get(k)
+        via = ""
+        if route and self.state(k):
+            hop = route[0]
+            via = " · bezpośrednio" if not hop else " · mesh przez " + self.n.peers.get(hop, {}).get("name", "?")
+        self.details.setText("ID  " + k[:16] + "   •   mTLS" + via + "\n"
+                             + self.n.dns.name(k) + "\n" + ", ".join(services))
 
     def refresh(self):
         n = self.n
@@ -523,7 +530,7 @@ class Window(QWidget):
                     f"{name}   {pos * 100 / max(size, 1):.0f}%"
                     for name, pos, size, _ in n.jobs.copy().values()
                 )
-                or f"LAN   /   W kolejce: {len(self.outbox.items())}   /   Wykryto: {len(n.near)}   /   Peerweft 0.3"
+                or f"Peerweft   /   W kolejce: {len(self.outbox.items())}   /   Wykryto: {len(n.near)}   /   Port mTLS: {n.port}"
             )
 
     def unlock(self):
@@ -660,8 +667,98 @@ class Window(QWidget):
             == QMessageBox.Yes
         )
 
+    def network_settings(self):
+        dns = self.n.dns
+        status = f"127.0.0.1:{dns.port}" if dns.port else (dns.error or "wyłączony")
+        actions = ["Wyłącz DNS" if dns.port else "Włącz DNS", "Znajdź po nazwie DNS"]
+        choice, ok = QInputDialog.getItem(
+            self, "Sieć Peerweft",
+            f"Port danych mTLS: {self.n.port}  •  DNS: {status}\n"
+            "Strefa peerweft.home.arpa · tylko na tym komputerze",
+            actions, 0, False,
+        )
+        if not ok:
+            return
+        if choice == actions[1]:
+            name, ok = QInputDialog.getText(self, "Prywatny DNS", "Pełna nazwa urządzenia")
+            if ok:
+                key = dns.lookup(name)
+                if key:
+                    self.select(key)
+                else:
+                    self.message("Nie znaleziono sparowanego urządzenia")
+            return
+        try:
+            if dns.port:
+                dns.close(disable=True)
+                self.message("Lokalny DNS wyłączony")
+            else:
+                port, ok = QInputDialog.getInt(
+                    self, "Prywatny DNS", "Port UDP i TCP na 127.0.0.1", 53535, 1024, 65535
+                )
+                if ok:
+                    dns.start(port)
+                    self.message(f"DNS działa na 127.0.0.1:{dns.port}")
+        except (OSError, ValueError) as exc:
+            self.message("DNS: " + str(exc))
+
+    def peer_network(self, key):
+        p = self.n.peers[key]
+        endpoint = p.get("endpoint")
+        value = f"{endpoint[0]}:{endpoint[1]}" if endpoint else ""
+        options = [
+            "Adres internetowy i port danych",
+            "Zmień nazwę DNS",
+            ("Wyłącz" if p.get("mesh") else "Włącz") + " mesh z tym urządzeniem",
+            ("Wyłącz" if p.get("reverse") else "Włącz") + " połączenie zwrotne",
+            ("Zabroń" if p.get("relay") else "Zezwól na") + " przekazywanie przez ten komputer",
+        ]
+        choice, ok = QInputDialog.getItem(
+            self, "Internet i mesh",
+            f"{self.n.dns.name(key)}\nAdres: {value or 'automatyczny'}",
+            options, 0, False,
+        )
+        if not ok:
+            return
+        flags = {k: bool(p.get(k)) for k in ("mesh", "reverse", "relay")}
+        try:
+            if choice == options[0]:
+                value, ok = QInputDialog.getText(
+                    self, "Adres internetowy",
+                    "Nazwa hosta lub IPv4:port danych mTLS. Puste pole usuwa adres.",
+                    text=value,
+                )
+                if not ok:
+                    return
+            elif choice == options[1]:
+                label, ok = QInputDialog.getText(
+                    self, "Nazwa DNS", "Nazwa przed .peerweft.home.arpa (puste = automatyczna)",
+                    text=p.get("alias", ""),
+                )
+                if ok:
+                    self.n.dns.rename(key, label)
+                    self.detail()
+                return
+            elif choice == options[2]:
+                flags["mesh"] = not flags["mesh"]
+                if not flags["mesh"]:
+                    flags["reverse"] = flags["relay"] = False
+            elif choice == options[3]:
+                flags["reverse"] = not flags["reverse"]
+            elif choice == options[4]:
+                if not flags["relay"] and not self.ask_local(
+                    "Pozwolić temu urządzeniu korzystać z łącza tego komputera "
+                    "do przesyłania zaszyfrowanych danych do innych węzłów mesh?"
+                ):
+                    return
+                flags["relay"] = not flags["relay"]
+            self.n.mesh.configure(key, address=value, **flags)
+            self.message("Zapisano ustawienia sieci")
+        except (OSError, ValueError, KeyError) as exc:
+            self.message(str(exc))
+
     def settings(self):
-        actions = ["Zmień nazwę", "Otwórz folder odebranych plików", "Utwórz nowy profil"]
+        actions = ["Zmień nazwę", "Otwórz folder odebranych plików", "Utwórz nowy profil", "Sieć i prywatny DNS"]
         choice, ok = QInputDialog.getItem(
             self, "Ustawienia", "Profil · " + self.n.uid[:16], actions, 0, False
         )
@@ -670,6 +767,8 @@ class Window(QWidget):
         if choice == actions[1]:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.n.inbox)))
             return
+        if choice == actions[3]:
+            return self.network_settings()
         if choice == actions[2]:
             return self.fresh_profile()
         name, ok = QInputDialog.getText(
@@ -709,6 +808,7 @@ class Window(QWidget):
             else "Kopiuj folder co 15 s (bez podfolderów)",
             "Odczytaj udostępniony poziom baterii BLE",
             "Usuń zaufanie",
+            "Internet, mesh i DNS",
         ]
         v, ok = QInputDialog.getItem(self, p["name"], k, opts, 0, False)
         if not ok:
@@ -730,6 +830,8 @@ class Window(QWidget):
             self.task(
                 lambda: str(self.n.call(k, "feed", name="BLE")["value"]) + "%", None
             )
+        if i == 4:
+            return self.peer_network(k)
         if i == 3 and self.ask_local("Usunąć to urządzenie?"):
             self.backup.toggle(k)
             self.n.forget(k)

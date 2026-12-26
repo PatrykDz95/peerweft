@@ -51,6 +51,17 @@ with tempfile.TemporaryDirectory() as d:
         w.files(w.key(), [f])
         wait(lambda: (peers[0].inbox / f.name).exists())
         assert (peers[0].inbox / f.name).read_bytes() == f.read_bytes()
+        from unittest.mock import patch
+        from desktop import QInputDialog
+        with patch.object(QInputDialog, "getItem", return_value=("Zmień nazwę DNS", True)), \
+                patch.object(QInputDialog, "getText", return_value=("studio", True)):
+            w.peer_network(peers[0].uid)
+        assert "studio.peerweft.home.arpa" in w.details.text()
+        w.select(peers[1].uid)
+        with patch.object(QInputDialog, "getItem", return_value=("Znajdź po nazwie DNS", True)), \
+                patch.object(QInputDialog, "getText", return_value=("studio.peerweft.home.arpa", True)):
+            w.network_settings()
+        assert w.key() == peers[0].uid
         original = w.n.validity
         w.n.validity = (0, int(time.time()) + 3600)
         w.refresh()
