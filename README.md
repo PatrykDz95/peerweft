@@ -35,6 +35,7 @@ The app stores its profile in the Qt application data directory. Set `PEERWEFT_H
 | [main.blood](main.blood) | Frame headers, phase transitions, filename checks, transfer limits, availability and routing rules |
 | [protocol.blood](protocol.blood) | Typed validation and serialization of JSON control messages |
 | [engine.blood](engine.blood) | Transfer state, duplicate suppression, address selection, probes, queue and copy policies |
+| [policy.blood](policy.blood) | Pause and approval tickets, single-use invitations, retry deadlines, BLE sample validation and certificate warnings |
 | [map.blood](map.blood) | SVG device cards, connections, progress and animation |
 | [wire.py](wire.py) and [wasmcore.py](wasmcore.py) | Native and portable bindings, framing and TLS contexts |
 | [node.py](node.py) | IPv4 sockets, discovery, pairing, messaging and file I/O |
@@ -45,7 +46,7 @@ Each request opens a TLS connection. An eight-byte header carries the PW marker,
 ## Trust and limits
 
 - Discovery advertises a name, ID and ports via `_peerweft._tcp.local.`. Names are self-reported. Compare the entire pairing code on both physical displays during the first TLS exchange. Subsequent requests use mutual TLS and certificate fingerprints.
-- Each device generates a self-signed certificate valid for one year. Revocation is local. There is no automatic rotation. Save needed files and plan to pair again with a fresh profile before expiry.
+- Each device generates a self-signed certificate valid for one year. Revocation is local. A warning appears during the final 30 days, on expiry or if the certificate is not yet valid. There is no automatic rotation. Save needed files and plan to pair again with a fresh profile before expiry.
 - Keys, chat history and received files stay on disk without additional encryption by the app. Never publish your profile or attach it to issues.
 - Channels forward messages through paired subscribers for up to five hops. Intermediaries can read and modify content. Paired peers can see subscription names. Each node remembers the latest 2,048 event IDs in memory. Delivery is best effort.
 - The map shows direct peers. There is no internet relay, NAT traversal, private DNS resolver, remote command execution or general Bluetooth proxy.
@@ -53,6 +54,8 @@ Each request opens a TLS connection. An eight-byte header carries the PW marker,
 ## Build and test
 
 For the optional native build use Blood 0.0.23, clang 19 and wasm-ld 19. Run `sh build.sh` to check and test Blood, generate the C header and build both the native library and portable module. The separate `build-launcher.sh` uses clang and lld-link for the Windows launcher.
+
+The Linux Blood job in [CI](.github/workflows/portable.yml) pins the compiler archive by SHA-256, builds in Debian 13 with LLVM 19 and checks the generated header and WebAssembly module against the committed bytes. When editing Blood sources, regenerate both files with the same toolchain. Remove stale local native builds or force the portable engine when switching branches.
 
 With the virtual environment active, run
 

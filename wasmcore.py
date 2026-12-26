@@ -50,7 +50,7 @@ class Portable:
         with self.lock:
             self.mem.write(self.s, bytes(left), self.ptr)
             args = [self.ptr, size]
-            if name not in ("pw_step", "pw_probe"):
+            if name not in ("pw_step", "pw_probe", "pw_session"):
                 if right:
                     self.mem.write(self.s, right, self.ptr + 65536)
                 args.extend((self.ptr + 65536, len(right)))
@@ -58,6 +58,9 @@ class Portable:
             if not isinstance(left, bytes):
                 left[:] = bytes(self.mem.read(self.s, self.ptr, self.ptr + size))
             return res
+
+    def pw_session(self, record, n, *args):
+        return self._buffers("pw_session", record, n, b"", *args)
 
     def pw_probe(self, record, n, *args):
         return self._buffers("pw_probe", record, n, b"", *args)
@@ -79,8 +82,8 @@ class Portable:
         def call(*args):
             with self.lock:
                 if isinstance(args[0], bytes):
-                    if len(args[0]) > 200:
-                        return 0
+                    if len(args[0]) > 200 or len(args[0]) != args[1]:
+                        return 101 if name == "pw_battery" else 0
                     self.mem.write(self.s, args[0], self.ptr)
                     args = (self.ptr, args[1])
                 return self.f[name](self.s, *args)

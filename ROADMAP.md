@@ -19,9 +19,15 @@ The next milestone is a reliable two-computer LAN trial. Keep the desktop usable
 6. [x] Validate BLE percentage bytes and test the stop-sharing button with synthetic readings.
 7. [ ] Check the battery service with a physical BLE device and verify that unsharing removes the reading.
 
-## After the trial
+## Work independent of hardware
 
-- Add a repeatable Blood build and compare native and WebAssembly behavior in CI.
+- [x] Move pause, single-use invitations, retry timing and BLE sample validation into Blood.
+- [x] Warn about local certificate expiry 30 days in advance, including expired and not-yet-valid certificates.
+- [x] Rebuild with Blood 0.0.23 and LLVM 19 and run the same tests against both engines locally.
+- [ ] Verify the clean rebuild and both test runs on a hosted Linux runner.
+
+## Longer-term work
+
 - Design certificate renewal and recovery before the first profiles expire. Require explicit verification after an identity change.
 - Review dependencies, permissions and distribution licenses. Build signed Windows and notarized macOS packages and test clean installs and upgrades.
 - Evaluate multi-hop topology with explicit consent and distinguish direct links from reported routes. Keep internet routing out of the LAN trial.

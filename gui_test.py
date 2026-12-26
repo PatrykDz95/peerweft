@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as d:
     try:
         wait(lambda: all(p.uid in w.n.near for p in peers))
         for p in peers:
-            p.until = time.monotonic() + 15
+            p.toggle_invitation()
             w.n.pair("127.0.0.1", w.n.invites[p.uid])
             wait(lambda: w.n.uid in p.peers)
             w.n.ping(p.uid)
@@ -44,12 +44,19 @@ with tempfile.TemporaryDirectory() as d:
         w.select(peers[0].uid)
         w.chat.setText("Test połączenia")
         w.saybtn.click()
-        wait(lambda: "Test połączenia" in peers[0].history()[0][2])
+        wait(lambda: any("Test połączenia" in row[2] for row in peers[0].history()))
         f = path / "ORION-R4.stl"
         f.write_bytes(os.urandom(600000))
         w.files(w.key(), [f])
         wait(lambda: (peers[0].inbox / f.name).exists())
         assert (peers[0].inbox / f.name).read_bytes() == f.read_bytes()
+        original = w.n.validity
+        w.n.validity = (0, int(time.time()) + 3600)
+        w.refresh()
+        assert w.certificate_warning.isVisible()
+        w.n.validity = original
+        w.refresh()
+        assert not w.certificate_warning.isVisible()
         w.n.feeds["BLE"] = 0
         w.refresh()
         assert "0%" in w.ble.text()
@@ -57,12 +64,12 @@ with tempfile.TemporaryDirectory() as d:
         w.refresh()
         assert "BLE" not in w.n.feeds and w.ble.text() == "Bluetooth"
         w.reveal.click()
-        assert w.n.until > time.monotonic()
+        assert w.n.invitation_seconds() > 0
         w.pause.click()
-        assert w.n.paused and not w.n.until
+        assert w.n.paused and not w.n.invitation_seconds()
         assert not w.reveal.isEnabled() and not w.pair_button.isEnabled()
         w.pause.click()
-        assert not w.n.paused and not w.n.until
+        assert not w.n.paused and not w.n.invitation_seconds()
         assert w.reveal.isEnabled() and w.pair_button.isEnabled()
         w.refresh()
         app.processEvents()

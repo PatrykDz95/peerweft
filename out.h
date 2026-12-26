@@ -25,6 +25,7 @@ extern "C" {
 extern uint8_t pw_admit(uint64_t total, uint64_t offset, uint64_t free, uint8_t trusted, uint8_t grant);
 extern uint8_t pw_allowed(uint8_t phase, uint8_t kind);
 extern uint64_t pw_backoff(uint64_t attempt);
+extern uint8_t pw_battery(const uint8_t *sample_ptr, size_t sample_len);
 extern uint64_t pw_chunk(uint64_t total, uint64_t offset);
 extern uint64_t pw_control(uint8_t kind, const uint8_t *src_ptr, size_t src_len, uint8_t *dst_ptr, size_t dst_len);
 extern uint8_t pw_copy(uint64_t size, uint64_t stamp, uint64_t last_size, uint64_t last_stamp, uint8_t known, uint64_t age_ms);
@@ -36,12 +37,16 @@ extern uint64_t pw_motion(uint64_t tick, uint8_t inbound, uint8_t active);
 extern uint8_t pw_name(const uint8_t *s_ptr, size_t s_len);
 extern uint8_t pw_probe(uint8_t *state_ptr, size_t state_len, uint8_t action, uint64_t now);
 extern uint8_t pw_queue(uint8_t paused, uint8_t paired, uint64_t now, uint64_t due, uint8_t source);
+extern uint64_t pw_retry_at(uint64_t now, uint64_t attempt);
 extern uint8_t pw_route(uint8_t hops, uint8_t subscribed, uint8_t seen);
 extern uint64_t pw_scene(const uint8_t *src_ptr, size_t src_len, uint8_t *dst_ptr, size_t dst_len);
+extern uint64_t pw_seconds(uint64_t now, uint64_t due);
 extern uint64_t pw_select(const uint8_t *candidates_ptr, size_t candidates_len, const uint8_t *networks_ptr, size_t networks_len);
+extern uint64_t pw_session(uint8_t *state_ptr, size_t state_len, uint8_t op, uint64_t now, uint64_t ticket);
 extern uint64_t pw_size(const uint8_t *h_ptr, size_t h_len);
 extern uint8_t pw_state(uint64_t age);
 extern uint64_t pw_step(uint8_t *session_ptr, size_t session_len, uint8_t event, uint64_t a, uint64_t b, uint8_t trusted);
+extern uint8_t pw_validity(uint64_t now, uint64_t start, uint64_t end);
 
 /* Embedding runtime: a foreign thread registers its exit hook (its arena is adopted
    by its first allocation), and every refused call leaves a zero sentinel plus this

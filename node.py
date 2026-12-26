@@ -17,6 +17,7 @@ from zeroconf import IPVersion, ServiceBrowser, ServiceInfo, Zeroconf
 
 from wire import (
     Transfer,
+    certificate_dates,
     context,
     core,
     digest,
@@ -138,15 +139,14 @@ class Node(Discovery):
         self.name = label(name)
         self.ask = ask
         self.pem = identity(self.path)
+        self.validity = certificate_dates(self.pem)
         self.uid = fingerprint(ssl.PEM_cert_to_DER_cert(self.pem))
         self.lock = threading.RLock()
         self.closed = threading.Event()
         self.gate = threading.BoundedSemaphore(16)
         self.onepair = threading.Lock()
         self.near, self.up, self.jobs, self.busy, self.feeds = {}, {}, {}, set(), {}
-        self._paused = False
-        self._generation = 0
-        self.until = 0
+        self._session = ctypes.create_string_buffer(17)
         self.invites = {}
         self.db = sqlite3.connect(self.path / "activity.db", check_same_thread=False)
         self.db.execute("create table if not exists log(t,who,what)")
@@ -184,25 +184,29 @@ class Node(Discovery):
             bg(self.announce)
         bg(self.watch)
 
+    def _transition(self, command, ticket=0):
+        with self.lock:
+            return core.pw_session(
+                self._session, len(self._session), command,
+                time.monotonic_ns() // 1000000, ticket,
+            )
+
     @property
     def paused(self):
-        return self._paused
+        return not self._transition(0)
 
     @paused.setter
     def paused(self, value):
-        with self.lock:
-            self._paused = bool(value)
-            if value:
-                self.until = 0
-                # A quick resume must not revive an earlier approval dialog.
-                self._generation += 1
+        self._transition(1 if value else 2)
+
+    def toggle_invitation(self):
+        return self._transition(3)
+
+    def invitation_seconds(self):
+        return self._transition(4)
 
     def active(self, generation):
-        return (
-            generation == self._generation
-            and not self.paused
-            and not self.closed.is_set()
-        )
+        return bool(self._transition(6, generation))
 
     def close(self):
         with self.lock:
@@ -263,10 +267,10 @@ class Node(Discovery):
                 raw, addr = s.accept()
             except OSError:
                 return
-            generation = self._generation
+            generation = self._transition(0)
             if (
                 not self.active(generation)
-                or (pairing and time.monotonic() > self.until)
+                or (pairing and not self.invitation_seconds())
                 or not self.gate.acquire(False)
             ):
                 raw.close()
@@ -302,7 +306,7 @@ class Node(Discovery):
             self.gate.release()
 
     def pair(self, ip, port):
-        generation = self._generation
+        generation = self._transition(0)
         if not self.active(generation):
             raise ConnectionAbortedError("Sieć wstrzymana")
         with socket.create_connection((ip, port), 8) as raw:
@@ -316,10 +320,8 @@ class Node(Discovery):
             with self.lock:
                 if not self.active(generation):
                     raise ConnectionAbortedError("Sieć wstrzymana")
-                if server:
-                    if time.monotonic() > self.until:
-                        raise ValueError("Parowanie zamknięte")
-                    self.until = 0
+                if server and not self._transition(5, generation):
+                    raise ValueError("Parowanie zamknięte")
             send(s, 1, dict(name=self.name, pem=self.pem, port=self.port))
             other = recv(s, 0)
             der = ssl.PEM_cert_to_DER_cert(other["pem"])
@@ -518,7 +520,7 @@ class Node(Discovery):
                 self.busy.remove(token)
 
     def push(self, k, path):
-        generation = self._generation
+        generation = self._transition(0)
         p = self.peers[k]
         path = Path(path)
         size = path.stat().st_size

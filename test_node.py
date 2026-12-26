@@ -18,7 +18,7 @@ class Local(unittest.TestCase):
         self.codes = []
         self.a = self.start("a")
         self.b = self.start("b")
-        self.b.until = time.monotonic() + 10
+        self.b.toggle_invitation()
         self.key = self.a.pair("127.0.0.1", self.b.pairport)
         for _ in range(100):
             if self.a.uid in self.b.peers:
@@ -137,7 +137,7 @@ class Local(unittest.TestCase):
         c = self.start("c")
         try:
             c.ask = lambda _: False
-            c.until = time.monotonic() + 10
+            c.toggle_invitation()
             with self.assertRaises(ValueError):
                 self.a.pair("127.0.0.1", c.pairport)
             self.assertNotIn(c.uid, self.a.peers)
@@ -155,16 +155,21 @@ class Local(unittest.TestCase):
     def test_three(self):
         c = self.start("c")
         try:
-            c.until = time.monotonic() + 10
+            c.toggle_invitation()
             self.b.pair("127.0.0.1", c.pairport)
+            for _ in range(200):
+                if self.b.uid in c.peers:
+                    break
+                time.sleep(0.01)
+            self.assertIn(self.b.uid, c.peers)
             for n in (self.a, self.b, c):
                 n.subscribe("dom")
             self.a.publish("dom", "test")
             for _ in range(100):
-                if c.history()[0][2] == "test":
+                if any(msg == "test" for _, _, msg in c.history()):
                     break
                 time.sleep(0.025)
-            self.assertEqual(c.history()[0][2], "test")
+            self.assertIn("test", [msg for _, _, msg in c.history()])
             self.assertNotIn(c.uid, self.a.peers)
         finally:
             c.close()
@@ -259,15 +264,15 @@ class Local(unittest.TestCase):
         self.assertEqual((self.b.inbox / path.name).read_bytes(), b"pending")
 
     def test_pause_closes_invitation_and_blocks_outgoing_pairing(self):
-        self.a.until = time.monotonic() + 60
+        self.a.toggle_invitation()
         self.a.paused = True
-        self.assertEqual(self.a.until, 0)
-        self.b.until = time.monotonic() + 60
+        self.assertEqual(self.a.invitation_seconds(), 0)
+        self.b.toggle_invitation()
         with self.assertRaises(ConnectionAbortedError):
             self.a.pair("127.0.0.1", self.b.pairport)
         self.a.paused = False
-        self.assertEqual(self.a.until, 0)
-        self.assertGreater(self.b.until, time.monotonic())
+        self.assertEqual(self.a.invitation_seconds(), 0)
+        self.assertGreater(self.b.invitation_seconds(), 0)
 
     def test_pause_invalidates_pairing_approval(self):
         c = self.start("c")
@@ -278,7 +283,7 @@ class Local(unittest.TestCase):
                 return True
 
             c.ask = interrupt
-            c.until = time.monotonic() + 30
+            c.toggle_invitation()
             with self.assertRaises((ValueError, EOFError, OSError)):
                 self.a.pair("127.0.0.1", c.pairport)
             self.assertNotIn(c.uid, self.a.peers)

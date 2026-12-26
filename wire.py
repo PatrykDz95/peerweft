@@ -27,6 +27,11 @@ else:
     core = C.CDLL(str(Path(__file__).with_name(LIB)))
     U, B, P = C.c_uint64, C.c_uint8, C.c_void_p
     for name, types, result in [
+        ("session", [P, U, B, U, U], U),
+        ("seconds", [U, U], U),
+        ("retry_at", [U, U], U),
+        ("validity", [U, U, U], B),
+        ("battery", [P, U], B),
         ("frame", [B, U, P, U], U),
         ("scene", [P, U, P, U], U),
         ("select", [P, U, P, U], U),
@@ -97,6 +102,11 @@ def recv(s, phase):
 
 def fingerprint(der):
     return hashlib.sha256(der).hexdigest()
+
+
+def certificate_dates(pem):
+    cert = x509.load_pem_x509_certificate(pem.encode("ascii"))
+    return int(cert.not_valid_before_utc.timestamp()), int(cert.not_valid_after_utc.timestamp())
 
 
 def identity(folder):

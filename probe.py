@@ -6,7 +6,7 @@ with tempfile.TemporaryDirectory() as d:
     time.sleep(4)
     print(a.near, b.near, a.history(), b.history())
     if b.uid in a.near:
-        b.until = time.monotonic() + 15
+        b.toggle_invitation()
         a.pair(a.near[b.uid][1], a.invites[b.uid])
         time.sleep(0.2)
         print(a.ping(b.uid))

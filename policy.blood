@@ -1,0 +1,116 @@
+namespace peerweft
+
+// Session layout: cancelled generation count, invitation deadline (ms), pause bit.
+// Operations: 0 current ticket, 1 pause, 2 resume, 3 toggle invitation,
+// 4 seconds left, 5 consume invitation, 6 validate a pending ticket.
+// Zero is always an inactive ticket. The host serializes access per node.
+@export("pw_session")
+pub fn session(mut state:[u8], op:u8, now:u64, ticket:u64) -> u64 {
+    if state.len()!=17 {return 0}
+    let generation=std.bytes.load_u64_le(state,0)
+    if op==1 {
+        if state[16]==0 && generation<std.u64.MAX {
+            write64(mut state,0,generation+1)
+        }
+        write64(mut state,8,0)
+        state[16]=1
+        return 0
+    }
+    if op==2 {state[16]=0}
+    if state[16]!=0 || generation==std.u64.MAX {return 0}
+    if op==0 || op==2 {return generation+1}
+    if op==6 {
+        if ticket==generation+1 {return 1}
+        return 0
+    }
+    let deadline=std.bytes.load_u64_le(state,8)
+    if op==3 {
+        if deadline>now || now>std.u64.MAX-120000 {
+            write64(mut state,8,0)
+            return 0
+        }
+        write64(mut state,8,now+120000)
+        return 120
+    }
+    if deadline<=now {return 0}
+    if op==4 {return seconds_left(now,deadline)}
+    if op==5 && ticket==generation+1 {
+        write64(mut state,8,0)
+        return 1
+    }
+    0
+}
+
+@export("pw_seconds")
+pub fn seconds_left(now:u64, due:u64) -> u64 {
+    if due<=now {return 0}
+    (due-now-1)/1000+1
+}
+
+@export("pw_retry_at")
+pub fn retry_at(now:u64, attempt:u64) -> u64 {
+    let delay=retry_interval(attempt)*1000
+    if now>std.u64.MAX-delay {return std.u64.MAX}
+    now+delay
+}
+
+// 0% is a valid battery level. 101 is reserved for invalid samples.
+@export("pw_battery")
+pub fn battery(sample:[u8]) -> u8 {
+    if sample.len()!=1 || sample[0]>100 {return 101}
+    sample[0]
+}
+
+test "a pause invalidates tickets and invitations across resume" {
+    let s=[0u8;17]
+    let first=session(mut s,0,100,0)
+    assert first==1
+    assert session(mut s,3,200,0)==120
+    assert session(mut s,1,300,0)==0
+    assert session(mut s,3,400,0)==0
+    assert session(mut s,0,500,0)==0
+    let next=session(mut s,2,600,0)
+    assert next==2
+    assert session(mut s,4,700,0)==0
+    assert session(mut s,6,700,first)==0
+    assert session(mut s,6,700,next)==1
+    assert session(mut s,3,800,0)==120
+    assert session(mut s,5,900,first)==0
+    assert session(mut s,5,900,next)==1
+    assert session(mut s,5,901,next)==0
+}
+test "invitations close at the exact deadline" {
+    let s=[0u8;17]
+    assert session(mut s,3,0,0)==120
+    assert session(mut s,4,119999,0)==1
+    assert session(mut s,5,120000,1)==0
+    assert session(mut s,3,120000,0)==120
+    assert session(mut s,3,120001,0)==0
+}
+test "battery and countdown boundaries" {
+    assert battery([0u8])==0
+    assert battery([100u8])==100
+    assert battery([101u8])==101
+    assert battery([0u8,0])==101
+    assert seconds_left(500,500)==0
+    assert seconds_left(500,1501)==2
+    assert retry_at(500,1)==2500
+    assert retry_at(500,999)==60500
+    assert retry_at(std.u64.MAX,1)==std.u64.MAX
+}
+
+// Certificate status: 0 current, 1 expires within 30 days, 2 expired, 3 not yet valid.
+// All timestamps are UTC seconds. TLS verification remains mandatory in the host.
+@export("pw_validity")
+pub fn validity(now:u64, start:u64, end:u64) -> u8 {
+    if now>=end || end<=start {return 2}
+    if now<start {return 3}
+    if end-now<=2592000 {return 1}
+    0
+}
+test "certificate warning boundaries" {
+    assert validity(100,101,3000000)==3
+    assert validity(100,100,2592101)==0
+    assert validity(100,10,2592100)==1
+    assert validity(100,10,100)==2
+}

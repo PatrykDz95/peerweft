@@ -254,6 +254,9 @@ class Window(QWidget):
             button("Ustawienia", self.settings),
             self.pair_button,
         )
+        self.certificate_warning = txt("")
+        self.certificate_warning.setStyleSheet("color: #ffce80")
+        base.addWidget(self.certificate_warning)
         self.info = txt("")
         self.info.setWordWrap(False)
         self.info.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -433,7 +436,17 @@ class Window(QWidget):
     def refresh(self):
         n = self.n
         now = time.monotonic()
-        left = max(0, int(n.until - now))
+        left = n.invitation_seconds()
+        status = core.pw_validity(int(time.time()), *n.validity)
+        if status:
+            expiry = time.strftime("%Y-%m-%d", time.gmtime(n.validity[1]))
+            self.certificate_warning.setText((
+                "",
+                f"Certyfikat wygasa {expiry} UTC. Przygotuj nowy profil i ponowne parowanie.",
+                "Certyfikat wygasł. Sprawdź zegar i przygotuj nowy profil.",
+                "Certyfikat nie jest jeszcze ważny. Sprawdź datę i godzinę urządzenia.",
+            )[status])
+        self.certificate_warning.setVisible(bool(status))
         level = n.feeds.get("BLE")
         self.ble.setText("Bluetooth" if level is None else f"BLE {level}% · Wyłącz")
         self.reveal.setEnabled(not n.paused)
@@ -508,9 +521,7 @@ class Window(QWidget):
             )
 
     def unlock(self):
-        if self.n.paused:
-            return
-        self.n.until = 0 if self.n.until > time.monotonic() else time.monotonic() + 120
+        self.n.toggle_invitation()
         self.refresh()
 
     def pair(self):

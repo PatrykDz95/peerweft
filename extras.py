@@ -67,9 +67,10 @@ async def nearby():
 
 def battery_percent(value):
     """The BLE Battery Level characteristic contains one percentage byte."""
-    if len(value) != 1 or value[0] > 100:
+    result = core.pw_battery(bytes(value), len(value))
+    if result == 101:
         raise ValueError("Nieprawidłowy poziom baterii BLE")
-    return int(value[0])
+    return result
 
 
 async def battery(device):
@@ -144,7 +145,7 @@ class Outbox:
         with self.n.lock:
             due = self.retries.get(i, (0, 0))[1]
         now = time.monotonic_ns() // 1000000
-        return max(0, (due - now + 999) // 1000)
+        return core.pw_seconds(now, due)
 
     def once(self, scheduled=False):
         for i, k, path, size, stamp, state in self.items():
@@ -192,8 +193,7 @@ class Outbox:
                     if self.n.db.execute("select 1 from queue where id=?", (i,)).fetchone():
                         self.retries[i] = (
                             attempts + 1,
-                            time.monotonic_ns() // 1000000
-                            + 1000 * core.pw_backoff(attempts + 1),
+                            core.pw_retry_at(time.monotonic_ns() // 1000000, attempts + 1),
                         )
                 continue
             except Exception as e:

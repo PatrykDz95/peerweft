@@ -100,3 +100,22 @@ class Engine(unittest.TestCase):
         for data in (b"", bytes([101]), bytes([255]), bytes([50, 20])):
             with self.assertRaises(ValueError):
                 battery_percent(data)
+
+    def test_validity(self):
+        for now, expected in [(49, 3), (50, 0), (100, 1), (2592100, 2)]:
+            self.assertEqual(core.pw_validity(now, 50, 2592100), expected)
+
+    def test_session_deadline_and_ticket(self):
+        state = ctypes.create_string_buffer(17)
+
+        def invoke(op, now, ticket=0):
+            return core.pw_session(state, len(state), op, now, ticket)
+
+        ticket = invoke(0, 0)
+        self.assertEqual(invoke(3, 0), 120)
+        self.assertEqual(invoke(4, 119999), 1)
+        self.assertFalse(invoke(5, 120000, ticket))
+        invoke(1, 120001)
+        invoke(2, 120002)
+        self.assertFalse(invoke(6, 120003, ticket))
+        self.assertTrue(invoke(6, 120004, invoke(0, 120004)))
