@@ -79,6 +79,6 @@ jobs:
           PW_WASM=1 python -m unittest -v
       - name: Smoke-test the isolated Linux Blood desktop
         run: |
-          apt-get install -y --no-install-recommends libgtk-3-dev xvfb xauth
+          apt-get install -y --no-install-recommends libgtk-3-dev librsvg2-common xvfb xauth
           sh experiments/gtk/build.sh
           timeout 20s xvfb-run -a ./build/peerweft-gtk --smoke

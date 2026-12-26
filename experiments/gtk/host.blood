@@ -3,6 +3,13 @@ namespace peerweft
 // Linux 64-bit GTK 3 experiment. The window owns the child widgets.
 // No profile, sockets or pairing secrets are opened by this process.
 extern service Gtk {
+    fn image() -> u64 = "gtk_image_new"
+    fn set_image(widget:u64, pixbuf:u64) = "gtk_image_set_from_pixbuf"
+    fn loader() -> u64 = "gdk_pixbuf_loader_new"
+    fn load(loader:u64, data:[u8], error:u64) -> i32 = "gdk_pixbuf_loader_write"
+    fn finish(loader:u64, error:u64) -> i32 = "gdk_pixbuf_loader_close"
+    fn pixels(loader:u64) -> u64 = "gdk_pixbuf_loader_get_pixbuf"
+    fn width(pixbuf:u64) -> i32 = "gdk_pixbuf_get_width"
     fn now_us() -> u64 = "g_get_monotonic_time"
     fn sleep_us(delay:u64) = "g_usleep"
     fn init(argc:u64, argv:u64) -> i32 = "gtk_init_check"
@@ -37,6 +44,8 @@ pub fn main() -> u8 needs { std.sys.Env } {
         Gtk.add(win,col)
         Gtk.add(col,Gtk.label(c"Peerweft   /   Local session preview"))
         Gtk.add(col,Gtk.label(c"Simulation only · No network connection"))
+        let image=Gtk.image()
+        Gtk.add(col,image)
         let label=Gtk.label(c"Pairing closed")
         let invite=Gtk.toggle(c"Preview invitation")
         let pause=Gtk.toggle(c"Pause session")
@@ -48,6 +57,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
         let step=0u64
         let last_pause=false
         let last_open=false
+        let redraw=0u64
         while Gtk.visible(win)!=0 {
             if smoke {
                 if step==0 {Gtk.set_active(invite,1)}
@@ -56,6 +66,29 @@ pub fn main() -> u8 needs { std.sys.Env } {
             }
             let now=Gtk.now_us()/1000
             let paused=Gtk.active(pause)!=0
+            if paused!=last_pause || now>=redraw || smoke {
+                let devices=Vec<Device>.new()
+                let status=if paused {"Paused"} else {"12 ms"}
+                let dir=if paused {0u64} else {1u64}
+                devices.push(Device {name:"Laptop",status:status.clone(),online:!paused,selected:true,direction:dir,done:37,total:100})
+                devices.push(Device {name:"Raspberry Pi",status:status.clone(),online:!paused,selected:false,direction:0,done:0,total:0})
+                let scene=Scene {width:700,height:360,tick:now,local_name:"Peerweft",devices:move devices,page:1,pages:1}
+                let json=std.json.encode(scene)
+                let svg=[0u8;65536]
+                let n=render_scene(json,mut svg)
+                if n==0 {return 4}
+                let loader=Gtk.loader()
+                let written=Gtk.load(loader,svg[..n],0)
+                let closed=Gtk.finish(loader,0)
+                let pixels=Gtk.pixels(loader)
+                if written==0 || closed==0 || pixels==0 || Gtk.width(pixels)!=700 {
+                    Gtk.release(loader)
+                    return 5
+                }
+                Gtk.set_image(image,pixels)
+                Gtk.release(loader)
+                redraw=now+120
+            }
             if paused!=last_pause {
                 if paused {
                     session(mut state,1,now,0)

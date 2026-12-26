@@ -32,7 +32,7 @@ Blood owns packet parsing, transfer and session state, queue decisions, discover
 
 - [x] Move remaining request/response matching and channel input rules into Blood. Keep the existing wire format and test both engines.
 - [x] Reduce duplicate host declarations by checking the bindings against generated exports.
-- [x] Compile and [exercise the Linux GTK preview under Xvfb](https://github.com/PatrykDz95/peerweft/actions/runs/51994520113). The preview uses Blood for the UI loop and session state.
+- [x] Compile and [exercise the Linux GTK preview under Xvfb](https://github.com/PatrykDz95/peerweft/actions/runs/51994520113). The preview uses Blood for the UI loop, session state and the animated device map. Devices in the preview are simulated.
 - [ ] Bring tray controls, drag and drop, local discovery and mutual TLS to the prototype on each target platform before replacing the Qt host.
 
 ## Longer-term work
