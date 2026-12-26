@@ -162,6 +162,11 @@ with tempfile.TemporaryDirectory() as d:
         w.chat.setText("Test połączenia")
         w.saybtn.click()
         wait(lambda: any("Test połączenia" in row[2] for row in peers[0].history()))
+        with patch.object(w.n, "call", side_effect=OSError("offline")):
+            w.chat.setText("Niedoręczona")
+            w.saybtn.click()
+            wait(lambda: w.chat.text() == "Niedoręczona")
+        w.chat.clear()
         f = path / "ORION-R4.stl"
         f.write_bytes(os.urandom(600000))
         w.files(w.key(), [f])

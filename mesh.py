@@ -226,6 +226,8 @@ class Mesh:
                         raise ConnectionAbortedError("Niezgodny certyfikat")
                     s.settimeout(100)
                     s.peer_ip = s.getpeername()[0]
+                    if near and address == tuple(near[1:]):
+                        self._remember(key, p, address)
                     return s
                 except Exception:
                     s.close()
@@ -233,6 +235,14 @@ class Mesh:
             except OSError as exc:
                 last = exc
         raise last or ConnectionError()
+
+    def _remember(self, key, peer, address):
+        """Keep a discovered address that the certificate has just confirmed."""
+        n = self.node
+        with n.lock:
+            if n.peers.get(key) is peer and (peer["ip"], peer["port"]) != address:
+                peer["ip"], peer["port"] = address
+                n.save()
 
     def _park(self, key, s, gen):
         n = self.node

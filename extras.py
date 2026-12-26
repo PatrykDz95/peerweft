@@ -14,6 +14,8 @@ class Backup:
         self.n = node
         self.db = node.path / "backup.json"
         self.rules = json.loads(self.db.read_text()) if self.db.exists() else {}
+        # Versions that failed for a reason of their own, until the next start.
+        self.refused = {}
         bg(self.run)
 
     def toggle(self, k, path=None):
@@ -41,9 +43,19 @@ class Backup:
             age = max(0, (time.time_ns() - stat.st_mtime_ns) // 1000000)
             if not core.pw_copy(
                 *stamp, *(previous or [0, 0]), int(previous is not None), age
-            ):
+            ) or self.refused.get((k, f)) == stamp:
                 continue
-            self.n.push(k, f)
+            try:
+                self.n.push(k, f)
+            except (OSError, EOFError, ValueError) as error:
+                if self.n.paused or self.rules.get(k) is not rule:
+                    return
+                # Files have a name in their errors, connections do not.
+                if not isinstance(error, ValueError) and not getattr(error, "filename", None):
+                    return
+                self.refused[k, f] = stamp
+                self.n.log("Kopie", f"{f.name}: {getattr(error, 'strerror', None) or error}")
+                continue
             with self.n.lock:
                 rule["sent"][f.name] = stamp
                 self.save()
@@ -51,7 +63,10 @@ class Backup:
     def run(self):
         while not self.n.closed.wait(15):
             for k, rule in self.rules.copy().items():
-                if k not in self.n.peers or k not in self.n.up:
+                seen = self.n.up.get(k)
+                if k not in self.n.peers or not seen:
+                    continue
+                if core.pw_state(int(time.monotonic() - seen[0])) != 1:
                     continue
                 try:
                     self.once(k, rule)
@@ -94,6 +109,7 @@ class Outbox:
     def __init__(self, node):
         self.n = node
         self.retries = {}
+        self.active = set()
         # A worker may still finish an entry after the UI removed it.
         # Never assign that ID to another file, even when the queue is empty.
         with node.lock, node.db as db:
@@ -147,8 +163,10 @@ class Outbox:
         now = time.monotonic_ns() // 1000000
         return core.pw_seconds(now, due)
 
-    def once(self, scheduled=False):
+    def once(self, scheduled=False, peer=None):
         for i, k, path, size, stamp, state in self.items():
+            if peer not in (None, k):
+                continue
             attempts, due = self.retries.get(i, (0, 0))
             try:
                 f = Path(path)
@@ -203,5 +221,19 @@ class Outbox:
                 self.remove(i)
 
     def run(self):
+        # One worker per device, so that a pending approval or a slow transfer
+        # does not hold back files for the others.
         while not self.n.closed.wait(2):
-            self.once(scheduled=True)
+            for k in {row[1] for row in self.items()}:
+                with self.n.lock:
+                    if k in self.active:
+                        continue
+                    self.active.add(k)
+                bg(self.drain, k)
+
+    def drain(self, k):
+        try:
+            self.once(scheduled=True, peer=k)
+        finally:
+            with self.n.lock:
+                self.active.discard(k)

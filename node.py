@@ -34,6 +34,8 @@ from wire import (
 )
 
 SERVICE = "_peerweft._tcp.local."
+BUSY = "Transfer już trwa"
+ANNOUNCE = 5
 
 
 def bg(fn, *args):
@@ -66,7 +68,7 @@ def interfaces():
 
 
 def addresses():
-    return [ip for ip, _ in interfaces()]
+    return sorted(ip for ip, _ in interfaces())
 
 
 def choose_ip(ips, local):
@@ -112,25 +114,54 @@ class Discovery:
                 self.near.pop(k, None)
 
     def announce(self):
-        try:
-            self.z = Zeroconf(interfaces=addresses(), ip_version=IPVersion.V4Only)
-            info = ServiceInfo(
-                SERVICE,
-                self.uid[:40] + "." + SERVICE,
-                port=self.port,
-                parsed_addresses=addresses(),
-                properties={
-                    "pair": str(self.pairport),
-                    "name": self.name,
-                    "id": self.uid,
-                },
-                server="pw-" + self.uid[:16] + ".local.",
-            )
-            self.browser = ServiceBrowser(self.z, SERVICE, self)
-            self.z.register_service(info)
-            self.info = info
-        except Exception as e:
-            self.log("mDNS", str(e))
+        """Advertise now and again whenever the local addresses change."""
+        current = problem = None
+        while not self.closed.is_set():
+            local = addresses()
+            if local != current:
+                try:
+                    with self.advertising:
+                        self.withdraw()
+                        if self.closed.is_set():
+                            return
+                        self.advertise(local)
+                    current, problem = local, None
+                except Exception as e:
+                    if str(e) != problem:
+                        problem = str(e)
+                        self.log("mDNS", problem)
+            self.closed.wait(ANNOUNCE)
+
+    def advertise(self, local):
+        self.z = Zeroconf(interfaces=local, ip_version=IPVersion.V4Only)
+        info = ServiceInfo(
+            SERVICE,
+            self.uid[:40] + "." + SERVICE,
+            port=self.port,
+            parsed_addresses=local,
+            properties={
+                "pair": str(self.pairport),
+                "name": self.name,
+                "id": self.uid,
+            },
+            server="pw-" + self.uid[:16] + ".local.",
+        )
+        self.browser = ServiceBrowser(self.z, SERVICE, self)
+        self.z.register_service(info)
+        self.info = info
+
+    def withdraw(self):
+        z, info = self.z, self.info
+        self.z = self.info = None
+        # Addresses seen on the previous network say nothing about this one.
+        self.near.clear()
+        self.invites.clear()
+        if z:
+            try:
+                if info:
+                    z.unregister_service(info)
+            finally:
+                z.close()
 
 
 class Node(Discovery):
@@ -153,6 +184,9 @@ class Node(Discovery):
         self.near, self.up, self.jobs, self.busy, self.feeds = {}, {}, {}, set(), {}
         self._session = ctypes.create_string_buffer(17)
         self.invites = {}
+        self.z = self.info = None
+        self.advertising = threading.Lock()
+        self.hashes = {}
         self.db = sqlite3.connect(self.path / "activity.db", check_same_thread=False)
         self.db.execute("create table if not exists log(t,who,what)")
         self.config = self.path / "peers.json"
@@ -168,6 +202,7 @@ class Node(Discovery):
             else set()
         )
         self.seen = ctypes.create_string_buffer(32784)
+        self.discard_parts("", 30 * 86400)
         self.probes = {}
         self.listeners = []
         for pairing in (False, True):
@@ -237,10 +272,15 @@ class Node(Discovery):
             except OSError:
                 pass
             s.close()
-        if hasattr(self, "z"):
-            if hasattr(self, "info"):
-                self.z.unregister_service(self.info)
-            self.z.close()
+        with self.advertising:
+            self.withdraw()
+
+    def discard_parts(self, key, age=0):
+        """Delete unfinished downloads of one peer, or all abandoned ones."""
+        for part in self.path.glob(key + "*.part"):
+            with contextlib.suppress(OSError):
+                if time.time() - part.stat().st_mtime >= age:
+                    part.unlink()
 
     def save(self):
         with self.lock:
@@ -273,6 +313,7 @@ class Node(Discovery):
             self.up.pop(k, None)
             self.probes.pop(k, None)
             self.mesh.routes.clear()
+            self.discard_parts(k)
             with self.db:
                 if self.db.execute(
                     "select 1 from sqlite_master where name='queue'"
@@ -285,7 +326,11 @@ class Node(Discovery):
             try:
                 raw, addr = s.accept()
             except OSError:
-                return
+                # A closed listener ends the loop. Running out of descriptors or
+                # a connection reset in the backlog must not.
+                if self.closed.wait(0.2):
+                    return
+                continue
             generation = self._transition(0)
             if (
                 not self.active(generation)
@@ -494,7 +539,7 @@ class Node(Discovery):
 
         with self.lock:
             if token in self.busy:
-                return dict(error="Transfer już trwa")
+                return dict(error=BUSY)
             self.busy.add(token)
         try:
             granted = p["auto"] or self.ask(
@@ -531,9 +576,11 @@ class Node(Discovery):
                 tmp.unlink()
                 return dict(error="Błąd sumy kontrolnej")
             dest = self.inbox / name
+            # Hash before taking the lock. The whole node waits for it.
+            same = dest.is_file() and digest(dest) == token
             with self.lock:
                 flow.finish(verified)
-                if dest.exists() and dest.is_file() and digest(dest) == token:
+                if same and dest.is_file():
                     tmp.unlink()
                 else:
                     if dest.exists():
@@ -545,6 +592,21 @@ class Node(Discovery):
             self.jobs.pop(token, None)
             with self.lock:
                 self.busy.remove(token)
+                if k not in self.peers:
+                    self.discard_parts(k)
+
+    def file_hash(self, path):
+        """Hash once per file version. An offline peer means many attempts."""
+        st = path.stat()
+        version = (st.st_size, st.st_mtime_ns)
+        known = self.hashes.get(path)
+        if known and known[0] == version:
+            return known[1]
+        token = digest(path)
+        self.hashes[path] = (version, token)
+        while len(self.hashes) > 256:
+            self.hashes.pop(next(iter(self.hashes)), None)
+        return token
 
     def push(self, k, path):
         if k not in self.peers:
@@ -553,7 +615,7 @@ class Node(Discovery):
         p = self.peers[k]
         path = Path(path)
         size = path.stat().st_size
-        token = digest(path)
+        token = self.file_hash(path)
         job = secrets.token_hex(8)
         try:
             with self.connect(k) as s, path.open("rb") as f:
@@ -562,7 +624,13 @@ class Node(Discovery):
                     3,
                     dict(op="file", name=filename(path.name), size=size, hash=token),
                 )
-                result = recv(s, 4, "file")
+                try:
+                    result = recv(s, 4, "file")
+                except ValueError as error:
+                    # The receiver may still wait on a connection that broke.
+                    if str(error) == BUSY:
+                        raise ConnectionRefusedError(BUSY) from None
+                    raise
                 pos = int(result["offset"])
                 flow = Transfer(size, pos, lambda: self.active(generation) and self.peers.get(k) is p)
                 f.seek(pos)
@@ -580,6 +648,9 @@ class Node(Discovery):
                 recv(s, 4, "receipt")
                 flow.finish(True)
                 self.log(self.peers[k]["name"], "↑ " + path.name)
+        except ValueError:
+            self.hashes.pop(path, None)
+            raise
         finally:
             self.jobs.pop(job, None)
 

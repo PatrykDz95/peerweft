@@ -428,6 +428,7 @@ class Window(QWidget):
     notice = Signal(str)
     copy = Signal(str)
     scanned = Signal(object)
+    unsent = Signal(str)
 
     def __init__(self, path, root=None):
         super().__init__()
@@ -438,6 +439,7 @@ class Window(QWidget):
         self.copy.connect(self.set_clip)
         self.notice.connect(self.message)
         self.scanned.connect(self.choose_ble)
+        self.unsent.connect(self.restore)
         try:
             name = (path / "name").read_text(encoding="utf-8")
         except UnicodeDecodeError:
@@ -819,11 +821,20 @@ class Window(QWidget):
         if s and k:
 
             def work():
-                self.n.call(k, "text", value=s)
+                try:
+                    self.n.call(k, "text", value=s)
+                except Exception:
+                    self.unsent.emit(s)
+                    raise
                 self.n.log(self.n.peers[k]["name"], "↑ " + s)
 
             self.chat.clear()
             self.task(work)
+
+    def restore(self, text):
+        """Give an undelivered message back, unless the user typed another."""
+        if not self.chat.text():
+            self.chat.setText(text)
 
     def channels(self):
         name, ok = QInputDialog.getText(
