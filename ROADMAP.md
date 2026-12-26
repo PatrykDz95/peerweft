@@ -1,6 +1,6 @@
 # Peerweft roadmap
 
-The next milestone is a reliable two-computer LAN trial. Keep the desktop usable without a terminal. Put portable protocol and state decisions in Blood, with OS integration and Qt in the host.
+**Current priority: [Direct connections without a VPS](NAT_TRAVERSAL.md).** Follow the seven-day implementation plan and update its handoff log. The existing LAN and relay trials remain independent. Keep the desktop usable without a terminal. Put portable protocol and state decisions in Blood, with OS integration and Qt in the host.
 
 ## 0.3 baseline
 
@@ -41,7 +41,7 @@ Blood owns packet parsing, transfer and session state, queue decisions, discover
 - [x] Record the Linux inventory and add dependency summaries for each desktop CI runner.
 - [ ] Complete [release checks](RELEASE.md), including distribution review, signed Windows and notarized macOS packages, clean installs and upgrades.
 - [x] Add [opt-in application mesh, reachable internet endpoints and private DNS](NETWORK.md). Verify failover, reverse slots, traffic across two intermediates and rejection of untrusted peers with isolated loopback profiles.
-- [ ] Repeat the WAN trial across two real NATs with a reachable third host. Measure reconnection and throughput. Review relay quotas and access policies before public deployment.
+- [ ] After the direct-only trial, separately repeat the relay trial across two real NATs with a reachable third host. Measure reconnection and throughput. Review relay quotas and access policies before public deployment.
 - [ ] Evaluate topology sharing with explicit consent. Distinguish the verified first hop from any reported route.
 
 Update this checklist with each implementation. Mark hardware checks complete only after recording the observation.

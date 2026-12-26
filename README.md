@@ -6,6 +6,8 @@ Peerweft is an experimental desktop app for sharing files and messages between p
 
 Use non-sensitive test data. The project has not undergone a security audit. Start on a trusted LAN. See [Internet links, private DNS and mesh routing](NETWORK.md) before enabling any optional networking features.
 
+**Planned work:** [Direct connections without a VPS and developer handoff](NAT_TRAVERSAL.md). The current app still needs a reachable endpoint or relay across isolated networks.
+
 ## Run from source
 
 Use Python 3.12. The repository includes the compiled Blood engine in `peerweft.wasm`. The app uses Wasmtime when no native library is present. Linux needs a graphical desktop and the system libraries for Qt.
