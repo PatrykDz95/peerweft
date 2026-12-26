@@ -24,7 +24,15 @@ The next milestone is a reliable two-computer LAN trial. Keep the desktop usable
 - [x] Move pause, single-use invitations, retry timing and BLE sample validation into Blood.
 - [x] Warn about local certificate expiry 30 days in advance, including expired and not-yet-valid certificates.
 - [x] Rebuild with Blood 0.0.23 and LLVM 19 and run the same tests against both engines locally.
-- [ ] Verify the clean rebuild and both test runs on a hosted Linux runner.
+- [x] [Verify the clean rebuild and both test runs on a hosted Linux runner](https://github.com/PatrykDz95/peerweft/actions/runs/51990491906).
+
+## Language migration
+
+Blood owns packet parsing, transfer and session state, queue decisions, discovery selection, channel routing and SVG generation. The app still needs Python at runtime. Python runs the Qt event loop, holds OS resources and handles sockets, TLS, SQLite, files, BLE and the engine bindings. The optional Windows executable uses a small C launcher. The generated C header describes the native interface.
+
+- [ ] Move remaining request/response matching and channel input rules into Blood. Keep the existing wire format and test both engines.
+- [ ] Reduce duplicate host declarations by checking the bindings against generated exports.
+- [ ] Evaluate a native Blood desktop host in an isolated prototype. Require working tray controls, drag and drop, local discovery and mutual TLS on all target platforms before replacing the current host.
 
 ## Longer-term work
 
