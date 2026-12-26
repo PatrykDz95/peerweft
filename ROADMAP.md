@@ -32,12 +32,14 @@ Blood owns packet parsing, transfer and session state, queue decisions, discover
 
 - [x] Move remaining request/response matching and channel input rules into Blood. Keep the existing wire format and test both engines.
 - [x] Reduce duplicate host declarations by checking the bindings against generated exports.
-- [ ] Evaluate a native Blood desktop host in an isolated prototype. Require working tray controls, drag and drop, local discovery and mutual TLS on all target platforms before replacing the current host.
+- [x] Compile and [exercise the Linux GTK preview under Xvfb](https://github.com/PatrykDz95/peerweft/actions/runs/51994520113). The preview uses Blood for the UI loop and session state.
+- [ ] Bring tray controls, drag and drop, local discovery and mutual TLS to the prototype on each target platform before replacing the Qt host.
 
 ## Longer-term work
 
-- Design certificate renewal and recovery before the first profiles expire. Require explicit verification after an identity change.
-- Review dependencies, permissions and distribution licenses. Build signed Windows and notarized macOS packages and test clean installs and upgrades.
+- [x] Support explicit identity replacement without importing trust. The old profile stays on disk. Follow [the recovery guide](START.txt) to remove old trust on other computers.
+- [x] Record the Linux inventory and add dependency summaries for each desktop CI runner.
+- [ ] Complete [release checks](RELEASE.md), including distribution review, signed Windows and notarized macOS packages, clean installs and upgrades.
 - Evaluate multi-hop topology with explicit consent and distinguish direct links from reported routes. Keep internet routing out of the LAN trial.
 
 Update this checklist with each implementation. Mark hardware checks complete only after recording the observation.
@@ -50,8 +52,8 @@ Each step has an observable exit condition. Hardware trials can run independentl
 | --- | --- | --- |
 | A · done | Blood protocol policy | Match each RPC and transfer phase to its reply, reject mixed results and invalid battery readings. Apply the same Unicode topic and message limits in the desktop and on the wire. |
 | B · done | Engine interface | Read native signatures from the compiler header. Fail tests on missing or incompatible WASM exports. Compare results with native execution and rebuild from a clean checkout. |
-| C | Standalone desktop feasibility | Compile an isolated Linux window in Blood. Exercise it with a virtual display and record the boundary between the experiment and the shipping Qt app. |
-| D | Profile recovery | Provide a documented recovery path that preserves the old profile, never activates old trust under a new identity and requires fresh pairing. Verify with temporary profiles. |
+| C · prototype tested | Standalone desktop feasibility | Compile an isolated Linux window in Blood. Exercise it with a virtual display and record the boundary between the experiment and the shipping Qt app. |
+| D · done | Profile recovery | Provide a documented recovery path that preserves the old profile, never activates old trust under a new identity and requires fresh pairing. Verify with temporary profiles. |
 | E | Release readiness | Complete the two-device and BLE checks in TRIAL.md. Record macOS CI separately from physical testing. Check distribution rights and sign only with authorized publisher credentials. |
 
 Run Blood checks, both engine test suites and the offscreen GUI before publishing changes to the protocol. Preserve the 0.3 wire framing. For changes to the client, verify interoperability with an earlier checkout using temporary loopback nodes.

@@ -48,7 +48,7 @@ Each request opens a TLS connection. An eight-byte header carries the PW marker,
 ## Trust and limits
 
 - Discovery advertises a name, ID and ports via `_peerweft._tcp.local.`. Names are self-reported. Compare the entire pairing code on both physical displays during the first TLS exchange. Subsequent requests use mutual TLS and certificate fingerprints.
-- Each device generates a self-signed certificate valid for one year. Revocation is local. A warning appears during the final 30 days, on expiry or if the certificate is not yet valid. There is no automatic rotation. Save needed files and plan to pair again with a fresh profile before expiry.
+- Each device generates a self-signed certificate valid for one year. Revocation is local. A warning appears during the final 30 days, on expiry or if the certificate is not yet valid. There is no automatic rotation. Use the [profile change procedure](START.txt) before expiry. Each new identity requires independent verification on both computers.
 - Keys, chat history and received files stay on disk without additional encryption by the app. Never publish your profile or attach it to issues.
 - Channels forward messages through paired subscribers for up to five hops. Intermediaries can read and modify content. Paired peers can see subscription names. Each node remembers the latest 2,048 event IDs in memory. Delivery is best effort.
 - The map shows direct peers. There is no internet relay, NAT traversal, private DNS resolver, remote command execution or general Bluetooth proxy.

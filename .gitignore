@@ -25,3 +25,8 @@ build/
 peers.json
 topics.json
 backup.json
+active-profile
+active.lock
+.selector-*
+profile-*/
+Odebrane/

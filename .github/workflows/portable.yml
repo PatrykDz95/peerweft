@@ -23,6 +23,21 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: python -m pip install -r requirements.txt
+      - run: python -m pip check
+      - name: Summarize installed dependencies
+        shell: python {0}
+        run: |
+          import html, os, platform
+          from importlib.metadata import distributions
+          def cell(value):
+              return html.escape(" ".join(value.split())[:160]).replace("|", "&#124;")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              print(f"## {platform.system()} {platform.machine()} / Python {platform.python_version()}", file=out)
+              print("| Package | Version | Declared license |", file=out)
+              print("| --- | --- | --- |", file=out)
+              for dist in sorted(distributions(), key=lambda d: d.name.lower()):
+                  license = dist.metadata.get("License-Expression") or dist.metadata.get("License") or "Review manually"
+                  print(f"| {cell(dist.name)} | {cell(dist.version)} | {cell(license)} |", file=out)
       - run: python -m unittest -v
       - name: Install Qt runtime libraries
         if: runner.os == 'Linux'

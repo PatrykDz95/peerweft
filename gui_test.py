@@ -10,6 +10,7 @@ from pathlib import Path
 
 from desktop import STYLE, QApplication, Window
 from node import Node
+from profiles import selected
 
 
 def wait(predicate):
@@ -74,6 +75,12 @@ with tempfile.TemporaryDirectory() as d:
         w.refresh()
         app.processEvents()
         assert w.grab().save(str(Path(tempfile.gettempdir()) / "gui.png"))
+        w.ask_local = lambda _: False
+        w.fresh_profile()
+        assert selected(path) == path and not w.n.paused
+        w.ask_local = lambda _: True
+        w.fresh_profile()
+        assert selected(path) != path and w.n.paused
         print("GUI OK")
     finally:
         w.n.close()

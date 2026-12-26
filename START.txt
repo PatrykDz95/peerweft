@@ -47,3 +47,18 @@ is unchanged. Never move private keys between computers. Local tests covered
 Channel names can contain up to 48 Unicode characters. Choose a name without
 control characters or leading or trailing whitespace. Messages can contain
 1 to 4,000 Unicode characters. Longer input is rejected without publishing.
+
+Changing the local identity
+
+1. Finish active transfers. Open “Ustawienia” and choose “Utwórz nowy profil”.
+   Note the old inbox location shown in the confirmation. Decline to keep
+   the existing profile. Confirming creates a new identity and exits.
+2. Launch Peerweft again. The new profile has a separate inbox, keys and
+   history. Previous subscriptions, automatic acceptance, scheduled copies
+   and pending transfers are inactive. Your old data remains on disk.
+3. Remove the old trust entry on every other device under “Dostęp i kopie”.
+   Pair again and compare every code group. Re-enable copies only if needed.
+
+A new profile does not revoke a certificate on other computers. Never share
+the profile directory. Older builds ignore the active-profile selector and
+may reopen the original identity. Do not downgrade against this directory.

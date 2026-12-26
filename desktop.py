@@ -51,6 +51,7 @@ from PySide6.QtWidgets import (
 from extras import Backup, Outbox, battery, nearby
 from node import Node, addresses, bg, label
 from wire import core
+from profiles import prepare_fresh, selected
 
 STYLE = """
 QWidget{background:#10141d;color:#eef3fc;font:14px 'Inter','Segoe UI','DejaVu Sans'}
@@ -225,15 +226,20 @@ class Window(QWidget):
     copy = Signal(str)
     scanned = Signal(object)
 
-    def __init__(self, path):
+    def __init__(self, path, root=None):
         super().__init__()
+        self.profile_root = root or path
         self.setWindowTitle("Peerweft")
         self.resize(1200, 855)
         self.question.connect(self.confirm)
         self.copy.connect(self.set_clip)
         self.notice.connect(self.message)
         self.scanned.connect(self.choose_ble)
-        self.n = Node(path, (path / "name").read_text(), self.ask)
+        try:
+            name = (path / "name").read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            name = (path / "name").read_text()
+        self.n = Node(path, name, self.ask)
         self.n.clip = self.copy.emit
         self.backup = Backup(self.n)
         self.outbox = Outbox(self.n)
@@ -655,6 +661,17 @@ class Window(QWidget):
         )
 
     def settings(self):
+        actions = ["Zmień nazwę", "Otwórz folder odebranych plików", "Utwórz nowy profil"]
+        choice, ok = QInputDialog.getItem(
+            self, "Ustawienia", "Profil · " + self.n.uid[:16], actions, 0, False
+        )
+        if not ok:
+            return
+        if choice == actions[1]:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.n.inbox)))
+            return
+        if choice == actions[2]:
+            return self.fresh_profile()
         name, ok = QInputDialog.getText(
             self,
             "Ustawienia",
@@ -662,7 +679,25 @@ class Window(QWidget):
             text=self.n.name,
         )
         if ok and name.strip():
-            (self.n.path / "name").write_text(label(name))
+            (self.n.path / "name").write_text(label(name), encoding="utf-8")
+
+    def fresh_profile(self):
+        if not self.ask_local(
+            "Utworzyć nowy profil i zamknąć aplikację? Po ponownym uruchomieniu "
+            "trzeba sparować urządzenia od nowa. Usuń stary wpis na pozostałych "
+            "urządzeniach. Historia, kolejka i kopie pozostaną w starym profilu. "
+            "Dotychczasowe pliki znajdziesz tutaj:\n" + str(self.n.inbox)
+        ):
+            return
+        was_paused = self.n.paused
+        self.n.paused = True
+        try:
+            prepare_fresh(self.profile_root, self.n.path, self.n.name)
+        except (OSError, ValueError) as exc:
+            self.n.paused = was_paused
+            self.message("Nie udało się utworzyć profilu: " + str(exc))
+            return
+        QApplication.quit()
 
     def options_dialog(self):
         k = self.key()
@@ -747,6 +782,8 @@ def main():
     if not lock.tryLock(0):
         QMessageBox.information(None, "Peerweft", "Ten profil jest już otwarty.")
         return
+    root = path
+    path = selected(root)
     if not (path / "name").exists():
         name, ok = QInputDialog.getText(
             None,
@@ -756,8 +793,8 @@ def main():
         )
         if not ok:
             return
-        (path / "name").write_text(label(name))
-    win = Window(path)
+        (path / "name").write_text(label(name), encoding="utf-8")
+    win = Window(path, root)
     win.show()
     app.exec()
     win.n.close()
