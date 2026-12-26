@@ -6,7 +6,7 @@ Peerweft is an experimental desktop app for sharing files and messages between p
 
 Use non-sensitive test data. The project has not undergone a security audit. Start on a trusted LAN. See [Internet links, private DNS and mesh routing](NETWORK.md) before enabling any optional networking features.
 
-**Planned work:** [Direct connections without a VPS and developer handoff](NAT_TRAVERSAL.md). The current app still needs a reachable endpoint or relay across isolated networks.
+**Experimental:** [direct connections without a VPS](NAT_TRAVERSAL.md) between two paired computers behind NAT routers. They work in a simulated network and wait for a trial between real ones. Without them the app needs a reachable endpoint or relay across isolated networks.
 
 ## Run from source
 
@@ -43,7 +43,8 @@ See the [standalone Blood GTK experiment](experiments/gtk/README.md) for a Linux
 | [map.blood](map.blood) | SVG device cards, connections, progress and animation |
 | [wire.py](wire.py) and [wasmcore.py](wasmcore.py) | Native and portable bindings, framing and TLS contexts. [bindings.py](bindings.py) reads signatures from the generated out.h |
 | [mesh.py](mesh.py) and [private_dns.py](private_dns.py) | Authenticated relay sessions, reverse connections and the optional local DNS responder |
-| [invitation.py](invitation.py) and [trial.blood](trial.blood) | Signed offer and answer files for the direct trial. Not reachable from the desktop yet. See [INVITATIONS.md](INVITATIONS.md) |
+| [direct.py](direct.py) | Optional WebRTC transport and the state of each direct attempt |
+| [invitation.py](invitation.py) and [trial.blood](trial.blood) | Signed [offer and answer files](INVITATIONS.md), attempt lifecycle, address policy and flow control |
 | [node.py](node.py) | IPv4 sockets, discovery, pairing, messaging and file I/O |
 | [desktop.py](desktop.py) and [extras.py](extras.py) | Qt desktop, persistent queue, folder copies and BLE battery readings |
 

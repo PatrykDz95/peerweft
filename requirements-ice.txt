@@ -1,3 +1,4 @@
-# Optional loopback experiment only. Keep out of desktop distributions.
+# Optional: direct trials without a VPS. Not part of desktop bundles yet, see RELEASE.md.
+# direct.py relies on these exact versions.
 aiortc==1.18.0
 aioice==0.15.1

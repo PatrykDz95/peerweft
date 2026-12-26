@@ -5,7 +5,7 @@ The current repository is a source preview. No release signing or publication ru
 ## Evidence per candidate
 
 1. Choose a commit with a successful Blood rebuild, matching header and WASM, and passing desktop jobs for each supported OS. Inspect the dependency table in each job summary. Retain the commit ID, compiler version, platform, CPU architecture and exact runtime inventory with the release record.
-2. Build from a clean checkout. Include all runtime modules, including invitation.py, mesh.py, private_dns.py, profiles.py, the portable engine and launcher. Include out.h and bindings.py if using a native engine. Exclude user data, profiles, test logs and temporary folders. Verify artifact hashes before signing.
+2. Build from a clean checkout. Include all runtime modules, including direct.py, invitation.py, mesh.py, private_dns.py, profiles.py, the portable engine and launcher. Include out.h and bindings.py if using a native engine. Exclude user data, profiles, test logs and temporary folders. Verify artifact hashes before signing.
 3. Review the actual distribution including native libraries, plugins, Python, the Blood runtime and any installer dependencies. Collect upstream license texts, notices, corresponding sources where applicable and the build instructions. Wheel metadata alone cannot establish redistribution rights.
 4. Sign and verify Windows and macOS packages with the publisher's authorized credentials. Notarize and staple the macOS bundle. Keep signing keys outside the repository and all untrusted workflows.
 5. On clean machines test first launch, platform prompts, an upgrade from 0.3 with a disposable profile, explicit identity replacement and quit from the tray. Complete [the physical trial](TRIAL.md). Retain redacted observations for each OS.
@@ -24,6 +24,8 @@ These are declarations from a Python 3.12 test environment. Check the CI summary
 | cffi 2.1.1 | MIT-0 |
 | pycparser 3.12 | BSD-3-Clause |
 | dnspython 2.8.0 | ISC |
+
+Direct trials add aiortc 1.18.0, aioice 0.15.1, PyAV and pylibsrtp, all declared as BSD-3-Clause. PyAV wheels contain FFmpeg libraries with their own licenses. Bundles do not include these packages. Without them the desktop explains what is missing and everything else works.
 
 ## Permission checks
 

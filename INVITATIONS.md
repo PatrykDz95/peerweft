@@ -1,6 +1,6 @@
 # Offer and answer files
 
-Version 1 of the manual exchange for the [direct trial](NAT_TRAVERSAL.md). The format and checks are implemented in [invitation.py](invitation.py) and [trial.blood](trial.blood). The desktop cannot create or import these files yet, and no network request reaches this code.
+Version 1 of the manual exchange for the [direct trial](NAT_TRAVERSAL.md). The format and checks are implemented in [invitation.py](invitation.py) and [trial.blood](trial.blood). The desktop creates and imports them under **Dostęp i kopie → Połączenie bezpośrednie**, as files or as text through the clipboard. No network request reaches this code.
 
 ## Format
 
@@ -33,7 +33,7 @@ The transport receives a description only after all five. The step that consumes
 
 Exactly one data channel section, finished gathering, one set of ICE credentials, one SHA-256 certificate fingerprint and the expected `setup` role. Printable ASCII with CRLF only, so that the host's parser cannot see other lines than the validator.
 
-Between 1 and 32 candidates, all UDP and `host`, with literal addresses. Names (including `.local`), relayed, server-reflexive and TCP candidates fail. So do multicast, unspecified and link-local IPv6 addresses, and IPv6 forms that embed IPv4. Loopback is accepted only with `PW_LOOP`. N6 must extend this list deliberately when it adds STUN.
+Between 1 and 32 candidates, all UDP with literal addresses, of type `host` or `srflx`. The related address of a mapped candidate is never contacted. Names (including `.local`), relayed, peer-reflexive and TCP candidates fail. So do multicast, unspecified and link-local IPv6 addresses, and IPv6 forms that embed IPv4. Loopback is accepted only with `PW_LOOP`. `Direct` drops its own addresses that break these rules before export, so that one unusual network adapter does not spoil the invitation.
 
 ## Lifecycle
 
@@ -46,13 +46,13 @@ Between 1 and 32 candidates, all UDP and `host`, with literal addresses. Names (
 
 ## Trust boundary
 
-- **Signed, not encrypted.** Anyone who reads a file sees both fingerprints, local addresses and the ICE credentials. They cannot alter it or use it to pass Peerweft's TLS. Use a private channel.
+- **Signed, not encrypted.** Anyone who reads a file sees both fingerprints, local addresses, the public address if STUN is on, and the ICE credentials. They cannot alter it or use it to pass Peerweft's TLS. Use a private channel.
 - A valid file proves possession of the paired key. It does not prove that the sender is honest: a paired peer can name addresses of its choice within the policy above. Application traffic still needs the mutual TLS handshake inside the channel.
 - Used offer IDs live in memory (the last 1,024). After a restart, an unexpired offer could be answered again. That produces an answer nobody is waiting for.
 - The identity key also signs TLS 1.3 handshakes. The inputs cannot collide: a TLS 1.3 signature covers 64 spaces first, and a file starts with a fixed Base64 header.
 - Descriptions, credentials and file contents are never logged, stored in the profile or placed in error messages.
-- `export` creates a new file readable only by the current user and never overwrites one. The user deletes it on both computers after the exchange. The desktop must say so (N5). Do not commit `*.pwinvite` files.
+- `export` creates a new file readable only by the current user and never overwrites one. The user deletes it on both computers after the exchange. The desktop says so when it shows an invitation. Do not commit `*.pwinvite` files.
 
 ## Tests
 
-`PW_LOOP=1 python -m unittest -v test_invitation` uses two paired profiles and a fake transport that records every call. `test_ice.py` repeats the exchange with real WebRTC descriptions on loopback.
+`PW_LOOP=1 python -m unittest -v test_invitation` uses two paired profiles and a fake transport that records every call. `test_ice.py` and `test_direct.py` repeat the exchange with real WebRTC descriptions on loopback. `natlab.py` carries it across two routers.

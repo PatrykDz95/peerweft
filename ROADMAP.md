@@ -1,6 +1,6 @@
 # Peerweft roadmap
 
-**Current priority: [Direct connections without a VPS](NAT_TRAVERSAL.md).** Follow the seven-day implementation plan and update its handoff log. The existing LAN and relay trials remain independent. Keep the desktop usable without a terminal. Put portable protocol and state decisions in Blood, with OS integration and Qt in the host.
+**Current priority: [Direct connections without a VPS](NAT_TRAVERSAL.md).** The implementation is ready and waits for a field trial between two real networks. The existing LAN and relay trials remain independent. Keep the desktop usable without a terminal. Put portable protocol and state decisions in Blood, with OS integration and Qt in the host.
 
 ## 0.3 baseline
 

@@ -8,7 +8,23 @@ Select the remote device and open **Dostęp i kopie → Internet, mesh i DNS →
 
 A reachable TCP service is required. Peerweft does not provision servers, open router ports, advertise a public directory or change firewall rules. The listener is IPv4. Use a controlled network path with restricted access for trials. Never expose the separate pairing listener to the internet. This prototype has no external security audit.
 
-## Two clients behind NAT
+## Direct connection without a server (experiment)
+
+Two paired computers can connect to each other through their routers by exchanging two short texts. This needs the optional packages: `python -m pip install --only-binary=:all: -r requirements-ice.txt`.
+
+1. On both computers select the other one and open **Dostęp i kopie → Połączenie bezpośrednie**.
+2. On A click **Utwórz ofertę**, then save it as a file or copy it as text. Send it to B through a private channel.
+3. On B click **Wczytaj ofertę** or **Wklej ofertę**. Send the resulting answer back to A.
+4. On A click **Wczytaj odpowiedź** or **Wklej odpowiedź**. Both windows show the result. The exchange must finish within 10 minutes and both apps must stay open.
+5. Delete the exchanged files on both computers.
+
+Between two home routers both computers usually need a STUN server, which tells a computer its public address. Peerweft has no default one. Enter one that you trust under **Ustawienia → Sieć i prywatny DNS → Serwer STUN do połączeń bezpośrednich**. Its operator sees the public address and the time of each attempt, but no invitations, messages or files. Without STUN the feature works on a LAN or with public addresses.
+
+Some routers and most mobile networks prevent such connections. The app then reports that no direct route exists. Use a relay in that case.
+
+While the direct connection is active, all traffic with that computer uses it. If it breaks, ordinary paths stay off until you click **Przywróć zwykłe połączenie**. Pausing the network or closing the app ends it, and a new exchange is needed. File transfers resume.
+
+## Two clients behind NAT with a relay
 
 Suppose A and C can both reach B, but cannot accept connections from each other.
 
