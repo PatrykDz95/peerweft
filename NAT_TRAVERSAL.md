@@ -1,12 +1,13 @@
 # Direct connections without a VPS
 
-**Start here for the next implementation session.** N1 to N6 are implemented on `feat/direct-ice`, [PR #1](https://github.com/PatrykDz95/peerweft/pull/1). Two paired computers can exchange messages and files over WebRTC from the desktop, without a VPS or a third node. The feature needs the optional packages in `requirements-ice.txt` and stays idle until a user starts an attempt. **It has not been tried between two real home networks yet.**
+**Start here for the next implementation session.** N1 to N6 are implemented on `feat/direct-ice`, [PR #1](https://github.com/PatrykDz95/peerweft/pull/1). Two paired computers can exchange messages and files over WebRTC from the desktop, without a VPS or a third node. The feature needs optional packages of about 1 MB and stays idle until a user starts an attempt. **It has not been tried between two real home networks yet.**
 
 ## Handoff as of 2026-12-26
 
 - Product goal: two previously paired computers on different networks exchange a message and a file without a VPS, port forwarding or a third Peerweft node. The desktop user should need no terminal.
 - **Next task: N7**, the field trial below. It needs two physical computers and two networks. Nobody can tick it from a development container.
-- If hardware is not available, evaluate packaging: the optional packages are not part of any desktop bundle, so a bundle user cannot start a trial. See [RELEASE.md](RELEASE.md).
+- If hardware is not available: add `requirements-ice-small.txt` to the desktop bundles as described in [RELEASE.md](RELEASE.md). Until then a bundle user cannot start a trial.
+- Worth testing: two networks with global IPv6 addresses may need no STUN at all, because stateful firewalls let replies through. The development container had no IPv6, so nothing is known yet.
 - Keep repository prose, tests, identifiers and commit messages in English. Match existing Polish desktop labels.
 
 ## What was measured
@@ -18,6 +19,7 @@
 | Host addresses only | No route, reported 30 s after importing the answer |
 | STUN, answer imported after 40 s | Connected 0.2 s later. Messages and 2 MiB files both ways, matching digests. Survived 20 idle seconds. Second exchange worked. |
 | STUN, answer imported after 300 s | Same |
+| STUN on one side only, either one | No route. Both computers need it. |
 | Symmetric translation on both routers | No route, reported 30 s after importing the answer |
 | UDP blocked at one router | Offer ready in under 8 s and marked as having no public address. No route. |
 
@@ -58,7 +60,8 @@ A direct connection can fail with restrictive NATs or blocked UDP. Report this h
 ## Run it locally
 
 ```sh
-python -m pip install --only-binary=:all: -r requirements.txt -r requirements-ice.txt
+python -m pip install --only-binary=:all: -r requirements.txt
+python -m pip install --no-deps --only-binary=:all: -r requirements-ice-small.txt
 PW_LOOP=1 python -m unittest -v test_nat test_invitation test_ice test_direct
 PW_LOOP=1 python gui_test.py
 sudo .venv/bin/python natlab.py       # Linux only, about 3 minutes
@@ -67,7 +70,7 @@ sudo .venv/bin/python natlab.py 300   # with a five-minute answer
 
 - Without the optional packages `test_ice` and `test_direct` skip, and `gui_test.py` checks only that the dialog explains what is missing.
 - `test_nat.py` covers route isolation with a fake transport. `test_invitation.py` covers files and the lifecycle. `test_ice.py` keeps the original library experiment. `test_direct.py` sends every Peerweft request type over real WebRTC on loopback and makes any use of an ordinary path fail the test.
-- Without media tracks the dependency graph still includes PyAV (roughly 107 MiB Linux wheel) and pylibsrtp. The four distributions declare BSD-3-Clause. Review bundled FFmpeg components and licenses before distribution. A smaller native library such as libdatachannel would need its own binding and packaging evaluation.
+- aiortc requires PyAV (107 MiB on Linux) for audio and video. `NoMedia` in `direct.py` replaces it with empty modules when it is not installed. All tests pass both ways. `requirements-ice.txt` installs the complete set for comparison.
 
 ## Transport design
 

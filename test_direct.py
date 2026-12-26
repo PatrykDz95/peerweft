@@ -2,6 +2,8 @@
 import os
 import socket
 import ssl
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -153,8 +155,8 @@ class Transport(Loopback):
         with self.assertRaises(ConnectionRefusedError):
             a.open_stream()
         # A peer that ignores its own limit is refused by the other side.
-        with patch.object(direct, "STREAMS", 99):
-            extra = a._call(a._open, 5)
+        a.limit = 99
+        extra = a.open_stream()
         self.addCleanup(extra.close)
         extra.settimeout(5)
         self.assertEqual(extra.recv(1), b"")
@@ -292,6 +294,34 @@ class Transport(Loopback):
                 action()
         t.thread.join(5)
         self.assertFalse(t.thread.is_alive())
+
+    def test_incomplete_installation_is_reported(self):
+        with patch.object(direct, "library", side_effect=ImportError(name="OpenSSL")):
+            with self.assertRaisesRegex(RuntimeError, "OpenSSL"):
+                direct.Direct()
+
+    def test_works_without_the_media_package(self):
+        """Hide PyAV in a fresh interpreter, even where it is installed."""
+        code = (
+            "import importlib.util as u, sys\n"
+            "find = u.find_spec\n"
+            "u.find_spec = lambda name, *a: None if name == 'av' else find(name, *a)\n"
+            "class Hide:\n"
+            "    def find_spec(self, name, path=None, target=None):\n"
+            "        import direct\n"
+            "        return direct.NoMedia().find_spec(name)\n"
+            "import direct\n"
+            "sys.meta_path.insert(0, Hide())\n"
+            "import test_direct, unittest\n"
+            "name = 'Traffic.test_every_request_type_in_both_directions'\n"
+            "suite = unittest.defaultTestLoader.loadTestsFromName(name, test_direct)\n"
+            "ok = unittest.TextTestRunner().run(suite).wasSuccessful()\n"
+            "assert not hasattr(sys.modules['av'], '__file__')\n"
+            "sys.exit(not ok)\n"
+        )
+        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                              cwd=Path(__file__).parent, timeout=90)
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
 
     def test_library_errors_carry_no_description(self):
         t = direct.Direct()

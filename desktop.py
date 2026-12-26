@@ -336,8 +336,8 @@ class DirectDialog(QDialog):
                 "Oba komputery muszą być sparowane i włączone. Jeden tworzy ofertę, drugi "
                 "ją wczytuje i odsyła odpowiedź. Macie na to 10 minut.\n" + (
                     "Serwer STUN: %s:%d." % n.direct.stun if n.direct.stun else
-                    "Między dwoma domowymi routerami potrzebny jest serwer STUN. "
-                    "Wskażesz go w: Ustawienia → Sieć i prywatny DNS."))
+                    "Między dwoma domowymi routerami zwykle potrzebny jest serwer STUN na "
+                    "obu komputerach. Wskażesz go w: Ustawienia → Sieć i prywatny DNS."))
         elif self.text:
             note = self.WARNING
             if n.direct.unmapped(self.k):

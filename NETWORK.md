@@ -10,7 +10,7 @@ A reachable TCP service is required. Peerweft does not provision servers, open r
 
 ## Direct connection without a server (experiment)
 
-Two paired computers can connect to each other through their routers by exchanging two short texts. This needs the optional packages: `python -m pip install --only-binary=:all: -r requirements-ice.txt`.
+Two paired computers can connect to each other through their routers by exchanging two short texts. This needs a few optional packages (about 1 MB). After installing `requirements.txt` run `python -m pip install --no-deps --only-binary=:all: -r requirements-ice-small.txt`.
 
 1. On both computers select the other one and open **Dostęp i kopie → Połączenie bezpośrednie**.
 2. On A click **Utwórz ofertę**, then save it as a file or copy it as text. Send it to B through a private channel.
@@ -18,7 +18,7 @@ Two paired computers can connect to each other through their routers by exchangi
 4. On A click **Wczytaj odpowiedź** or **Wklej odpowiedź**. Both windows show the result. The exchange must finish within 10 minutes and both apps must stay open.
 5. Delete the exchanged files on both computers.
 
-Between two home routers both computers usually need a STUN server, which tells a computer its public address. Peerweft has no default one. Enter one that you trust under **Ustawienia → Sieć i prywatny DNS → Serwer STUN do połączeń bezpośrednich**. Its operator sees the public address and the time of each attempt, but no invitations, messages or files. Without STUN the feature works on a LAN or with public addresses.
+Between two home routers **both** computers usually need a STUN server, which tells a computer its public address. Setting it on one side only is not enough. Peerweft has no default one. Enter one that you trust under **Ustawienia → Sieć i prywatny DNS → Serwer STUN do połączeń bezpośrednich**. Its operator sees the public address and the time of each attempt, but no invitations, messages or files. Without STUN the feature works on a LAN or with public addresses.
 
 Some routers and most mobile networks prevent such connections. The app then reports that no direct route exists. Use a relay in that case.
 

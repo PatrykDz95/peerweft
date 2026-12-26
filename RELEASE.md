@@ -25,7 +25,7 @@ These are declarations from a Python 3.12 test environment. Check the CI summary
 | pycparser 3.12 | BSD-3-Clause |
 | dnspython 2.8.0 | ISC |
 
-Direct trials add aiortc 1.18.0, aioice 0.15.1, PyAV and pylibsrtp, all declared as BSD-3-Clause. PyAV wheels contain FFmpeg libraries with their own licenses. Bundles do not include these packages. Without them the desktop explains what is missing and everything else works.
+Direct connections are not in the bundles yet. To include them, install `requirements-ice-small.txt` with `--no-deps` into the bundled runtime: seven wheels, 1.1 MB for Windows x64 and for macOS 14 arm64. Declared licenses: aiortc, aioice and pylibsrtp BSD-3-Clause, pyOpenSSL and google-crc32c Apache-2.0, pyee MIT, typing-extensions PSF-2.0. Leave PyAV out. It adds over 100 MB of FFmpeg libraries with their own licenses, and `direct.py` works without it. Without these packages the desktop explains what is missing and everything else works.
 
 ## Permission checks
 

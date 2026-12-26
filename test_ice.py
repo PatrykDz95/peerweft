@@ -11,6 +11,9 @@ from unittest.mock import patch
 @unittest.skipUnless(importlib.util.find_spec("aiortc"), "install requirements-ice.txt")
 class LocalICE(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        import direct
+
+        direct.library()
         from aiortc import RTCConfiguration, RTCPeerConnection
 
         self.peers = []

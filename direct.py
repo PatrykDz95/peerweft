@@ -10,11 +10,15 @@ import concurrent.futures
 import contextlib
 import ctypes as C
 import functools
+import importlib.abc
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
 import socket
 import ssl
+import sys
 import threading
 from collections import deque
 from importlib import metadata
@@ -40,11 +44,47 @@ def unavailable():
     try:
         versions = metadata.version("aiortc"), metadata.version("aioice")
     except metadata.PackageNotFoundError:
-        return "Brak dodatku do połączeń bezpośrednich (requirements-ice.txt)"
+        return "Brak dodatku do połączeń bezpośrednich. Instalację opisuje NETWORK.md"
     # Checks and gathering rely on two private methods of this exact release.
     if versions != ("1.18.0", "0.15.1"):
         return "Nieobsługiwana wersja dodatku do połączeń bezpośrednich"
     return None
+
+
+class NoMedia(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    """Empty stand-in for PyAV when it is not installed.
+
+    aiortc imports it for audio and video codecs. Data channels never use them,
+    and the package adds more than 100 MB of FFmpeg libraries to a bundle.
+    """
+
+    def find_spec(self, name, path=None, target=None):
+        if name.partition(".")[0] == "av":
+            return importlib.machinery.ModuleSpec(name, self, is_package=True)
+        return None
+
+    def exec_module(self, module):
+        def missing(name):
+            if name.startswith("__"):
+                raise AttributeError(name)
+            return type(name, (), {})
+
+        module.__getattr__ = missing
+
+
+@functools.cache
+def library():
+    """Import aiortc once, on the first attempt."""
+    if importlib.util.find_spec("av") is None:
+        finder = NoMedia()
+        sys.meta_path.append(finder)
+        try:
+            import aiortc
+        finally:
+            sys.meta_path.remove(finder)
+    else:
+        import aiortc
+    return aiortc
 
 
 class Stream:
@@ -141,12 +181,18 @@ class Direct:
         reason = unavailable()
         if reason:
             raise RuntimeError(reason)
+        try:
+            library()
+        except ImportError as error:
+            raise RuntimeError("Dodatek do połączeń bezpośrednich jest niekompletny "
+                               f"({error.name})") from None
         self.accept, self.changed, self.stun = accept, changed, stun
         # None without STUN. Otherwise whether the server revealed an address.
         self.mapped = None
         self.closed = threading.Event()
         self.registered = threading.Event()
         self.streams = set()
+        self.limit = STREAMS
         self.opened = 0
         self.loop = asyncio.new_event_loop()
         self.stop = asyncio.Event()
@@ -173,8 +219,7 @@ class Direct:
             self.changed(self, "closed")
 
     async def _main(self):
-        from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection
-
+        rtc = library()
         servers = []
         if self.stun:
             # An empty list matters: aiortc would otherwise contact a public server.
@@ -184,8 +229,8 @@ class Direct:
                     found = await self.loop.getaddrinfo(
                         *self.stun, family=socket.AF_INET, type=socket.SOCK_DGRAM)
                     self.stun = found[0][4]
-                    servers = [RTCIceServer("stun:%s:%d" % self.stun)]
-        self.pc = RTCPeerConnection(RTCConfiguration(iceServers=servers))
+                    servers = [rtc.RTCIceServer("stun:%s:%d" % self.stun)]
+        self.pc = rtc.RTCPeerConnection(rtc.RTCConfiguration(iceServers=servers))
         self.pc.on("connectionstatechange", self._state)
         self.pc.on("datachannel", self._incoming)
         self.ready.set()
@@ -261,9 +306,7 @@ class Direct:
         return await self._local(self.pc.createAnswer)
 
     async def _remote(self, kind, sdp):
-        from aiortc import RTCSessionDescription
-
-        await self.pc.setRemoteDescription(RTCSessionDescription(sdp, kind))
+        await self.pc.setRemoteDescription(library().RTCSessionDescription(sdp, kind))
 
     async def _local(self, make):
         await self.pc.setLocalDescription(await make())
@@ -317,7 +360,7 @@ class Direct:
             return
         if (channel.label != CHANNEL or channel.protocol != PROTOCOL or not channel.ordered
                 or channel.maxRetransmits is not None or channel.maxPacketLifeTime is not None
-                or len(self.streams) >= STREAMS):
+                or len(self.streams) >= self.limit):
             channel.close()
             return
         sock = self._adopt(channel)
@@ -333,7 +376,7 @@ class Direct:
 
     async def _open(self):
         await self.connected.wait()
-        if len(self.streams) >= STREAMS:
+        if len(self.streams) >= self.limit:
             raise ConnectionRefusedError("Zbyt wiele równoczesnych żądań")
         sctp = self.pc.sctp
         while (parity := sctp._data_channel_id) is None:

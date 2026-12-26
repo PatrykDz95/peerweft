@@ -43,7 +43,7 @@ def direct_trial(w, peer, folder):
     a = w.dialogs[peer.uid]
     assert a.isVisible() and "Brak próby" in a.state.text()
     if unavailable():
-        assert not a.create.isEnabled() and "requirements-ice" in a.note.text()
+        assert not a.create.isEnabled() and "NETWORK.md" in a.note.text()
         a.close()
         print("Direct trial skipped: " + unavailable())
         return
