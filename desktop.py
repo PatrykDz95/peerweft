@@ -194,6 +194,10 @@ class Map(QWidget):
         jobs = {
             key: (name, pos, total) for name, pos, total, key in n.jobs.copy().values()
         }
+        # Smooth motion matters during a transfer. The idle pulse can take less power.
+        interval = 40 if jobs else 100
+        if self.timer.interval() != interval:
+            self.timer.setInterval(interval)
         font = QFont("sans-serif")
         font.setPixelSize(13)
         font.setBold(True)

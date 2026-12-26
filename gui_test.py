@@ -214,6 +214,12 @@ with tempfile.TemporaryDirectory() as d:
             w.network_settings()
         assert w.key() == peers[0].uid
         direct_trial(w, peers[2], path)
+        w.map.snapshot()
+        assert w.map.timer.interval() == 100
+        w.n.jobs["test"] = ("↑ a", 1, 2, peers[0].uid)
+        w.map.snapshot()
+        assert w.map.timer.interval() == 40
+        del w.n.jobs["test"]
         original = w.n.validity
         w.n.validity = (0, int(time.time()) + 3600)
         w.refresh()

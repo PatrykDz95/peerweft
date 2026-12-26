@@ -538,6 +538,9 @@ class Links:
                 n.invitations.cancel(key)
             if n.mesh.trials.get(key) is transport:
                 n.mesh.cancel(key)
+            # Ordinary paths are off now, so a user with a closed window must learn of it.
+            if stage == "live" and not n.paused and key in n.peers:
+                n.log(n.peers[key]["name"], "Połączenie bezpośrednie przerwane")
 
     def _authenticate(self, key, transport):
         """Register the route, then prove it with a ping. Return a failure code."""

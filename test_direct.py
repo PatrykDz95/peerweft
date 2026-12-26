@@ -449,6 +449,8 @@ class Traffic(Loopback):
         worker.join(15)
         self.assertEqual(len(errors), 1)
         wait(lambda: self.both("disconnected"))
+        for n in (self.a, self.b):
+            self.assertEqual(len([1 for _, _, what in n.history() if "przerwane" in what]), 1)
         self.assertFalse((self.b.inbox / path.name).exists())
         part, = self.b.path.glob("*.part")
         done = part.stat().st_size
@@ -483,6 +485,8 @@ class Traffic(Loopback):
         self.b.direct.stop(self.a.uid)
         self.a.ping(self.b.uid)
         self.assertEqual(self.a.mesh.routes[self.b.uid].kind, "tcp")
+        # The user who ended it needs no warning.
+        self.assertFalse([1 for _, _, what in self.a.history() if "przerwane" in what])
 
     def test_wrong_certificate_inside_the_channel(self):
         stranger = self.root / "C"
