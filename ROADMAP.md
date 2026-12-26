@@ -41,3 +41,17 @@ Blood owns packet parsing, transfer and session state, queue decisions, discover
 - Evaluate multi-hop topology with explicit consent and distinguish direct links from reported routes. Keep internet routing out of the LAN trial.
 
 Update this checklist with each implementation. Mark hardware checks complete only after recording the observation.
+
+## Delivery sequence for 0.4
+
+Each step has an observable exit condition. Hardware trials can run independently.
+
+| Step | Scope | Acceptance check |
+| --- | --- | --- |
+| A | Blood protocol policy | Match each RPC and transfer phase to its reply, reject mixed results and invalid battery readings. Apply the same Unicode topic and message limits in the desktop and on the wire. |
+| B | Engine interface | Read native signatures from the compiler header. Fail tests on missing or incompatible WASM exports. Compare results with native execution and rebuild from a clean checkout. |
+| C | Standalone desktop feasibility | Compile an isolated Linux window in Blood. Exercise it with a virtual display and record the boundary between the experiment and the shipping Qt app. |
+| D | Profile recovery | Provide a documented recovery path that preserves the old profile, never activates old trust under a new identity and requires fresh pairing. Verify with temporary profiles. |
+| E | Release readiness | Complete the two-device and BLE checks in TRIAL.md. Record macOS CI separately from physical testing. Check distribution rights and sign only with authorized publisher credentials. |
+
+Run Blood checks, both engine test suites and the offscreen GUI before publishing changes to the protocol. Preserve the 0.3 wire framing. For changes to the client, verify interoperability with an earlier checkout using temporary loopback nodes.
