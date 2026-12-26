@@ -28,6 +28,8 @@ py -3.12 -m venv .venv
 
 The app stores its profile in the Qt application data directory. Set `PEERWEFT_HOME` to use a separate directory for testing. Never share a profile across processes or devices. Startup failures go to `Peerweft-startup.log` in your home directory.
 
+See the [standalone Blood GTK experiment](experiments/gtk/README.md) for a Linux-only preview of session controls without Python or Qt. It does not open real network connections.
+
 ## How it works
 
 | Component | Responsibility |

@@ -1,0 +1,9 @@
+Package {
+    name: "peerweft"
+    version: "0.1.0"
+    entry: "peerweft.main"
+    ffi: Ffi {
+        symbols: ["pw_*","gtk_*","g_object_ref_sink","g_object_unref","g_get_monotonic_time","g_usleep"]
+        linux: Link { libs: ["gtk-3","gobject-2.0","glib-2.0"] }
+    }
+}

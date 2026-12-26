@@ -1,0 +1,102 @@
+namespace peerweft
+
+// Linux 64-bit GTK 3 experiment. The window owns the child widgets.
+// No profile, sockets or pairing secrets are opened by this process.
+extern service Gtk {
+    fn now_us() -> u64 = "g_get_monotonic_time"
+    fn sleep_us(delay:u64) = "g_usleep"
+    fn init(argc:u64, argv:u64) -> i32 = "gtk_init_check"
+    fn window(kind:i32) -> u64 = "gtk_window_new"
+    fn title(window:u64, text:std.ffi.CStr) = "gtk_window_set_title"
+    fn border(widget:u64, pixels:u32) = "gtk_container_set_border_width"
+    fn column(direction:i32, spacing:i32) -> u64 = "gtk_box_new"
+    fn label(text:std.ffi.CStr) -> u64 = "gtk_label_new"
+    fn set_text(label:u64, text:std.ffi.CStr) = "gtk_label_set_text"
+    fn toggle(text:std.ffi.CStr) -> u64 = "gtk_toggle_button_new_with_label"
+    fn active(button:u64) -> i32 = "gtk_toggle_button_get_active"
+    fn set_active(button:u64, value:i32) = "gtk_toggle_button_set_active"
+    fn enabled(button:u64, value:i32) = "gtk_widget_set_sensitive"
+    fn add(parent:u64, child:u64) = "gtk_container_add"
+    fn show(widget:u64) = "gtk_widget_show_all"
+    fn visible(widget:u64) -> i32 = "gtk_widget_get_visible"
+    fn iterate(block:i32) -> i32 = "gtk_main_iteration_do"
+    fn destroy(widget:u64) = "gtk_widget_destroy"
+    fn retain(widget:u64) -> u64 = "g_object_ref_sink"
+    fn release(widget:u64) = "g_object_unref"
+}
+
+pub fn main() -> u8 needs { std.sys.Env } {
+    let args=std.os.args()
+    let smoke=args.len()>0 && args[0]=="--smoke"
+    provide { Gtk } {
+        if Gtk.init(0,0)==0 {return 1}
+        let win=Gtk.retain(Gtk.window(0))
+        Gtk.title(win,c"Peerweft · Blood / GTK")
+        Gtk.border(win,24)
+        let col=Gtk.column(1,12)
+        Gtk.add(win,col)
+        Gtk.add(col,Gtk.label(c"Peerweft   /   Local session preview"))
+        Gtk.add(col,Gtk.label(c"Simulation only · No network connection"))
+        let label=Gtk.label(c"Pairing closed")
+        let invite=Gtk.toggle(c"Preview invitation")
+        let pause=Gtk.toggle(c"Pause session")
+        Gtk.add(col,label)
+        Gtk.add(col,invite)
+        Gtk.add(col,pause)
+        Gtk.show(win)
+        let state=[0u8;17]
+        let step=0u64
+        let last_pause=false
+        let last_open=false
+        while Gtk.visible(win)!=0 {
+            if smoke {
+                if step==0 {Gtk.set_active(invite,1)}
+                if step==1 {Gtk.set_active(pause,1)}
+                if step==2 {Gtk.set_active(pause,0)}
+            }
+            let now=Gtk.now_us()/1000
+            let paused=Gtk.active(pause)!=0
+            if paused!=last_pause {
+                if paused {
+                    session(mut state,1,now,0)
+                    Gtk.set_active(invite,0)
+                    Gtk.enabled(invite,0)
+                    Gtk.set_text(label,c"Session paused")
+                } else {
+                    session(mut state,2,now,0)
+                    Gtk.enabled(invite,1)
+                    Gtk.set_text(label,c"Pairing closed")
+                }
+                last_pause=paused
+                last_open=false
+            }
+            if !paused {
+                if (Gtk.active(invite)!=0)!=last_open {
+                    session(mut state,3,now,0)
+                }
+                let open=session(mut state,4,now,0)>0
+                if open!=last_open {
+                    if open {
+                        Gtk.set_text(label,c"Invitation open for up to 120 seconds")
+                    } else {
+                        Gtk.set_active(invite,0)
+                        Gtk.set_text(label,c"Pairing closed")
+                    }
+                    last_open=open
+                }
+            }
+            if smoke {
+                if (session(mut state,4,now,0)>0)!=(step==0) {return 2}
+                if (session(mut state,0,0,0)==0)!=(step==1) {return 3}
+                if step==2 {Gtk.destroy(win); break}
+                step+=1
+                Gtk.iterate(0)
+            } else {
+                Gtk.iterate(0)
+                Gtk.sleep_us(16000)
+            }
+        }
+        Gtk.release(win)
+    }
+    0
+}
