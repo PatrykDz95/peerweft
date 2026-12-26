@@ -1,19 +1,43 @@
-PEERWEFT 0.3  •  prototyp do testów w zaufanej sieci lokalnej
+Peerweft 0.3 | First transfer on a trusted LAN
 
-1. Rozpakuj cały ZIP. Na Windows x64 otwórz Peerweft.exe, na macOS 14+ z Apple Silicon otwórz Peerweft.app. Pierwsze otwarcie może wymagać zgody na sieć lokalną. Pakiety są testowe, bez podpisu wydawcy i notaryzacji. Nie wyłączaj zabezpieczeń systemowych, jeżeli system odmówi uruchomienia.
-2. Nadaj komputerom różne nazwy. Na komputerze odbierającym wybierz „Zezwól na parowanie”. Masz 120 sekund.
-3. Na drugim komputerze kliknij „Połącz urządzenie”. Wybierz nazwę lub przepisz adres IPv4 wraz z portem widoczny na pierwszym ekranie.
-4. Sprawdź wszystkie cztery grupy kodu na obu ekranach. Potwierdź wyłącznie przy pełnej zgodności. Nazwy urządzeń są deklarowane przez ich właścicieli.
-5. Wybierz komputer na mapie. Upuść mały plik testowy na jego ikonę lub kliknij „Wyślij pliki”. Na drugim urządzeniu zaakceptuj odbiór i sprawdź folder „Odebrane”.
-6. Przycisk „Kolejka” pokazuje pliki oczekujące na wysłanie. Gdy połączenie wróci, Peerweft ponowi transfer niezmienionego pliku od zapisanego fragmentu. Usunięcie oczekującej pozycji nie zatrzymuje transferu już w toku.
-7. „Dostęp i kopie” pozwala zezwolić konkretnemu urządzeniu na automatyczny odbiór, usunąć zaufanie lub włączyć kopiowanie folderu. Folder jest sprawdzany co 15 sekund. Kopiowane są zwykłe pliki z pierwszego poziomu. Nowa wersja o tej samej nazwie dostaje przedrostek. Usunięcia nie są przenoszone.
-8. „Kanały” pozwalają dołączyć do kanału po nazwie. Kliknij ponownie, żeby wysłać wiadomość. Sparowani subskrybenci przekazują ją dalej. Pośrednicy odczytują treść. Nie publikuj poufnych informacji. Schowek jest wysyłany ręcznie, tylko jako tekst.
-9. „Bluetooth” udostępnia sparowanym komputerom pojedynczy pomiar baterii z wybranego urządzenia BLE. Ponowne kliknięcie usuwa pomiar. Wymaga sprzętu i obsługi Battery Service.
-10. Jeżeli system oferuje zasobnik, zamknięcie okna pozostawia aplikację w tle. Zakończ ją z menu ikony. „Wstrzymaj” nie wyłącza rozgłaszania mDNS.
+1. Start Peerweft on two computers and give each a different name. For source
+   installs see README.md. For a test bundle extract the entire archive and open
+   Peerweft.exe on Windows x64 or Peerweft.app on Apple Silicon with macOS 14+.
+   Allow local network access if prompted. Test bundles are unsigned and have
+   not been notarized. Do not disable system protections if launch is blocked.
+2. On the receiving computer click “Zezwól na parowanie” (allow pairing).
+   The invitation lasts 120 seconds.
+3. On the sender click “Połącz urządzenie” (connect device). Select a peer
+   or type the IPv4 address and pairing port shown on the receiving screen.
+4. Compare all four code groups on both physical screens. Confirm on both
+   devices only if they match exactly. Anyone can choose a device name.
+5. Drop a small test file on the destination card or use “Wyślij pliki”.
+   Approve on the receiver and check the file under “Odebrane” (inbox).
 
-Testowano wyłącznie lokalnie na Linux x64. W przypadku błędu startu sprawdź Peerweft-startup.log w folderze domowym. Profil, historia wiadomości i klucz są przechowywane lokalnie, bez dodatkowego szyfrowania dysku przez aplikację. Nie przesyłaj nikomu katalogu profilu. Prototyp bez audytu, nie otwieraj portów na routerze.
+Using the desktop
 
-W widoku „Moja sieć” wybierz „Powiększ ↗”, aby otworzyć mapę w osobnym oknie. Kliknij kartę, aby wybrać urządzenie. Ikony zależą od nazw urządzeń. Kolor miętowy i procenty oznaczają trwający transfer, a pulsowanie pozostałych linii oznacza dostępność. Przy wielu transferach na tym samym połączeniu karta pokazuje jeden z nich. Mapa wyświetla po 6 węzłów z listy, zaznaczenie kolejnego przełącza grupę.
+- In “Moja sieć”, click “Powiększ ↗” to expand the map. Selecting a peer in
+  the list switches to its six-device page. Icons depend on device names.
+  Mint progress lines show one active transfer per link. Pulsing lines indicate
+  availability. Only direct connections appear.
+- “Kolejka” lists pending files. Unchanged files resume from the last saved
+  chunk. Retries wait 2 to 60 seconds. Restarting resets the delay. Removing
+  a queue entry does not cancel a transfer already in progress.
+- “Dostęp i kopie” controls automatic acceptance, local trust and one-way
+  folder copies. Every 15 seconds Peerweft checks regular top-level files.
+  It skips hidden dotfiles, symbolic links and subdirectories. Conflicting
+  versions get a prefix. Deletions do not propagate.
+- “Kanały” joins a named channel. Click again to send a message. Other
+  subscribers can read and relay the content. Use test messages only.
+  Clipboard sharing sends text manually.
+- “Bluetooth” shares a battery snapshot with paired computers. Click again
+  to remove it. This requires a BLE device with the Battery Service.
+- “Wstrzymaj” pauses activity while mDNS advertising continues. If a system
+  tray is available, closing the window leaves Peerweft running. Quit from
+  the tray menu to stop it completely.
 
-Aktualizacja z 0.2
-Zamknij poprzednią aplikację z menu ikony, a następnie rozpakuj wersję 0.3 w osobnym katalogu. Ścieżka profilu pozostała taka sama. Nie przenoś kluczy pomiędzy komputerami. Po utracie połączenia aplikacja odczekuje przed kolejną próbą od 2 do 60 sekund. W testach lokalnych 0.3 i 0.2 wymieniały wiadomości oraz pliki bez zmiany formatu danych.
+Upgrading from 0.2
+
+Quit the old app and extract 0.3 into a separate directory. The profile path
+is unchanged. Never move private keys between computers. Local tests covered
+0.2 and 0.3 message and file exchange. Physical devices still need testing.

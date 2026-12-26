@@ -1,64 +1,71 @@
-# Peerweft 0.3
+# Peerweft
 
-Prototyp bezpośredniej wymiany danych między sparowanymi komputerami w LAN. Obsługę aplikacji opisuje START.txt. Wersja robocza z 26 grudnia 2026 r. Nazwa robocza, bez rejestracji domeny ani znaku.
+Peerweft is an experimental desktop app for sharing files and messages between computers on a trusted local network. Pair two computers, select a device on the live map and drop a file on its card. The desktop currently uses Polish labels. The [quick start](START.txt) includes the labels you will see.
 
-## Uruchomienie ze źródeł
+**0.3 prototype** · [Roadmap](ROADMAP.md) · [Apache 2.0](LICENSE)
 
-Użyj Pythona 3.12 w osobnym środowisku. Przenośny moduł peerweft.wasm jest gotowy. Nie trzeba instalować kompilatora do uruchomienia tej wersji.
+Use non-sensitive test data. The project has not undergone a security audit. Keep the app on a trusted LAN and do not forward its ports on your router.
+
+## Run from source
+
+Use Python 3.12. The repository includes the compiled Blood engine in `peerweft.wasm`. The app uses Wasmtime when no native library is present. Linux needs a graphical desktop and the system libraries for Qt.
+
+On Linux or macOS run
 
 ```sh
-python -m venv .venv
-. .venv/bin/activate
-python -m pip install -r requirements.txt
-python launch.py
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python launch.py
 ```
 
-Na Windows po utworzeniu środowiska użyj .venv/Scripts/python.exe zamiast python. Na Linux wymagane są środowisko graficzne i systemowe biblioteki uruchomieniowe Qt. Na serwerze bez monitora można wykonać testy.
+On Windows use PowerShell
 
-## Kompilowanie i testy
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe launch.py
+```
 
-Blood 0.0.23, clang 19 i wasm-ld 19. Skrypt tworzy natywną bibliotekę dla bieżącego systemu oraz moduł WebAssembly bez importów hosta. Na Apple Silicon i Windows dołączone paczki używają tego drugiego przez Wasmtime. Dołączony win.c z build-launcher.sh buduje launcher Windows przez clang i lld-link. Skrypty nie pobierają zależności.
+The app stores its profile in the Qt application data directory. Set `PEERWEFT_HOME` to use a separate directory for testing. Never share a profile across processes or devices. Startup failures go to `Peerweft-startup.log` in your home directory.
+
+## How it works
+
+| Component | Responsibility |
+| --- | --- |
+| [main.blood](main.blood) | Frame headers, phase transitions, filename checks, transfer limits, availability and routing rules |
+| [protocol.blood](protocol.blood) | Typed validation and serialization of JSON control messages |
+| [engine.blood](engine.blood) | Transfer state, duplicate suppression, address selection, probes, queue and copy policies |
+| [map.blood](map.blood) | SVG device cards, connections, progress and animation |
+| [wire.py](wire.py) and [wasmcore.py](wasmcore.py) | Native and portable bindings, framing and TLS contexts |
+| [node.py](node.py) | IPv4 sockets, discovery, pairing, messaging and file I/O |
+| [desktop.py](desktop.py) and [extras.py](extras.py) | Qt desktop, persistent queue, folder copies and BLE battery readings |
+
+Each request opens a TLS connection. An eight-byte header carries the PW marker, version, kind and big-endian payload length. Control frames contain UTF-8 JSON. Binary chunks are at most 256 KiB. Blood operates on session buffers owned by the host.
+
+## Trust and limits
+
+- Discovery advertises a name, ID and ports via `_peerweft._tcp.local.`. Names are self-reported. Compare the entire pairing code on both physical displays during the first TLS exchange. Subsequent requests use mutual TLS and certificate fingerprints.
+- Each device generates a self-signed certificate valid for one year. Revocation is local. There is no automatic rotation. Save needed files and plan to pair again with a fresh profile before expiry.
+- Keys, chat history and received files stay on disk without additional encryption by the app. Never publish your profile or attach it to issues.
+- Channels forward messages through paired subscribers for up to five hops. Intermediaries can read and modify content. Paired peers can see subscription names. Each node remembers the latest 2,048 event IDs in memory. Delivery is best effort.
+- The map shows direct peers. There is no internet relay, NAT traversal, private DNS resolver, remote command execution or general Bluetooth proxy.
+
+## Build and test
+
+For the optional native build use Blood 0.0.23, clang 19 and wasm-ld 19. Run `sh build.sh` to check and test Blood, generate the C header and build both the native library and portable module. The separate `build-launcher.sh` uses clang and lld-link for the Windows launcher.
+
+With the virtual environment active, run
 
 ```sh
-sh build.sh
 python -m unittest -v
 PW_WASM=1 python -m unittest -v
 PW_WASM=1 python gui_test.py
 ```
 
-Na Windows zmienne środowiskowe ustawia się w procesie wywołującym. gui_test.py uruchamia okno Qt poza ekranem, 3 lokalne węzły testowe i wymusza loopback. Weryfikuje ogłoszenia mDNS, komunikację, plik i pauzę. Potwierdzenia po stronie testowych węzłów są automatyczne. Dane w testach są tymczasowe. Test GUI zapisuje obraz w /tmp/gui.png na Linux. PEERWEFT_HOME zmienia lokalizację profilu. Nigdy nie używaj jednego katalogu z dwóch procesów.
+The first command uses the native library if present. In PowerShell set `$env:PW_WASM = "1"` before portable tests. The GUI test starts a real offscreen Qt window and three loopback peers with temporary profiles and automated approvals. It checks discovery, pairing, messaging, file delivery and pause. Use `compatibility.py` only with your own trusted, unpacked 0.2 source tree as its argument. It executes that code to check transfers in both directions.
 
-## Zmiany w 0.3
+## Contributing
 
-Logika przeniesiona do Blood jest wspólna dla biblioteki natywnej i wersji WebAssembly. Python zapewnia obsługę systemu, GUI, pętle wejścia/wyjścia i warstwę wywołań. UI używa QtSvg do wyświetlenia SVG generowanego w Blood.
+Write documentation, issues, commit messages and pull requests in English. Describe the affected platform, test steps and results. Use fictional device names and synthetic data in reports. Keep localized desktop strings consistent with the existing UI.
 
-- protocol.blood dekoduje i ponownie koduje wiadomości według konkretnych typów, odrzuca m.in. nieprawidłowe rozmiary, nazwy, porty, identyfikatory oraz odpowiedzi o złych typach. Przechowujemy oryginalny format JSON w ramkach. Python przekazuje dane do silnika i zamienia jego wynik na obiekty aplikacji.
-- engine.blood prowadzi stan transferu wraz z jego wznowieniem i potwierdzeniem, pamięta 2048 identyfikatorów zdarzeń w buforze przypisanym do węzła, sprawdza ogłoszenia i wybiera adres po długości prefiksu interfejsu. Steruje też harmonogramem kontroli dostępności, kopiowaniem i ponawianiem zadań kolejki. Dane sesji są przekazywane w buforach należących do hosta. Kolejka jest trwała, opóźnienie ponowienia zeruje się po restarcie.
-- map.blood tworzy rysunek w formacie SVG na podstawie bieżącego stanu. Zawiera ikony, ścieżki, wskaźniki postępu i animację. Qt obsługuje ekran, rozmiar tekstu, zaznaczanie i upuszczanie plików.
-- Plik compatibility.py przyjmuje ścieżkę do rozpakowanego kodu źródłowego wersji 0.2. Test lokalnie uruchamia poprzedni węzeł, paruje go z 0.3 i sprawdza wymianę wiadomości oraz plików w obu kierunkach. Używaj wyłącznie własnej zaufanej kopii 0.2.
-
-## Implementacja
-
-- main.blood zawiera nagłówek protokołu, limity, reguły kolejności, porcjowanie, walidację nazw, klasyfikację dostępności, dopuszczanie transferu oraz reguły przekazywania zdarzeń.
-- wire.py łączy kod Blood z Pythonem. wasmcore.py zapewnia drugą ścieżkę wykonania. Nagłówek zawiera 2 bajty PW, wersję, typ i 32-bitową długość big endian. Dane są JSON UTF-8 lub binarnym fragmentem do 256 KiB. Każde żądanie otwiera własne połączenie TLS.
-- node.py obsługuje gniazda IPv4, mDNS, TLS, certyfikaty, żądania i przesyłanie plików. Ogłoszenia _peerweft._tcp.local. zawierają nazwę, ID i porty, nie są źródłem zaufania.
-- desktop.py obsługuje okno PySide6, zasobnik i potwierdzanie operacji. extras.py zawiera kolejkę, kopie plików i odczyt baterii BLE. Proces obsługuje sieć również w zasobniku. Nie jest usługą systemową.
-- Zasady kanałów są lokalne. Do pięciu kroków, deduplikacja ostatnich 2048 identyfikatorów w pamięci, bez gwarancji dostarczenia. Nazwy subskrybowanych kanałów są dostępne sparowanym urządzeniom. Pośrednik może czytać i modyfikować treść. Mapa pokazuje bezpośrednie połączenia, nie rekonstruuje całej topologii.
-
-## Granice zaufania i zakres
-
-Węzły mają samopodpisane certyfikaty EC na rok. Pierwsze parowanie jest osobnym połączeniem TLS bez wcześniejszego zaufania. Zgodność całego kodu porównaj na fizycznych ekranach. Potem wymagany jest certyfikat klienta i kontrolowany jest odcisk certyfikatu partnera. Odwołanie zaufania działa lokalnie. Brak automatycznej rotacji. Przed wygaśnięciem zapisz potrzebne dane i przygotuj nowy profil. Treść czatu, baza aktywności, klucze i pliki są lokalne. Nie publikuj profilu. Aplikacja nasłuchuje na interfejsach IPv4. Przeznaczona do zaufanego LAN i niesensytywnych danych testowych.
-
-Mechanizm kopii jest jednokierunkowy i pomija podkatalogi. Nie ma scalania konfliktów, synchronizacji usunięć, obsługi QUIC, multipleksacji w jednym połączeniu, NAT traversal, przekaźnika internetowego, pełnego proxy GATT, prywatnego resolvera DNS ani zdalnego uruchamiania zadań. Nie przeprowadzono audytu bezpieczeństwa ani testu na fizycznym BLE, macOS lub Windows. Podpisy systemowe i notaryzacja nie są dołączone.
-
-## Paczki testowe
-
-Wersje desktopowe zawierają lokalne kopie zależności Pythona i Qt wraz z metadanymi dystrybucji. Windows korzysta z CPython Embeddable 3.12.10 x64, macOS z python-build-standalone 3.12.16 arm64. Zależności i ich pliki licencyjne znajdują się w katalogach środowisk wykonawczych. Qt/PySide są ładowane dynamicznie. Kody źródłowe bibliotek udostępniają m.in. https://download.qt.io/official_releases/qt/ oraz https://code.qt.io/cgit/pyside/pyside-setup.git/. Przed dystrybucją publiczną przeprowadź przegląd zależności, licencji i podpisów.
-
-## Współtworzenie projektu
-
-Przed wysłaniem zmian uruchom testy opisane powyżej. W pull requeście podaj system operacyjny, sposób sprawdzenia zmian i wynik testów. Do zgłoszeń używaj fikcyjnych nazw urządzeń i danych testowych. Nie dołączaj profilu, kluczy, certyfikatów ani historii rozmów.
-
-## Licencja
-
-Kod projektu Peerweft jest dostępny na licencji [Apache License 2.0](LICENSE). Zależności zachowują własne licencje.
+Peerweft uses the [Apache License 2.0](LICENSE). Dependencies retain their own licenses. The experimental desktop bundles use dynamically loaded Qt and PySide libraries. See the [Qt archives](https://download.qt.io/official_releases/qt/) and [PySide sources](https://code.qt.io/cgit/pyside/pyside-setup.git/). Review dependency licenses, signatures and platform requirements before redistributing bundles.

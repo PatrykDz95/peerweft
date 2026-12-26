@@ -1,0 +1,28 @@
+# Peerweft roadmap
+
+The next milestone is a reliable two-computer LAN trial. Keep the desktop usable without a terminal. Put portable protocol and state decisions in Blood, with OS integration and Qt in the host.
+
+## 0.3 baseline
+
+- [x] Discover IPv4 peers with mDNS or enter a pairing address manually.
+- [x] Pair with a code on both screens and use mutual TLS for subsequent requests.
+- [x] Show direct connections, transfer progress and availability on a Blood-generated SVG map.
+- [x] Support resumable files, one-way copies, chat, clipboard text, channel forwarding and BLE battery snapshots.
+
+## Next milestone
+
+1. [x] Publish English setup, architecture and test instructions.
+2. [ ] Run the portable engine and offscreen desktop tests automatically on changes.
+3. [ ] Keep queued files safe across restarts, removal during a transfer and offline retries. Show the retry state in the desktop.
+4. [ ] Make pause apply to pairing and pending approvals. Test that resuming never restores an old pairing window.
+5. [ ] Validate discovery, pairing and interrupted transfers on two physical computers. Record OS versions and outcomes without sharing private data.
+6. [ ] Check the battery service with a physical BLE device and verify that unsharing removes the reading.
+
+## After the trial
+
+- Add a repeatable Blood build and compare native and WebAssembly behavior in CI.
+- Design certificate renewal and recovery before the first profiles expire. Require explicit verification after an identity change.
+- Review dependencies, permissions and distribution licenses. Build signed Windows and notarized macOS packages and test clean installs and upgrades.
+- Evaluate multi-hop topology with explicit consent and distinguish direct links from reported routes. Keep internet routing out of the LAN trial.
+
+Update this checklist with each implementation. Mark hardware checks complete only after recording the observation.
