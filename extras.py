@@ -121,12 +121,17 @@ class Outbox:
 
     def items(self):
         with self.n.lock:
+            if self.n.closed.is_set():
+                return []
             return self.n.db.execute("select * from queue order by id").fetchall()
 
     def remove(self, i):
-        with self.n.lock, self.n.db:
+        with self.n.lock:
+            if self.n.closed.is_set():
+                return
             self.retries.pop(i, None)
-            self.n.db.execute("delete from queue where id=?", (i,))
+            with self.n.db:
+                self.n.db.execute("delete from queue where id=?", (i,))
 
     def retry_seconds(self, i):
         with self.n.lock:
@@ -144,6 +149,8 @@ class Outbox:
                     st = f.stat()
                     valid = (st.st_size, st.st_mtime_ns) == (size, stamp)
                 with self.n.lock:
+                    if self.n.closed.is_set():
+                        return
                     if not self.n.db.execute(
                         "select 1 from queue where id=? and peer=? and path=? and stamp=?",
                         (i, k, path, stamp),
@@ -173,6 +180,8 @@ class Outbox:
                 self.remove(i)
             except (OSError, EOFError):
                 with self.n.lock:
+                    if self.n.closed.is_set():
+                        return
                     if self.n.db.execute("select 1 from queue where id=?", (i,)).fetchone():
                         self.retries[i] = (
                             attempts + 1,

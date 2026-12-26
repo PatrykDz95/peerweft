@@ -303,3 +303,15 @@ class Local(unittest.TestCase):
         self.b.ask = lambda _: True
         self.a.push(self.key, path)
         self.assertEqual((self.b.inbox / path.name).read_bytes(), b"test")
+
+    def test_close_releases_database_and_ignores_late_events(self):
+        import sqlite3
+        from extras import Outbox
+
+        q = Outbox(self.a)
+        self.a.close()
+        self.a.close()
+        self.a.log("worker", "late event")
+        q.once()
+        with self.assertRaises(sqlite3.ProgrammingError):
+            self.a.db.execute("select 1")

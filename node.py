@@ -205,8 +205,12 @@ class Node(Discovery):
         )
 
     def close(self):
-        self.paused = True
-        self.closed.set()
+        with self.lock:
+            if self.closed.is_set():
+                return
+            self.paused = True
+            self.closed.set()
+            self.db.close()
         for s in self.listeners:
             try:
                 s.shutdown(socket.SHUT_RDWR)
@@ -225,13 +229,18 @@ class Node(Discovery):
             tmp.replace(self.config)
 
     def log(self, who, what):
-        with self.lock, self.db:
-            self.db.execute(
-                "insert into log values(?,?,?)", (time.time(), who, str(what)[:4096])
-            )
+        with self.lock:
+            if self.closed.is_set():
+                return
+            with self.db:
+                self.db.execute(
+                    "insert into log values(?,?,?)", (time.time(), who, str(what)[:4096])
+                )
 
     def history(self):
         with self.lock:
+            if self.closed.is_set():
+                return []
             return self.db.execute(
                 "select * from log order by rowid desc limit 120"
             ).fetchall()

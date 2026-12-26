@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory() as d:
         assert w.reveal.isEnabled() and w.pair_button.isEnabled()
         w.refresh()
         app.processEvents()
-        w.grab().save("/tmp/gui.png")
+        assert w.grab().save(str(Path(tempfile.gettempdir()) / "gui.png"))
         print("GUI OK")
     finally:
         w.n.close()
