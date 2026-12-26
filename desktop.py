@@ -243,6 +243,7 @@ class Window(QWidget):
         base.setContentsMargins(26, 22, 26, 20)
         base.setSpacing(15)
         self.count = txt("", "status")
+        self.pair_button = button("＋  Połącz urządzenie", self.pair, True)
         self.pause = button("Wstrzymaj", self.toggle)
         row(
             base,
@@ -251,7 +252,7 @@ class Window(QWidget):
             self.count,
             self.pause,
             button("Ustawienia", self.settings),
-            button("＋  Połącz urządzenie", self.pair, True),
+            self.pair_button,
         )
         self.info = txt("")
         self.info.setWordWrap(False)
@@ -433,6 +434,8 @@ class Window(QWidget):
         n = self.n
         now = time.monotonic()
         left = max(0, int(n.until - now))
+        self.reveal.setEnabled(not n.paused)
+        self.pair_button.setEnabled(not n.paused)
         self.reveal.setText(
             f"Zamknij parowanie  ·  {left} s" if left else "Zezwól na parowanie"
         )
@@ -503,6 +506,8 @@ class Window(QWidget):
             )
 
     def unlock(self):
+        if self.n.paused:
+            return
         self.n.until = 0 if self.n.until > time.monotonic() else time.monotonic() + 120
         self.refresh()
 

@@ -144,7 +144,8 @@ class Node(Discovery):
         self.gate = threading.BoundedSemaphore(16)
         self.onepair = threading.Lock()
         self.near, self.up, self.jobs, self.busy, self.feeds = {}, {}, {}, set(), {}
-        self.paused = False
+        self._paused = False
+        self._generation = 0
         self.until = 0
         self.invites = {}
         self.db = sqlite3.connect(self.path / "activity.db", check_same_thread=False)
@@ -182,6 +183,26 @@ class Node(Discovery):
         if discover:
             bg(self.announce)
         bg(self.watch)
+
+    @property
+    def paused(self):
+        return self._paused
+
+    @paused.setter
+    def paused(self, value):
+        with self.lock:
+            self._paused = bool(value)
+            if value:
+                self.until = 0
+                # A quick resume must not revive an earlier approval dialog.
+                self._generation += 1
+
+    def active(self, generation):
+        return (
+            generation == self._generation
+            and not self.paused
+            and not self.closed.is_set()
+        )
 
     def close(self):
         self.paused = True
@@ -233,16 +254,17 @@ class Node(Discovery):
                 raw, addr = s.accept()
             except OSError:
                 return
+            generation = self._generation
             if (
-                self.paused
+                not self.active(generation)
                 or (pairing and time.monotonic() > self.until)
                 or not self.gate.acquire(False)
             ):
                 raw.close()
                 continue
-            bg(self.handle, raw, addr[0], pairing)
+            bg(self.handle, raw, addr[0], pairing, generation)
 
-    def handle(self, raw, ip, pairing):
+    def handle(self, raw, ip, pairing, generation):
         try:
             with raw:
                 raw.settimeout(8)
@@ -255,14 +277,14 @@ class Node(Discovery):
                     raw, server_side=True
                 ) as s:
                     if pairing:
-                        self.exchange(s, ip, True)
+                        self.exchange(s, ip, True, generation)
                         return
                     key = fingerprint(s.getpeercert(True))
                     if key not in self.peers:
                         return
                     msg = recv(s, 1)
                     s.settimeout(95)
-                    result = self.dispatch(key, msg, s)
+                    result = self.dispatch(key, msg, s, generation)
                     send(s, 6, result)
         except (OSError, EOFError, ValueError, KeyError, TypeError, RuntimeError) as e:
             if pairing:
@@ -271,18 +293,24 @@ class Node(Discovery):
             self.gate.release()
 
     def pair(self, ip, port):
+        generation = self._generation
+        if not self.active(generation):
+            raise ConnectionAbortedError("Sieć wstrzymana")
         with socket.create_connection((ip, port), 8) as raw:
             with context(self.path, False).wrap_socket(raw) as s:
-                return self.exchange(s, ip, False)
+                return self.exchange(s, ip, False, generation)
 
-    def exchange(self, s, ip, server):
+    def exchange(self, s, ip, server, generation):
         if not self.onepair.acquire(False):
             raise ValueError("Trwa już parowanie")
         try:
-            if server:
-                if time.monotonic() > self.until:
-                    raise ValueError("Parowanie zamknięte")
-                self.until = 0
+            with self.lock:
+                if not self.active(generation):
+                    raise ConnectionAbortedError("Sieć wstrzymana")
+                if server:
+                    if time.monotonic() > self.until:
+                        raise ValueError("Parowanie zamknięte")
+                    self.until = 0
             send(s, 1, dict(name=self.name, pem=self.pem, port=self.port))
             other = recv(s, 0)
             der = ssl.PEM_cert_to_DER_cert(other["pem"])
@@ -301,10 +329,13 @@ class Node(Discovery):
             ok = self.ask(
                 f"Porównaj cały kod na obu ekranach.\n\n{code}\n\nCzy urządzenie {name} ({ip}) pokazuje ten sam kod?"
             )
+            ok = ok and self.active(generation)
             send(s, 1, dict(ok=bool(ok)))
             if recv(s, 0).get("ok") is not True or not ok:
                 raise ValueError("Odrzucono parowanie")
             with self.lock:
+                if not self.active(generation):
+                    raise ConnectionAbortedError("Sieć wstrzymana")
                 self.peers[uid] = dict(name=name, ip=ip, port=port, pem=pem, auto=False)
                 self.save()
             self.log(name, "Sparowano")
@@ -378,7 +409,9 @@ class Node(Discovery):
                     if core.pw_probe(record, 10, 0, millis()):
                         bg(probe, k, record)
 
-    def dispatch(self, k, m, s):
+    def dispatch(self, k, m, s, generation):
+        if not self.active(generation):
+            raise ConnectionAbortedError("Sieć wstrzymana")
         p = self.peers[k]
         op = m["op"]
         if op == "topics":
@@ -400,17 +433,20 @@ class Node(Discovery):
                 return dict(error="Odmowa")
             if not hasattr(self, "clip"):
                 return dict(error="Brak schowka")
-            self.clip(m["value"])
+            with self.lock:
+                if not self.active(generation) or self.peers.get(k) is not p:
+                    return dict(error="Odmowa")
+                self.clip(m["value"])
             self.log(p["name"], "Odebrano zawartość schowka")
         elif op == "file":
-            return self.receive(k, m, s)
+            return self.receive(k, m, s, generation)
         elif op == "feed" and m["name"] in self.feeds:
             return dict(value=self.feeds[m["name"]])
         else:
             return dict(error="Niedostępna usługa")
         return dict(ok=True)
 
-    def receive(self, k, m, s):
+    def receive(self, k, m, s, generation):
         name = filename(m["name"])
         size = int(m["size"])
         token = m["hash"]
@@ -426,7 +462,7 @@ class Node(Discovery):
             granted = p["auto"] or self.ask(
                 f"{p['name']} wysyła {name} ({size:,} B).\nPrzyjąć do folderu Odebrane?"
             )
-            if not granted:
+            if not granted or not self.active(generation) or self.peers.get(k) is not p:
                 return dict(error="Odmowa")
             tmp = self.path / (k + token + ".part")
             pos = tmp.stat().st_size if tmp.exists() else 0
@@ -441,11 +477,11 @@ class Node(Discovery):
                 int(granted),
             ):
                 return dict(error="Brak miejsca lub uprawnień")
-            flow = Transfer(size, pos, lambda: not self.paused and k in self.peers)
+            flow = Transfer(size, pos, lambda: self.active(generation) and self.peers.get(k) is p)
             send(s, 6, dict(offset=pos))
             with tmp.open("ab") as out:
                 while flow.remaining_chunk:
-                    if self.paused or k not in self.peers:
+                    if not flow.authorized():
                         raise ConnectionAbortedError("Wstrzymano")
                     chunk = recv(s, 2)
                     flow.accepted(len(chunk))
@@ -473,6 +509,8 @@ class Node(Discovery):
                 self.busy.remove(token)
 
     def push(self, k, path):
+        generation = self._generation
+        p = self.peers[k]
         path = Path(path)
         size = path.stat().st_size
         token = digest(path)
@@ -488,10 +526,10 @@ class Node(Discovery):
                 if "error" in result:
                     raise ValueError(result["error"])
                 pos = int(result["offset"])
-                flow = Transfer(size, pos, lambda: not self.paused and k in self.peers)
+                flow = Transfer(size, pos, lambda: self.active(generation) and self.peers.get(k) is p)
                 f.seek(pos)
                 while flow.remaining_chunk:
-                    if self.paused or k not in self.peers:
+                    if not flow.authorized():
                         raise ConnectionAbortedError("Wstrzymano")
                     count = flow.remaining_chunk
                     data = f.read(count)

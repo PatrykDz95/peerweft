@@ -32,7 +32,9 @@ Using the desktop
   Clipboard sharing sends text manually.
 - “Bluetooth” shares a battery snapshot with paired computers. Click again
   to remove it. This requires a BLE device with the Battery Service.
-- “Wstrzymaj” pauses activity while mDNS advertising continues. If a system
+- “Wstrzymaj” pauses activity while mDNS advertising continues.
+  This closes pairing and cancels pending approvals. After resuming, open
+  a fresh invitation to pair. If a system
   tray is available, closing the window leaves Peerweft running. Quit from
   the tray menu to stop it completely.
 

@@ -50,10 +50,14 @@ with tempfile.TemporaryDirectory() as d:
         w.files(w.key(), [f])
         wait(lambda: (peers[0].inbox / f.name).exists())
         assert (peers[0].inbox / f.name).read_bytes() == f.read_bytes()
+        w.reveal.click()
+        assert w.n.until > time.monotonic()
         w.pause.click()
-        assert w.n.paused
+        assert w.n.paused and not w.n.until
+        assert not w.reveal.isEnabled() and not w.pair_button.isEnabled()
         w.pause.click()
-        assert not w.n.paused
+        assert not w.n.paused and not w.n.until
+        assert w.reveal.isEnabled() and w.pair_button.isEnabled()
         w.refresh()
         app.processEvents()
         w.grab().save("/tmp/gui.png")

@@ -254,3 +254,52 @@ class Local(unittest.TestCase):
         q.once(scheduled=True)
         self.assertFalse(q.items())
         self.assertEqual((self.b.inbox / path.name).read_bytes(), b"pending")
+
+    def test_pause_closes_invitation_and_blocks_outgoing_pairing(self):
+        self.a.until = time.monotonic() + 60
+        self.a.paused = True
+        self.assertEqual(self.a.until, 0)
+        self.b.until = time.monotonic() + 60
+        with self.assertRaises(ConnectionAbortedError):
+            self.a.pair("127.0.0.1", self.b.pairport)
+        self.a.paused = False
+        self.assertEqual(self.a.until, 0)
+        self.assertGreater(self.b.until, time.monotonic())
+
+    def test_pause_invalidates_pairing_approval(self):
+        c = self.start("c")
+        try:
+            def interrupt(_):
+                c.paused = True
+                c.paused = False
+                return True
+
+            c.ask = interrupt
+            c.until = time.monotonic() + 30
+            with self.assertRaises((ValueError, EOFError, OSError)):
+                self.a.pair("127.0.0.1", c.pairport)
+            self.assertNotIn(c.uid, self.a.peers)
+            self.assertNotIn(self.a.uid, c.peers)
+        finally:
+            c.close()
+
+    def test_pause_invalidates_clipboard_and_file_approvals(self):
+        def interrupt(_):
+            self.b.paused = True
+            self.b.paused = False
+            return True
+
+        values = []
+        self.b.ask = interrupt
+        self.b.clip = values.append
+        with self.assertRaises((ValueError, EOFError, OSError)):
+            self.a.call(self.key, "clip", value="old request")
+        self.assertFalse(values)
+        path = self.path / "pending.txt"
+        path.write_bytes(b"test")
+        with self.assertRaises((ValueError, EOFError, OSError)):
+            self.a.push(self.key, path)
+        self.assertFalse(list(self.b.inbox.iterdir()))
+        self.b.ask = lambda _: True
+        self.a.push(self.key, path)
+        self.assertEqual((self.b.inbox / path.name).read_bytes(), b"test")
