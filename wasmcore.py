@@ -53,7 +53,7 @@ class Portable:
         with self.lock:
             self.mem.write(self.s, bytes(left), self.ptr)
             args = [self.ptr, size]
-            if name not in ("pw_step", "pw_probe", "pw_session", "pw_trial"):
+            if name not in ("pw_step", "pw_probe", "pw_session", "pw_trial", "pw_flow"):
                 if right:
                     self.mem.write(self.s, right, self.ptr + 65536)
                 args.extend((self.ptr + 65536, len(right)))
@@ -67,6 +67,17 @@ class Portable:
 
     def pw_trial(self, record, n, *args):
         return self._buffers("pw_trial", record, n, b"", *args)
+
+    def pw_flow(self, record, n, *args):
+        return self._buffers("pw_flow", record, n, b"", *args)
+
+    def pw_candidate(self, local, line, n):
+        # The generic call below expects the buffer first.
+        if len(line) != n or not 0 < n <= 1024:
+            return 0
+        with self.lock:
+            self.mem.write(self.s, line, self.ptr)
+            return self.f["pw_candidate"](self.s, local, self.ptr, n)
 
     def pw_probe(self, record, n, *args):
         return self._buffers("pw_probe", record, n, b"", *args)

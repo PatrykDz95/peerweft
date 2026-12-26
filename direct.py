@@ -1,0 +1,466 @@
+"""Optional WebRTC transport for direct trials. See NAT_TRAVERSAL.md.
+
+Each attempt owns one thread with a private event loop. Peerweft requests keep
+using blocking sockets: every request gets a data channel and a socket pair, and
+the usual mutual TLS runs inside.
+"""
+
+import asyncio
+import concurrent.futures
+import contextlib
+import ctypes as C
+import os
+import re
+import socket
+import ssl
+import threading
+from collections import deque
+from importlib import metadata
+
+from wire import core
+
+STREAMS = 16
+CHANNEL, PROTOCOL = "peerweft", "peerweft-stream-1"
+ROOM, SENT, CREDIT, RECEIVED, CONSUMED = range(5)
+# aioice doubles its retransmission delay up to 32 seconds and then gives up,
+# long before a person has carried the answer back. Restarting a check keeps
+# packets at most two seconds apart until the attempt itself expires.
+RESTART = 4.0
+LINGER = 10.0
+
+
+def unavailable():
+    """Reason for the interface, or None when the optional packages are usable."""
+    try:
+        versions = metadata.version("aiortc"), metadata.version("aioice")
+    except metadata.PackageNotFoundError:
+        return "Brak dodatku do połączeń bezpośrednich (requirements-ice.txt)"
+    # Checks and gathering rely on two private methods of this exact release.
+    if versions != ("1.18.0", "0.15.1"):
+        return "Nieobsługiwana wersja dodatku do połączeń bezpośrednich"
+    return None
+
+
+class Stream:
+    """Copy between one data channel and one local socket."""
+
+    def __init__(self, channel, pipe):
+        self.channel, self.pipe = channel, pipe
+        self.record = C.create_string_buffer(24)
+        self.inbox = deque()
+        self.ended = False
+        self.open, self.credit, self.arrived = (asyncio.Event() for _ in range(3))
+        if channel.readyState == "open":
+            self.open.set()
+        channel.on("open", self.open.set)
+        channel.on("message", self.message)
+        channel.on("close", self.abort)
+        self.task = asyncio.get_running_loop().create_task(self.run())
+
+    def flow(self, op, n=0):
+        return core.pw_flow(self.record, len(self.record), op, n)
+
+    def abort(self):
+        self.task.cancel()
+
+    def message(self, data):
+        if isinstance(data, bytes):
+            if self.ended or not self.flow(RECEIVED, len(data)):
+                return self.abort()
+            self.inbox.append(data)
+        elif data == "end" and not self.ended:
+            self.ended = True
+        elif re.fullmatch("[1-9][0-9]{0,6}", data, re.ASCII) and self.flow(CREDIT, int(data)):
+            return self.credit.set()
+        else:
+            return self.abort()
+        self.arrived.set()
+
+    async def outbound(self):
+        loop = asyncio.get_running_loop()
+        await self.open.wait()
+        while True:
+            while not (room := self.flow(ROOM)):
+                self.credit.clear()
+                await self.credit.wait()
+            data = await loop.sock_recv(self.pipe, room)
+            if not data:
+                self.channel.send("end")
+                return
+            self.flow(SENT, len(data))
+            self.channel.send(data)
+
+    async def inbound(self):
+        loop = asyncio.get_running_loop()
+        while True:
+            while not self.inbox:
+                if self.ended:
+                    self.pipe.shutdown(socket.SHUT_WR)
+                    return
+                self.arrived.clear()
+                await self.arrived.wait()
+            data = self.inbox.popleft()
+            await loop.sock_sendall(self.pipe, data)
+            if credit := self.flow(CONSUMED, len(data)):
+                self.channel.send(str(credit))
+
+    async def run(self):
+        out, back = [asyncio.ensure_future(x()) for x in (self.outbound, self.inbound)]
+        try:
+            await asyncio.wait((out, back), return_when=asyncio.FIRST_EXCEPTION)
+            for done in (out, back):
+                if done.done():
+                    done.result()
+        except (OSError, ValueError, RuntimeError):
+            pass
+        except Exception as error:
+            # aiortc raises its own errors when the channel is already closing.
+            if type(error).__module__.partition(".")[0] != "aiortc":
+                raise
+        finally:
+            out.cancel()
+            back.cancel()
+            self.pipe.close()
+            self.channel.close()
+
+
+class Direct:
+    """Negotiator and TrialTransport over one peer connection.
+
+    `accept(self, sock)` runs for each incoming request. `changed(self, state)`
+    runs with "connected" at most once and "closed" once. Both use worker threads.
+    """
+
+    def __init__(self, accept=lambda _, sock: sock.close(), changed=lambda *_: None):
+        reason = unavailable()
+        if reason:
+            raise RuntimeError(reason)
+        self.accept, self.changed = accept, changed
+        self.closed = threading.Event()
+        self.registered = threading.Event()
+        self.streams = set()
+        self.opened = 0
+        self.loop = asyncio.new_event_loop()
+        self.stop = asyncio.Event()
+        self.connected = asyncio.Event()
+        self.pc = None
+        self.thread = threading.Thread(target=self._run, name="peerweft-direct", daemon=True)
+        self.thread.start()
+
+    # Thread and event loop
+
+    def _run(self):
+        asyncio.set_event_loop(self.loop)
+        try:
+            self.loop.run_until_complete(self._main())
+        finally:
+            self.closed.set()
+            pending = asyncio.all_tasks(self.loop)
+            for task in pending:
+                task.cancel()
+            self.loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            self.loop.run_until_complete(self.loop.shutdown_asyncgens())
+            self.loop.close()
+            self.changed(self, "closed")
+
+    async def _main(self):
+        from aiortc import RTCConfiguration, RTCPeerConnection
+
+        self.pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+        self.pc.on("connectionstatechange", self._state)
+        self.pc.on("datachannel", self._incoming)
+        try:
+            await self.stop.wait()
+        finally:
+            for stream in list(self.streams):
+                stream.abort()
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(5):
+                    await self.pc.close()
+
+    def _call(self, make, timeout):
+        """Run a coroutine on the private loop from a blocking caller."""
+        if self.closed.is_set():
+            raise ConnectionAbortedError("Połączenie bezpośrednie zamknięte")
+        work = make()
+        try:
+            future = asyncio.run_coroutine_threadsafe(work, self.loop)
+        except RuntimeError:
+            work.close()
+            raise ConnectionAbortedError("Połączenie bezpośrednie zamknięte") from None
+        try:
+            return future.result(timeout)
+        except concurrent.futures.CancelledError:
+            raise ConnectionAbortedError("Połączenie bezpośrednie zamknięte") from None
+        except TimeoutError:
+            future.cancel()
+            raise
+        except OSError:
+            raise
+        except Exception as error:
+            # Library messages may quote a description. Keep the type only.
+            raise ConnectionError(
+                f"Nie udało się zestawić połączenia ({type(error).__name__})") from None
+
+    def close(self):
+        """Signal only. Safe under any lock and from any thread."""
+        self.closed.set()
+        with contextlib.suppress(RuntimeError):
+            self.loop.call_soon_threadsafe(self.stop.set)
+
+    def _state(self):
+        state = self.pc.connectionState
+        if state == "connected" and not self.connected.is_set():
+            self.connected.set()
+            threading.Thread(target=self.changed, args=(self, "connected"), daemon=True).start()
+        elif state in ("failed", "closed"):
+            self.close()
+
+    # Negotiation
+
+    def create_offer(self):
+        return self._call(self._offer, 15)
+
+    def create_answer(self, offer):
+        return self._call(lambda: self._answer(offer), 15)
+
+    def apply_answer(self, answer):
+        self._call(lambda: self._remote("answer", answer), 15)
+
+    async def _offer(self):
+        while self.pc is None:
+            await asyncio.sleep(0)
+        # An offer needs one channel. Requests open their own later.
+        self.pc.createDataChannel("peerweft-control")
+        self._persist()
+        return await self._local(self.pc.createOffer)
+
+    async def _answer(self, offer):
+        while self.pc is None:
+            await asyncio.sleep(0)
+        await self._remote("offer", offer)
+        self._persist()
+        return await self._local(self.pc.createAnswer)
+
+    async def _remote(self, kind, sdp):
+        from aiortc import RTCSessionDescription
+
+        await self.pc.setRemoteDescription(RTCSessionDescription(sdp, kind))
+
+    async def _local(self, make):
+        await self.pc.setLocalDescription(await make())
+        # Leave out addresses that the other side would refuse, such as Teredo
+        # or a 33rd virtual adapter, rather than fail the whole invitation.
+        local, lines, kept = int(bool(os.getenv("PW_LOOP"))), [], 0
+        for line in self.pc.localDescription.sdp.split("\r\n"):
+            if line.startswith("a=candidate:"):
+                raw = line.encode()
+                if kept == 32 or not core.pw_candidate(local, raw, len(raw)):
+                    continue
+                kept += 1
+            lines.append(line)
+        return "\r\n".join(lines)
+
+    def _persist(self):
+        from aioice.stun import TransactionTimeout
+
+        connection = self.pc.sctp.transport.transport._connection
+        original = connection._pair_request
+
+        async def request(pair, message, consent=False):
+            while not consent:
+                with contextlib.suppress(TransactionTimeout, TimeoutError):
+                    return await asyncio.wait_for(original(pair, message), RESTART)
+            return await original(pair, message, consent)
+
+        connection._pair_request = request
+
+    # Requests
+
+    def _incoming(self, channel):
+        if channel.label == "peerweft-control":
+            return
+        if (channel.label != CHANNEL or channel.protocol != PROTOCOL or not channel.ordered
+                or channel.maxRetransmits is not None or channel.maxPacketLifeTime is not None
+                or len(self.streams) >= STREAMS):
+            channel.close()
+            return
+        sock = self._adopt(channel)
+        threading.Thread(target=self.accept, args=(self, sock), daemon=True).start()
+
+    def _adopt(self, channel):
+        sock, pipe = socket.socketpair()
+        pipe.setblocking(False)
+        stream = Stream(channel, pipe)
+        self.streams.add(stream)
+        stream.task.add_done_callback(lambda _: self.streams.discard(stream))
+        return sock
+
+    async def _open(self):
+        await self.connected.wait()
+        if len(self.streams) >= STREAMS:
+            raise ConnectionRefusedError("Zbyt wiele równoczesnych żądań")
+        sctp = self.pc.sctp
+        while (parity := sctp._data_channel_id) is None:
+            await asyncio.sleep(.01)
+        # aiortc reuses the lowest free number at once. If the other side has not
+        # finished closing the old channel, it silently ignores the new one.
+        # Count upwards instead. A number returns after about 32,000 requests.
+        while True:
+            self.opened += 1
+            number = parity + 2 * (self.opened % 32000)
+            if number > 1 and number not in sctp._data_channels:
+                break
+        return self._adopt(self.pc.createDataChannel(CHANNEL, protocol=PROTOCOL, id=number))
+
+    def open_stream(self):
+        return self._call(self._open, 10)
+
+    # Evidence
+
+    def path(self):
+        """Candidate types of the pair in use, as reported by the library."""
+        return self._call(self._path, 5)
+
+    async def _path(self):
+        if not self.connected.is_set():
+            return None
+        # RTCPeerConnection.getStats covers media only in this release.
+        stats = self.pc.sctp.transport._get_stats()
+        for item in stats.values():
+            chosen = stats.get(getattr(item, "selectedCandidatePairId", None))
+            if chosen:
+                return (stats[chosen.localCandidateId].candidateType,
+                        stats[chosen.remoteCandidateId].candidateType)
+        return None
+
+
+class Links:
+    """Direct attempts of one node, from invitation files to a live route.
+
+    Ordinary paths stay in use while the users exchange files. The trial takes
+    over only when a connection exists. If that connection then breaks, ordinary
+    paths stay off until `stop`, so a failure is never hidden by a fallback.
+    """
+
+    ENDED = {"offer": "no_answer", "answer": "no_route", "connect": "no_route",
+             "live": "disconnected"}
+
+    def __init__(self, node):
+        self.node = node
+        self.transports, self.stages, self.outcomes, self.paths = {}, {}, {}, {}
+
+    def _start(self, key, stage, exchange):
+        transport = Direct(self._accept, lambda t, state: self._changed(key, t, state))
+        text = exchange(transport)
+        with self.node.lock:
+            if transport.closed.is_set():
+                raise ConnectionAbortedError("Anulowano próbę połączenia")
+            self.transports[key] = transport
+            self.stages[key] = stage
+            self.outcomes.pop(key, None)
+        return text
+
+    def offer(self, key):
+        return self._start(key, "offer", lambda t: self.node.invitations.offer(key, t))
+
+    def answer(self, key, text):
+        return self._start(key, "answer", lambda t: self.node.invitations.answer(key, text, t))
+
+    def accept(self, key, text):
+        self.node.invitations.accept(key, text)
+        with self.node.lock:
+            if self.stages.get(key) == "offer":
+                self.stages[key] = "connect"
+
+    def stop(self, key):
+        """End the attempt and return to ordinary paths."""
+        n = self.node
+        with n.lock:
+            transport = self.transports.pop(key, None)
+            for known in (self.stages, self.outcomes, self.paths):
+                known.pop(key, None)
+            n.invitations.cancel(key)
+            n.mesh.end_trial(key)
+            if transport:
+                transport.close()
+
+    def close(self):
+        """Wait briefly for the private threads. Call without the node lock."""
+        for transport in list(self.transports.values()):
+            transport.close()
+            transport.thread.join(2)
+
+    def status(self, key):
+        """A stable code for the interface. Empty without any attempt."""
+        n = self.node
+        with n.lock:
+            phase = n.invitations.phase(key)
+            if key in self.transports:
+                return "answered" if phase == "checking" and self.stages[key] == "answer" else phase
+            if phase == "gathering":
+                return phase
+            return self.outcomes.get(key, "ended" if key in n.mesh.trials else "")
+
+    def _accept(self, transport, sock):
+        # The other computer may finish connecting first and send a request early.
+        transport.registered.wait(5)
+        for key, current in list(self.transports.items()):
+            if current is transport:
+                return self.node.mesh.accept_trial(key, transport, sock)
+        sock.close()
+
+    def _changed(self, key, transport, state):
+        if state == "connected":
+            reason = self._authenticate(key, transport)
+            if reason is None:
+                return
+            with self.node.lock:
+                if self.transports.get(key) is transport:
+                    self.outcomes[key] = reason
+            transport.close()
+            return
+        n = self.node
+        with n.lock:
+            if self.transports.get(key) is not transport:
+                return
+            del self.transports[key]
+            stage = self.stages.pop(key)
+            self.paths.pop(key, None)
+            self.outcomes.setdefault(key, "paused" if n.paused else self.ENDED[stage])
+            attempt = n.invitations.attempts.get(key)
+            if attempt and attempt.transport is transport:
+                n.invitations.cancel(key)
+            if n.mesh.trials.get(key) is transport:
+                n.mesh.cancel(key)
+
+    def _authenticate(self, key, transport):
+        """Register the route, then prove it with a ping. Return a failure code."""
+        n = self.node
+        with n.lock:
+            if self.transports.get(key) is not transport or n.invitations.phase(key) != "checking":
+                return "no_route"
+            try:
+                n.mesh.begin_trial(key, transport)
+            except ConnectionAbortedError:
+                return "paused"
+        transport.registered.set()
+        for delay in (0.1, 0.3, 1, 2, 4):
+            try:
+                n.ping(key)
+                path = transport.path()
+            except ssl.SSLCertVerificationError:
+                return "identity"
+            except (OSError, ValueError, EOFError, KeyError):
+                if transport.closed.wait(delay):
+                    return "no_route"
+                continue
+            with n.lock:
+                if n.mesh.trials.get(key) is not transport or not n.invitations.confirm(key, transport):
+                    return "no_route"
+                self.stages[key] = "live"
+                self.paths[key] = path
+                name = n.peers[key]["name"]
+            n.log(name, "Połączono bezpośrednio")
+            return None
+        return "no_route"

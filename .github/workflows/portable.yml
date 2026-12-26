@@ -58,7 +58,7 @@ jobs:
       - run: |
           python -m pip install --only-binary=:all: -r requirements.txt -r requirements-ice.txt
       - run: python -c "import aiortc"
-      - run: python -m unittest -v test_ice
+      - run: python -m unittest -v test_ice test_direct
   blood:
     runs-on: ubuntu-24.04
     container: python:3.12-trixie
