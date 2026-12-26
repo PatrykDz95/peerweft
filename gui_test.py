@@ -50,6 +50,12 @@ with tempfile.TemporaryDirectory() as d:
         w.files(w.key(), [f])
         wait(lambda: (peers[0].inbox / f.name).exists())
         assert (peers[0].inbox / f.name).read_bytes() == f.read_bytes()
+        w.n.feeds["BLE"] = 0
+        w.refresh()
+        assert "0%" in w.ble.text()
+        w.ble.click()
+        w.refresh()
+        assert "BLE" not in w.n.feeds and w.ble.text() == "Bluetooth"
         w.reveal.click()
         assert w.n.until > time.monotonic()
         w.pause.click()

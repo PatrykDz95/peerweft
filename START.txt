@@ -30,8 +30,8 @@ Using the desktop
 - “Kanały” joins a named channel. Click again to send a message. Other
   subscribers can read and relay the content. Use test messages only.
   Clipboard sharing sends text manually.
-- “Bluetooth” shares a battery snapshot with paired computers. Click again
-  to remove it. This requires a BLE device with the Battery Service.
+- “Bluetooth” shares a battery snapshot with paired computers. Click the BLE
+  percentage button to stop sharing. This requires a BLE device with the Battery Service.
 - “Wstrzymaj” pauses activity while mDNS advertising continues.
   This closes pairing and cancels pending approvals. After resuming, open
   a fresh invitation to pair. If a system

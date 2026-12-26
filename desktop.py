@@ -434,6 +434,8 @@ class Window(QWidget):
         n = self.n
         now = time.monotonic()
         left = max(0, int(n.until - now))
+        level = n.feeds.get("BLE")
+        self.ble.setText("Bluetooth" if level is None else f"BLE {level}% · Wyłącz")
         self.reveal.setEnabled(not n.paused)
         self.pair_button.setEnabled(not n.paused)
         self.reveal.setText(

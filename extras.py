@@ -65,12 +65,19 @@ async def nearby():
     return await BleakScanner.discover(timeout=5)
 
 
+def battery_percent(value):
+    """The BLE Battery Level characteristic contains one percentage byte."""
+    if len(value) != 1 or value[0] > 100:
+        raise ValueError("Nieprawidłowy poziom baterii BLE")
+    return int(value[0])
+
+
 async def battery(device):
     from bleak import BleakClient
 
     async with BleakClient(device) as client:
         value = await client.read_gatt_char("00002a19-0000-1000-8000-00805f9b34fb")
-        return int(value[0])
+        return battery_percent(value)
 
 
 class Decision(IntEnum):

@@ -91,3 +91,12 @@ class Engine(unittest.TestCase):
             nodes = list(svg.iter("{http://www.w3.org/2000/svg}text"))
             self.assertEqual(sum(t.text == "<abc>&" for t in nodes), num)
             self.assertEqual(sum("37%" in t.text for t in nodes), num)
+
+    def test_battery_snapshot(self):
+        from extras import battery_percent
+
+        for value in (0, 1, 83, 100):
+            self.assertEqual(battery_percent(bytes([value])), value)
+        for data in (b"", bytes([101]), bytes([255]), bytes([50, 20])):
+            with self.assertRaises(ValueError):
+                battery_percent(data)

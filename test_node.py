@@ -129,6 +129,9 @@ class Local(unittest.TestCase):
         self.assertEqual(values, ["Test"])
         self.b.feeds["BLE"] = 83
         self.assertEqual(self.a.call(self.key, "feed", name="BLE")["value"], 83)
+        self.b.feeds.pop("BLE")
+        with self.assertRaises(ValueError):
+            self.a.call(self.key, "feed", name="BLE")
 
     def test_reject_pair(self):
         c = self.start("c")
