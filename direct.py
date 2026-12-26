@@ -102,12 +102,18 @@ class Stream:
         channel.on("message", self.message)
         channel.on("close", self.abort)
         self.task = asyncio.get_running_loop().create_task(self.run())
+        # Not a finally block: a task cancelled before its first step runs none.
+        self.task.add_done_callback(self.finish)
 
     def flow(self, op, n=0):
         return core.pw_flow(self.record, len(self.record), op, n)
 
     def abort(self):
         self.task.cancel()
+
+    def finish(self, _):
+        self.pipe.close()
+        self.channel.close()
 
     def message(self, data):
         if isinstance(data, bytes):
@@ -166,8 +172,8 @@ class Stream:
         finally:
             out.cancel()
             back.cancel()
-            self.pipe.close()
-            self.channel.close()
+            # The loop must stop watching the socket before its number is reused.
+            await asyncio.gather(out, back, return_exceptions=True)
 
 
 class Direct:

@@ -143,6 +143,19 @@ class Transport(Loopback):
         with self.assertRaises(ConnectionAbortedError):
             a.open_stream()
 
+    def test_abort_before_the_first_step(self):
+        a, b, _ = self.connect()
+
+        async def abort():
+            sock = await a._open()
+            next(iter(a.streams)).abort()
+            return sock
+
+        with a._call(abort, 5) as sock:
+            sock.settimeout(5)
+            self.assertEqual(sock.recv(1), b"")
+        wait(lambda: not a.streams and not b.streams)
+
     def test_stream_limit(self):
         queue = []
         a, b, _ = self.connect(lambda _, sock: queue.append(sock))

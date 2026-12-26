@@ -158,7 +158,14 @@ class Remote:
             raise RuntimeError(reply["error"])
         return reply["ok"]
 
+    def vanish(self):
+        """Lose power: no farewell packets."""
+        self.process.kill()
+        self.process.wait()
+
     def close(self):
+        if self.process.poll() is not None:
+            return
         self.process.stdin.close()
         try:
             self.process.wait(20)
@@ -280,6 +287,21 @@ def with_stun(delay):
             b("stop")
 
 
+def disappears():
+    """The other computer loses power. The loss is noticed and stays visible."""
+    with computers(STUN) as (a, b, _):
+        exchange(a, b)
+        finish(a, b)
+        b.vanish()
+        started = time.monotonic()
+        while (state := a("status"))[0] != "disconnected":
+            check(time.monotonic() - started < 60, f"loss not noticed: {state}")
+            time.sleep(.5)
+        print(f"    noticed after {time.monotonic() - started:.0f} s")
+        check("error" in a.ask("ping"), "a dead route still answers")
+        a("stop")
+
+
 def symmetric():
     """Unpredictable ports on both routers. Reported as no route, never relayed."""
     with computers(STUN, symmetric=("ra", "rb")) as (a, b, _):
@@ -309,6 +331,7 @@ def main():
     delay = int(sys.argv[1]) if len(sys.argv) > 1 else 40
     for name, run in (("host addresses only", without_stun),
                       (f"STUN, answer after {delay} s", lambda: with_stun(delay)),
+                      ("the other computer disappears", disappears),
                       ("symmetric translation", symmetric),
                       ("UDP blocked", udp_blocked)):
         started = time.monotonic()

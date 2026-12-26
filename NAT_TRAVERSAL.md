@@ -5,7 +5,7 @@
 ## Handoff as of 2026-12-26
 
 - Product goal: two previously paired computers on different networks exchange a message and a file without a VPS, port forwarding or a third Peerweft node. The desktop user should need no terminal.
-- **Next task: N7**, the field trial below. It needs two physical computers and two networks. Nobody can tick it from a development container.
+- **Next task: N7**, the field trial. Follow the table in [TRIAL.md](TRIAL.md#direct-connection-between-two-networks). It needs two physical computers and two networks. Nobody can tick it from a development container.
 - If hardware is not available: add `requirements-ice-small.txt` to the desktop bundles as described in [RELEASE.md](RELEASE.md). Until then a bundle user cannot start a trial.
 - Worth testing: two networks with global IPv6 addresses may need no STUN at all, because stateful firewalls let replies through. The development container had no IPv6, so nothing is known yet.
 - Keep repository prose, tests, identifiers and commit messages in English. Match existing Polish desktop labels.
@@ -21,6 +21,7 @@
 | STUN, answer imported after 300 s | Same |
 | STUN on one side only, either one | No route. Both computers need it. |
 | Symmetric translation on both routers | No route, reported 30 s after importing the answer |
+| The other computer loses power | Reported as broken after about 35 s. No fallback. |
 | UDP blocked at one router | Offer ready in under 8 s and marked as having no public address. No route. |
 
 This is Linux address translation, not a consumer router or a mobile operator. Expect more failures in the field, above all on cellular networks with symmetric translation.
@@ -64,7 +65,7 @@ python -m pip install --only-binary=:all: -r requirements.txt
 python -m pip install --no-deps --only-binary=:all: -r requirements-ice-small.txt
 PW_LOOP=1 python -m unittest -v test_nat test_invitation test_ice test_direct
 PW_LOOP=1 python gui_test.py
-sudo .venv/bin/python natlab.py       # Linux only, about 3 minutes
+sudo .venv/bin/python natlab.py       # Linux only, about 4 minutes
 sudo .venv/bin/python natlab.py 300   # with a five-minute answer
 ```
 
@@ -165,7 +166,7 @@ Before stopping, update the checkboxes, the next task at the top and the log bel
 | 2026-12-26 | Planning baseline 3938bbd. Linux WASM 48/48, GUI OK. | No direct ICE transport or real WAN test yet. | N1: add direct-only regression cases in test_nat.py. |
 | 2026-12-26 | N1–N2, 17e4f7b. Four initial regression tests failed before implementation. Linux 58/58 on each engine, both offscreen GUIs and compatibility with the planning baseline passed. Blood 0.0.23 check and VM tests 18/18 passed. | Native Blood test compilation lacked Clang locally. Used the existing native library and bundled WASM. No WAN test. | N3: write rejection tests before parsing any remote description. |
 | 2026-12-26 | N3, 078538e. Linux 90/90 on each engine, both offscreen GUIs and compatibility with 3938bbd passed. Blood 0.0.23 with LLVM 19: 25/25 tests, and a clean copy rebuilt identical `out.h` and `peerweft.wasm`. Disabling each of 26 host checks in turn made `test_invitation.py` fail. 60,000 mutated inputs gave equal results on both engines. | A late answer cannot connect through a NAT with stock aioice. Windows, macOS and hosted CI not run for this commit. No WAN test. | N4: add the failing late-answer test, then the bridge. |
-| 2026-12-26 | N4–N6. See the results above. Linux only, on both engines. Late answers up to 540 s connected within 0.2 s on loopback. 112 rounds of 24 parallel requests with a file transfer passed after fixing channel numbers. | No physical trial. Windows and macOS not run. Optional packages are not bundled. | N7: field trial with two networks and a STUN operator chosen by the user. |
+| 2026-12-26 | N4–N6. See the results above. Linux only, on both engines. Late answers up to 540 s connected within 0.2 s on loopback. 112 rounds of 24 parallel requests with a file transfer passed after fixing channel numbers. 5,000 requests over one connection did not grow memory. Also fixed bugs in the queue, discovery, folder copies and the listener, each with a regression test. | No physical trial. Windows and macOS not run. Optional packages (1.1 MB) are not bundled. IPv6 not tested. | N7: field trial with two networks and a STUN operator chosen by the user. |
 
 For a field report use the commit, OS versions, anonymous network types, host-only or STUN mode, selected pair type, elapsed seconds, transfer size, digest match, reconnect outcome and failure category. Omit IPs, real names, IDs, codes and raw logs.
 
