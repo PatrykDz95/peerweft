@@ -226,8 +226,8 @@ class Map(QWidget):
 class DirectDialog(QDialog):
     """Guide two people through one manual offer and answer exchange."""
 
-    ready = Signal(str, str)
-    failed = Signal(str)
+    ready = Signal(int, str, str)
+    failed = Signal(int, str)
     STATES = {
         "": "Brak próby. Zwykłe połączenie działa bez zmian.",
         "gathering": "Przygotowuję opis połączenia…",
@@ -255,6 +255,7 @@ class DirectDialog(QDialog):
         # The text stays in memory until the attempt ends. Closing only hides
         # the window, so that a finished offer is not lost.
         self.text, self.kind, self.error, self.working = "", "", "", False
+        self.turn = 0
         self.setWindowTitle("Połączenie bezpośrednie")
         self.setMinimumWidth(560)
         self.ready.connect(self.created)
@@ -310,9 +311,15 @@ class DirectDialog(QDialog):
         elif idle:
             note = problem or (
                 "Oba komputery muszą być sparowane i włączone. Jeden tworzy ofertę, drugi "
-                "ją wczytuje i odsyła odpowiedź. Macie na to 10 minut.")
+                "ją wczytuje i odsyła odpowiedź. Macie na to 10 minut.\n" + (
+                    "Serwer STUN: %s:%d." % n.direct.stun if n.direct.stun else
+                    "Między dwoma domowymi routerami potrzebny jest serwer STUN. "
+                    "Wskażesz go w: Ustawienia → Sieć i prywatny DNS."))
         elif self.text:
             note = self.WARNING
+            if n.direct.unmapped(self.k):
+                note = ("Serwer STUN nie odpowiedział, więc połączenie przez dwa routery "
+                        "może się nie udać. ") + note
         else:
             note = ""
         self.note.setText(note)
@@ -332,23 +339,30 @@ class DirectDialog(QDialog):
 
     def work(self, fn, kind=""):
         self.error, self.working = "", True
+        self.turn += 1
+        turn = self.turn
 
         def run():
             try:
-                self.ready.emit(kind, fn() or "")
+                self.ready.emit(turn, kind, fn() or "")
             except Exception as error:
-                self.failed.emit(str(error) or type(error).__name__)
+                self.failed.emit(turn, str(error) or type(error).__name__)
 
         bg(run)
         self.refresh()
 
-    def created(self, kind, text):
+    # A result that arrives after the user cancelled belongs to no attempt.
+    def created(self, turn, kind, text):
+        if turn != self.turn:
+            return
         self.working = False
         if text:
             self.kind, self.text = kind, text
         self.refresh()
 
-    def refused(self, message):
+    def refused(self, turn, message):
+        if turn != self.turn:
+            return
         self.working = False
         self.error = message
         self.refresh()
@@ -403,7 +417,8 @@ class DirectDialog(QDialog):
         self.ui.message("Skopiowano zaproszenie do schowka")
 
     def stop(self):
-        self.error, self.text = "", ""
+        self.error, self.text, self.working = "", "", False
+        self.turn += 1
         self.ui.n.direct.stop(self.k)
         self.refresh()
 
@@ -865,7 +880,8 @@ class Window(QWidget):
     def network_settings(self):
         dns = self.n.dns
         status = f"127.0.0.1:{dns.port}" if dns.port else (dns.error or "wyłączony")
-        actions = ["Wyłącz DNS" if dns.port else "Włącz DNS", "Znajdź po nazwie DNS"]
+        actions = ["Wyłącz DNS" if dns.port else "Włącz DNS", "Znajdź po nazwie DNS",
+                   "Serwer STUN do połączeń bezpośrednich"]
         choice, ok = QInputDialog.getItem(
             self, "Sieć Peerweft",
             f"Port danych mTLS: {self.n.port}  •  DNS: {status}\n"
@@ -874,6 +890,8 @@ class Window(QWidget):
         )
         if not ok:
             return
+        if choice == actions[2]:
+            return self.stun_settings()
         if choice == actions[1]:
             name, ok = QInputDialog.getText(self, "Prywatny DNS", "Pełna nazwa urządzenia")
             if ok:
@@ -896,6 +914,28 @@ class Window(QWidget):
                     self.message(f"DNS działa na 127.0.0.1:{dns.port}")
         except (OSError, ValueError) as exc:
             self.message("DNS: " + str(exc))
+
+    def stun_settings(self):
+        current = self.n.direct.stun
+        value, ok = QInputDialog.getText(
+            self, "Serwer STUN",
+            "Serwer STUN podaje temu komputerowi jego publiczny adres.\n"
+            "Peerweft nie ma domyślnego serwera. Wpisz host:port albo zostaw puste pole.",
+            text="%s:%d" % current if current else "",
+        )
+        if not ok:
+            return
+        try:
+            if value.strip() and not self.ask_local(
+                f"Przy każdej próbie połączenia bezpośredniego operator {value.strip()} "
+                "zobaczy publiczny adres tego komputera i czas próby. Nie zobaczy "
+                "zaproszeń, wiadomości ani plików.\n\nUżywać tego serwera?"
+            ):
+                return
+            self.n.direct.use_stun(value)
+            self.message("Zapisano serwer STUN" if value.strip() else "Serwer STUN wyłączony")
+        except (OSError, ValueError) as exc:
+            self.message("STUN: " + str(exc))
 
     def peer_network(self, key):
         p = self.n.peers[key]

@@ -451,7 +451,8 @@ class Invitation(unittest.TestCase):
 
         bad = {
             "relay": candidate("1 1 udp 1 192.0.2.1 5000 typ relay raddr 0.0.0.0 rport 0"),
-            "mapped": candidate("1 1 udp 1 192.0.2.1 5000 typ srflx raddr 10.0.0.1 rport 1"),
+            "peer reflexive": candidate("1 1 udp 1 192.0.2.1 5000 typ prflx raddr 10.0.0.1 rport 1"),
+            "mapped loopback": candidate("1 1 udp 1 0.0.0.0 5000 typ srflx raddr 10.0.0.1 rport 1"),
             "tcp": candidate("1 1 tcp 1 192.0.2.1 5000 typ host tcptype active"),
             "hostname": candidate("1 1 udp 1 example.org 5000 typ host"),
             "mdns": candidate("1 1 udp 1 abc.local 5000 typ host"),
@@ -487,6 +488,7 @@ class Invitation(unittest.TestCase):
                 self.refuse_offer("format", self.forge(self.a, offer, sdp=text, sid="1" * 32))
         good = [candidate("1 1 udp 1 192.0.2.1 5000 typ host"),
                 candidate("1 1 UDP 1 2001:db8::1 5000 typ host"),
+                candidate("1 1 udp 1 192.0.2.1 5000 typ srflx raddr 10.0.0.1 rport 1"),
                 candidate("1 1 udp 1 fd00:0:0:1:2:3:4:5 5000 typ host"),
                 sdp(extra=[ADDRESS] * 31)]
         for i, text in enumerate(good):

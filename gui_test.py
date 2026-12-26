@@ -58,7 +58,7 @@ def direct_trial(w, peer, folder):
     def status(dialog, code):
         def check():
             dialog.refresh()
-            return dialog.STATES[code] in dialog.state.text()
+            return not dialog.working and dialog.STATES[code] in dialog.state.text()
         wait(check)
 
     with patch("aioice.ice.get_host_addresses", return_value=["127.0.0.1"]):
@@ -116,6 +116,19 @@ def direct_trial(w, peer, folder):
         assert not a.end.isVisible()
     w.n.ping(peer.uid)
     assert w.n.mesh.routes[peer.uid].kind == "tcp"
+    # A STUN operator is used only after the user names one and agrees.
+    for value, agree, expected in (("stun.example.org", False, None),
+                                   ("stun.example.org", True, ("stun.example.org", 3478)),
+                                   ("zła nazwa", True, ("stun.example.org", 3478)),
+                                   ("", False, None)):
+        with patch.object(QInputDialog, "getItem",
+                          return_value=("Serwer STUN do połączeń bezpośrednich", True)), \
+                patch.object(QInputDialog, "getText", return_value=(value, True)), \
+                patch.object(w, "ask_local", return_value=agree):
+            w.network_settings()
+        assert w.n.direct.stun == expected
+        a.refresh()
+        assert ("stun.example.org:3478" in a.note.text()) == bool(expected)
     w.toggle()
     a.refresh()
     assert not a.create.isEnabled()

@@ -202,6 +202,83 @@ class Transport(Loopback):
                 right.close()
                 wait(lambda: not a.streams and not b.streams)
 
+    def stun(self, reply):
+        """A local server. No test contacts an external one."""
+        from aioice import stun
+
+        server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        server.bind(("127.0.0.1", 0))
+        seen = []
+
+        def serve():
+            while True:
+                try:
+                    data, source = server.recvfrom(2048)
+                except OSError:
+                    return
+                if not data:
+                    return
+                seen.append(source)
+                if reply:
+                    answer = stun.Message(message_method=stun.Method.BINDING,
+                                          message_class=stun.Class.RESPONSE,
+                                          transaction_id=stun.parse_message(data).transaction_id)
+                    answer.attributes["XOR-MAPPED-ADDRESS"] = reply
+                    server.sendto(bytes(answer), source)
+
+        threading.Thread(target=serve, daemon=True).start()
+        address = server.getsockname()
+
+        def stop():
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.sendto(b"", address)
+            server.close()
+
+        self.addCleanup(stop)
+        return address, seen
+
+    def test_mapped_address_and_keepalive(self):
+        self.enterContext(patch.object(direct, "KEEPALIVE", .2))
+        address, seen = self.stun(("203.0.113.7", 4444))
+        a = direct.Direct(stun=address)
+        self.addCleanup(a.close)
+        offer = a.create_offer()
+        self.assertIs(a.mapped, True)
+        self.assertRegex(offer, r"203\.0\.113\.7 4444 typ srflx raddr 127\.0\.0\.1 rport \d+\r")
+        wait(lambda: len(seen) >= 4)
+        self.assertEqual(len(set(seen)), 1)
+        b = direct.Direct()
+        self.addCleanup(b.close)
+        a.apply_answer(b.create_answer(offer))
+        wait(lambda: a.connected.is_set() and b.connected.is_set())
+        self.assertIsNone(b.mapped)
+        self.assertEqual(a.path(), ("host", "host"))
+        time.sleep(.3)
+        count = len(seen)
+        time.sleep(.5)
+        self.assertEqual(len(seen), count)
+
+    def test_silent_or_unknown_server_is_bounded(self):
+        address, seen = self.stun(None)
+        with patch("asyncio.base_events.socket.getaddrinfo", side_effect=socket.gaierror):
+            servers = [address, ("stun.invalid", 3478)]
+            for server in servers:
+                with self.subTest(server):
+                    started = time.monotonic()
+                    t = direct.Direct(stun=server)
+                    self.addCleanup(t.close)
+                    self.assertNotIn("srflx", t.create_offer())
+                    self.assertLess(time.monotonic() - started, 7)
+                    self.assertIs(t.mapped, False)
+
+    def test_no_server_means_no_request(self):
+        """aiortc contacts a public server when it is given no configuration."""
+        with patch("aioice.ice.server_reflexive_candidate") as query:
+            t = direct.Direct()
+            self.addCleanup(t.close)
+            t.create_offer()
+            query.assert_not_called()
+
     def test_close_is_prompt_and_final(self):
         t = direct.Direct()
         t.create_offer()
@@ -426,6 +503,21 @@ class Traffic(Loopback):
         self.assertEqual(self.a.direct.status(self.b.uid), "waiting")
         self.a.direct.accept(self.b.uid, self.b.direct.answer(self.a.uid, offer))
         wait(lambda: self.both("authenticated"))
+
+    def test_server_setting(self):
+        links = self.a.direct
+        self.assertIsNone(links.stun)
+        links.use_stun(" STUN.example.org ")
+        self.assertEqual(direct.Links(self.a).stun, ("stun.example.org", 3478))
+        for bad in ("a b", "http://x:1", "x:0", "x:70000", "[::1]:3478"):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                links.use_stun(bad)
+        self.assertEqual(links.stun, ("stun.example.org", 3478))
+        links.use_stun("")
+        self.assertIsNone(direct.Links(self.a).stun)
+        for damaged in ("", "[]", "{", '{"stun": 5}', '{"stun": "?"}'):
+            links.config.write_text(damaged)
+            self.assertIsNone(direct.Links(self.a).stun)
 
     def test_shutdown_leaves_no_threads(self):
         self.link()

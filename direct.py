@@ -10,6 +10,7 @@ import concurrent.futures
 import contextlib
 import ctypes as C
 import functools
+import json
 import os
 import re
 import socket
@@ -18,6 +19,7 @@ import threading
 from collections import deque
 from importlib import metadata
 
+from mesh import endpoint
 from wire import core
 
 STREAMS = 16
@@ -27,7 +29,9 @@ ROOM, SENT, CREDIT, RECEIVED, CONSUMED = range(5)
 # long before a person has carried the answer back. Restarting a check keeps
 # packets at most two seconds apart until the attempt itself expires.
 RESTART = 4.0
-LINGER = 10.0
+# Home routers may forget an idle UDP mapping after 30 seconds. Until the answer
+# arrives, only the offering side's own packets keep its mapped port open.
+KEEPALIVE = 10.0
 
 
 @functools.cache
@@ -133,17 +137,20 @@ class Direct:
     runs with "connected" at most once and "closed" once. Both use worker threads.
     """
 
-    def __init__(self, accept=lambda _, sock: sock.close(), changed=lambda *_: None):
+    def __init__(self, accept=lambda _, sock: sock.close(), changed=lambda *_: None, stun=None):
         reason = unavailable()
         if reason:
             raise RuntimeError(reason)
-        self.accept, self.changed = accept, changed
+        self.accept, self.changed, self.stun = accept, changed, stun
+        # None without STUN. Otherwise whether the server revealed an address.
+        self.mapped = None
         self.closed = threading.Event()
         self.registered = threading.Event()
         self.streams = set()
         self.opened = 0
         self.loop = asyncio.new_event_loop()
         self.stop = asyncio.Event()
+        self.ready = asyncio.Event()
         self.connected = asyncio.Event()
         self.pc = None
         self.thread = threading.Thread(target=self._run, name="peerweft-direct", daemon=True)
@@ -166,11 +173,22 @@ class Direct:
             self.changed(self, "closed")
 
     async def _main(self):
-        from aiortc import RTCConfiguration, RTCPeerConnection
+        from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection
 
-        self.pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+        servers = []
+        if self.stun:
+            # An empty list matters: aiortc would otherwise contact a public server.
+            self.mapped = False
+            with contextlib.suppress(OSError):
+                async with asyncio.timeout(5):
+                    found = await self.loop.getaddrinfo(
+                        *self.stun, family=socket.AF_INET, type=socket.SOCK_DGRAM)
+                    self.stun = found[0][4]
+                    servers = [RTCIceServer("stun:%s:%d" % self.stun)]
+        self.pc = RTCPeerConnection(RTCConfiguration(iceServers=servers))
         self.pc.on("connectionstatechange", self._state)
         self.pc.on("datachannel", self._incoming)
+        self.ready.set()
         try:
             await self.stop.wait()
         finally:
@@ -230,16 +248,14 @@ class Direct:
         self._call(lambda: self._remote("answer", answer), 15)
 
     async def _offer(self):
-        while self.pc is None:
-            await asyncio.sleep(0)
+        await self.ready.wait()
         # An offer needs one channel. Requests open their own later.
         self.pc.createDataChannel("peerweft-control")
         self._persist()
         return await self._local(self.pc.createOffer)
 
     async def _answer(self, offer):
-        while self.pc is None:
-            await asyncio.sleep(0)
+        await self.ready.wait()
         await self._remote("offer", offer)
         self._persist()
         return await self._local(self.pc.createAnswer)
@@ -260,8 +276,25 @@ class Direct:
                 if kept == 32 or not core.pw_candidate(local, raw, len(raw)):
                     continue
                 kept += 1
+                if self.stun and " typ srflx " in line:
+                    self.mapped = True
             lines.append(line)
+        if self.mapped:
+            self.loop.create_task(self._keep_mapping())
         return "\r\n".join(lines)
+
+    async def _keep_mapping(self):
+        from aioice import stun
+
+        connection = self.pc.sctp.transport.transport._connection
+        while not self.connected.is_set():
+            await asyncio.sleep(KEEPALIVE)
+            for protocol in connection._protocols:
+                if ":" not in protocol.local_candidate.host:
+                    message = stun.Message(message_method=stun.Method.BINDING,
+                                           message_class=stun.Class.REQUEST)
+                    with contextlib.suppress(OSError):
+                        protocol.send_stun(message, self.stun)
 
     def _persist(self):
         from aioice.stun import TransactionTimeout
@@ -351,9 +384,23 @@ class Links:
     def __init__(self, node):
         self.node = node
         self.transports, self.stages, self.outcomes, self.paths = {}, {}, {}, {}
+        self.config = node.path / "direct.json"
+        self.stun = None
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
+            self.stun = endpoint(json.loads(self.config.read_text())["stun"])
+
+    def use_stun(self, value):
+        """Remember an operator chosen by the user. Empty text turns STUN off."""
+        value = value.strip()
+        if value and ":" not in value:
+            value += ":3478"
+        self.stun = endpoint(value) if value else None
+        temporary = self.config.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"stun": value}))
+        temporary.replace(self.config)
 
     def _start(self, key, stage, exchange):
-        transport = Direct(self._accept, lambda t, state: self._changed(key, t, state))
+        transport = Direct(self._accept, lambda t, state: self._changed(key, t, state), self.stun)
         text = exchange(transport)
         with self.node.lock:
             if transport.closed.is_set():
@@ -392,6 +439,11 @@ class Links:
         for transport in list(self.transports.values()):
             transport.close()
             transport.thread.join(2)
+
+    def unmapped(self, key):
+        """True if the chosen STUN server gave this attempt no public address."""
+        transport = self.transports.get(key)
+        return bool(transport and transport.mapped is False)
 
     def status(self, key):
         """A stable code for the interface. Empty without any attempt."""

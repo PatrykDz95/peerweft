@@ -187,9 +187,13 @@ fn decimal(s:[u8], max:u64) -> u64 {
 }
 
 // foundation 1 udp priority address port typ host
-// Exactly eight fields. Relayed, mapped and TCP candidates and names are refused.
+// foundation 1 udp priority address port typ srflx raddr address port
+// The second form is an address learned from a STUN server. The related address
+// is informative and never contacted, so it may be hidden as 0.0.0.0.
+// Relayed and TCP candidates and names are refused.
 fn candidate(s:[u8], local:bool) -> bool {
     let field=0u64
+    let mapped=false
     let at=0u64
     while at<=s.len() {
         let end=std.bytes.find_byte(s,at,s.len(),32)
@@ -202,14 +206,19 @@ fn candidate(s:[u8], local:bool) -> bool {
             4 => ipv4(v,local) || ipv6(v,local),
             5 => decimal(v,65535)>0,
             6 => same(v,"typ"),
-            7 => same(v,"host"),
+            7 => same(v,"host") || same(v,"srflx"),
+            8 => mapped && same(v,"raddr"),
+            9 => ipv4(v,true) || ipv6(v,true) || same(v,"0.0.0.0"),
+            10 => same(v,"rport"),
+            11 => decimal(v,65535)>0 || same(v,"0"),
             _ => false
         }
         if !ok {return false}
+        if field==7 {mapped=same(v,"srflx")}
         field+=1
         at=end+1
     }
-    field==8
+    if mapped {field==12} else {field==8}
 }
 
 fn ipv4(s:[u8], local:bool) -> bool {
@@ -395,6 +404,13 @@ test "candidate addresses" {
     assert ipv6("::1",true)
     for x in ["::1","::","fe80::1","ff02::1","::ffff:7f00:1","0:0:0:0:0:0:0:1","2001:db8","2001:1:2:3:4:5:6:7:8","2001::1::2","2001:::1","2001:db8:","2001:12345::1","2001:db8::1%eth0","2001:db8::127.0.0.1",":2001::1",""] {
         assert !ipv6(x,false)
+    }
+}
+test "mapped candidates" {
+    assert candidate("1 1 udp 1 192.0.2.1 9 typ srflx raddr 10.0.0.1 rport 9",false)
+    assert candidate("1 1 udp 1 192.0.2.1 9 typ srflx raddr 0.0.0.0 rport 0",false)
+    for x in ["1 1 udp 1 192.0.2.1 9 typ srflx","1 1 udp 1 192.0.2.1 9 typ host raddr 10.0.0.1 rport 9","1 1 udp 1 192.0.2.1 9 typ srflx raddr a.example rport 9","1 1 udp 1 192.0.2.1 9 typ srflx raddr 10.0.0.1 rport 65536","1 1 udp 1 192.0.2.1 9 typ srflx raddr 10.0.0.1 rport 9 x","1 1 udp 1 127.0.0.1 9 typ srflx raddr 10.0.0.1 rport 9","1 1 udp 1 192.0.2.1 9 typ relay raddr 10.0.0.1 rport 9","1 1 udp 1 192.0.2.1 9 typ prflx raddr 10.0.0.1 rport 9"] {
+        assert !candidate(x,false)
     }
 }
 test "claims are strict and canonical" {
