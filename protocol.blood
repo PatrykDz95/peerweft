@@ -1,7 +1,10 @@
 namespace peerweft
 
 // Wire schema shared by both directions. No unchecked peer JSON reaches the host.
-@derive(std.Json) struct Hello { name: str, pem: str, port: u64 }
+// Pairing sends Hello, then Reveal, then Answer. A sender without `commit`
+// speaks the exchange from before 0.4, whose code could be matched in advance.
+@derive(std.Json) struct Hello { name: str, pem: str, port: u64, commit: str }
+@derive(std.Json) struct Reveal { nonce: str }
 @derive(Copy, std.Json) struct Answer { ok: bool }
 @derive(std.Json) struct Failure { error: str }
 @derive(std.Json) struct Status { system: str, services: Vec<str> }
@@ -28,8 +31,13 @@ fn control(kind: u8, src: [u8]) -> str fails { std.json.Bad } {
     let c = std.json.Cursor.new(src)
     if kind == 1 {
         if c.get_field("ok")?.is_some() { return std.json.encode(std.json.decode_bytes<Answer>(src)?) }
+        if c.get_field("nonce")?.is_some() {
+            let reveal = std.json.decode_bytes<Reveal>(src)?
+            if !hex_id(reveal.nonce,64) { return "" }
+            return std.json.encode(reveal)
+        }
         let hello = std.json.decode_bytes<Hello>(src)?
-        if hello.port == 0 || hello.port > 65535 || hello.name.len() > 180 { return "" }
+        if hello.port == 0 || hello.port > 65535 || hello.name.len() > 180 || !hex_id(hello.commit,64) { return "" }
         return std.json.encode(hello)
     }
     if kind == 3 {
@@ -77,6 +85,19 @@ pub fn packet(kind: u8, src: [u8], mut dst: [u8]) -> u64 {
     if bytes.len() > dst.len() || bytes.len() > limit(kind) { return 0 }
     for i in 0..bytes.len() { dst[i] = bytes[i] }
     bytes.len()
+}
+
+test "pairing messages" {
+    let out = [0u8; 400]
+    let id = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+    assert packet(1,"{\"name\":\"a\",\"pem\":\"b\",\"port\":1,\"commit\":\"${id}\"}",mut out) == 107
+    assert packet(1,"{\"name\":\"a\",\"pem\":\"b\",\"port\":1}",mut out) == 0
+    assert packet(1,"{\"name\":\"a\",\"pem\":\"b\",\"port\":1,\"commit\":\"\"}",mut out) == 0
+    assert packet(1,"{\"name\":\"a\",\"pem\":\"b\",\"port\":0,\"commit\":\"${id}\"}",mut out) == 0
+    assert packet(1,"{\"nonce\":\"${id}\"}",mut out) == 76
+    assert packet(1,"{\"nonce\":\"${id}0\"}",mut out) == 0
+    assert packet(1,"{\"nonce\":\"0011\"}",mut out) == 0
+    assert packet(1,"{\"nonce\":1}",mut out) == 0
 }
 
 fn reserved(s: [u8]) -> bool {

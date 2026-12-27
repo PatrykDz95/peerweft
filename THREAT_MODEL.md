@@ -29,7 +29,7 @@ Reviewed against [bc0bae8](https://github.com/PatrykDz95/peerweft/commit/bc0bae8
 | Boundary | Control | Code |
 | --- | --- | --- |
 | Data port | TLS 1.3 with certificates from `peers.json` only, then a fingerprint match | `wire.context`, `Node.handle` |
-| Pairing port | Open for 120 seconds after a click, one exchange at a time, confirmed on both screens | `Node.exchange`, `policy.blood` |
+| Pairing port | Open for 120 seconds after a click, one exchange at a time, a fresh code from commit and reveal, confirmed on both screens | `Node.exchange`, `pairing.py`, `policy.blood` |
 | Frames and messages | Bounded length, allowed kinds per phase, strict schema, one canonical form | `main.blood`, `protocol.blood` |
 | Files | Approval, name rules, free space, digest before the file appears, no replacement | `Node.receive`, `engine.blood` |
 | Mesh | Off by default, separate consent to relay, inner TLS between the ends, hop and session limits | `mesh.py` |
@@ -40,18 +40,6 @@ Reviewed against [bc0bae8](https://github.com/PatrykDz95/peerweft/commit/bc0bae8
 ## Open findings
 
 Severity assumes the attacker named above and default settings. The step refers to [SECURITY_ROADMAP.md](SECURITY_ROADMAP.md).
-
-### F1 · High · The pairing code can be matched in advance (S5)
-
-The code on both screens is the first 64 bits of a hash over the two certificate fingerprints. Nothing in it is fresh, and neither side commits to a value before it sees the other one. Discovery announces the fingerprints before pairing starts.
-
-Someone who controls the network during pairing can therefore prepare two certificates, one for each victim, so that both screens show the same code. That is a birthday search, about 2^32 attempts instead of 2^64. A reduced copy of the construction confirmed the scaling: 32, 40 and 44-bit codes matched after 2^16.6, 2^20.3 and 2^22.9 candidates. The full size is within reach of one ordinary graphics card. Such an attacker ends up paired with both computers and can read and change everything between them.
-
-Existing pairings made in a network without an active attacker are not affected. Until the fix, pair only in a network that nobody else controls. A correct comparison does not exclude this attack.
-
-Direction: each side sends a commitment to a random nonce, reveals it after receiving the other commitment, and both derive the code from both fingerprints and both nonces. An attacker then has one guess per attempt. This changes the pairing schema in `protocol.blood`. Do not only lengthen the code and do not fall back to the old exchange silently.
-
-The code for a phone is different. It shows the digest of a certificate that the browser has just created, so an attacker would need a second preimage within two minutes.
 
 ### F2 · Medium · A paired device can grow the history without limit (S6)
 
@@ -92,6 +80,18 @@ The chosen name and the permanent fingerprint are visible to everyone in the net
 ### F11 · Low · Channel messages have no signed author (S9)
 
 Every subscriber that forwards a message can change it. This is documented in [README.md](README.md).
+
+## Fixed findings
+
+### F1 · High · The pairing code could be matched in advance (S5)
+
+Up to bc0bae8 the code was the first 64 bits of a hash over the two certificate fingerprints. Nothing in it was fresh, and discovery announces the fingerprints before pairing starts. Someone who controlled the network could prepare one certificate for each victim so that both screens showed the same code. That is a birthday search of about 2^32 attempts, within reach of one graphics card. A reduced copy of the construction confirmed the scaling: 32, 40 and 44-bit codes matched after 2^16.6, 2^20.3 and 2^22.9 candidates. The comparison by two people did not exclude the attack.
+
+[pairing.py](pairing.py) now uses commit and reveal. Each `Hello` carries a commitment to a fresh 256-bit nonce, bound to the role and the certificate. The nonce follows only after the other commitment has arrived. The code covers both certificates, names, ports and nonces. An attacker gets one guess in 2^64 per invitation. The order of messages is fixed, and there is no fallback to the old exchange: an older version is refused with a request to update.
+
+Pairings made earlier keep working. If one of them was made in a network that someone else could control, remove it on both computers and pair again.
+
+The code for a phone was never affected. It shows the digest of a certificate that the browser has just created, so an attacker would need a second preimage within two minutes.
 
 ## Identity key at rest
 

@@ -15,6 +15,7 @@ from pathlib import Path
 
 from zeroconf import IPVersion, ServiceBrowser, ServiceInfo, Zeroconf
 
+import pairing
 from direct import Links
 from invitation import Invitations
 from mesh import Mesh
@@ -427,8 +428,11 @@ class Node(Discovery):
                     raise ConnectionAbortedError("Sieć wstrzymana")
                 if server and not self._transition(5, generation):
                     raise ValueError("Parowanie zamknięte")
-            send(s, 1, dict(name=self.name, pem=self.pem, port=self.port))
-            other = recv(s, 0)
+            mine = pairing.Side(server, self.uid, self.name, self.port)
+            nonce = pairing.nonce()
+            send(s, 1, dict(name=self.name, pem=self.pem, port=self.port,
+                            commit=pairing.commitment(mine, nonce)))
+            other = self.pairing_step(s, "commit")
             der = ssl.PEM_cert_to_DER_cert(other["pem"])
             if not server and der != s.getpeercert(True):
                 raise ValueError("Błędna tożsamość")
@@ -439,15 +443,20 @@ class Node(Discovery):
                 raise ValueError("Błędny węzeł")
             pem = ssl.DER_cert_to_PEM_cert(der)
             context(self.path, True, pem)
-            code = fingerprint("".join(sorted([uid, self.uid])).encode())[:16].upper()
-            code = " ".join(code[i : i + 4] for i in range(0, 16, 4))
+            # Reveal only now. The other side can no longer choose its nonce.
+            send(s, 1, dict(nonce=nonce))
+            theirs = pairing.Side(not server, uid, other["name"], port)
+            reveal = self.pairing_step(s, "nonce")["nonce"]
+            if not pairing.opens(theirs, other["commit"], reveal):
+                raise ValueError("Przerwano parowanie: druga strona zmieniła dane")
+            code = pairing.code(mine, nonce, theirs, reveal)
             s.settimeout(95)
             ok = self.ask(
                 f"Porównaj cały kod na obu ekranach.\n\n{code}\n\nCzy urządzenie {name} ({ip}) pokazuje ten sam kod?"
             )
             ok = ok and self.active(generation)
             send(s, 1, dict(ok=bool(ok)))
-            if recv(s, 0).get("ok") is not True or not ok:
+            if self.pairing_step(s, "ok")["ok"] is not True or not ok:
                 raise ValueError("Odrzucono parowanie")
             with self.lock:
                 if not self.active(generation):
@@ -460,6 +469,21 @@ class Node(Discovery):
             return uid
         finally:
             self.onepair.release()
+
+    @staticmethod
+    def pairing_step(s, field):
+        """Messages have one order. Anything else ends the exchange."""
+        try:
+            message = recv(s, 0)
+        except ValueError:
+            if field != "commit":
+                raise
+            message = {}
+        if field not in message:
+            # There is no fallback. The old code could be matched in advance.
+            raise ValueError("Drugi komputer ma niezgodną wersję Peerweft. Zaktualizuj oba"
+                             if field == "commit" else "Nieprawidłowa kolejność parowania")
+        return message
 
     @contextlib.contextmanager
     def connect(self, key):
