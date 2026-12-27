@@ -21,7 +21,7 @@ Reviewed against [bc0bae8](https://github.com/PatrykDz95/peerweft/commit/bc0bae8
 | Paired device that turned hostile | Use every operation offered to peers | Write outside the inbox, skip an approval, act as another device, fill the disk |
 | Mesh relay | See fingerprints, time and volume, drop traffic | Read or change the inner TLS stream |
 | Someone with a copy of the profile folder | Read received files, device names and queued paths | Act as this computer |
-| Supplier of a dependency, action or compiler | Run code in the app or in CI | Do so unnoticed. See F6. |
+| Supplier of a dependency, action or compiler | Run code in the app or in CI | Replace a pinned package, action or compiler unnoticed |
 
 **Out of scope:** malware running as the same user, an administrator of the computer, a modified operating system. The system key stores do not stop a program that runs in the user's own session. A full-disk encryption of the computer is still recommended.
 
@@ -42,10 +42,6 @@ Reviewed against [bc0bae8](https://github.com/PatrykDz95/peerweft/commit/bc0bae8
 ## Open findings
 
 Severity assumes the attacker named above and default settings. The step refers to [SECURITY_ROADMAP.md](SECURITY_ROADMAP.md).
-
-### F6 · Medium · Python packages are pinned by version only (S7)
-
-`requirements*.txt` contain no hashes and leave transitive packages open. GitHub actions and the Blood compiler are already pinned by digest. Direction: complete hashed lock files and `pip install --require-hashes` in CI and in `stage_desktop.py`.
 
 ### F7 · Low · Traces of a key that was once unencrypted (S2, documented)
 
@@ -126,6 +122,10 @@ The question did not show what would be copied. A paired device could place a co
 ### F17 · Low · Long answers could fill the window (S9)
 
 Service names and error texts of a paired device are cut and cleaned before they are shown.
+
+### F6 · Medium · Python packages were pinned by version only (S7)
+
+The `requirements*.txt` files now contain every package with its hashes, and pip refuses anything else. `lock.sh` builds them from the `.in` files, and CI checks that they match. A weekly run looks for published vulnerabilities. Pinning does not show that a package is honest.
 
 ## Identity key at rest
 

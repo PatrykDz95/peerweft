@@ -1,5 +1,6 @@
 """Reference peer only. Run the Blood client with disposable identities."""
 import hashlib
+import json
 import socket
 import ssl
 import subprocess
@@ -207,6 +208,86 @@ def native_inbox(binary, mode):
                 proc.wait()
 
 
+def native_consent(binary, mode):
+    """The native receiver asks first. Only a fresh yes to this offer opens a file."""
+    with tempfile.TemporaryDirectory() as tmp:
+        local, peer = Path(tmp) / "receiver", Path(tmp) / "sender"
+        inbox = local / "inbox"
+        for path in (inbox, local / "peer", peer):
+            path.mkdir(parents=True)
+        server, sender = wire.identity(local), wire.identity(peer)
+        (local / "peer.pem").write_text(sender)
+        pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(sender)).digest()
+        (local / "pin").write_bytes(pin)
+        (local / "peer/name").write_text("Laptop Łucji", encoding="utf-8")
+        name, data = "zdjęcie z wakacji.jpg", bytes(range(256)) * 2201
+        token = hashlib.sha256(data).hexdigest()
+        if mode == "prepared":
+            (local / "decision").write_text("yes " + token)
+        with socket.socket() as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            addr = reservation.getsockname()
+        proc = subprocess.Popen([binary, str(addr[1]), "--receive-ask"], cwd=local)
+
+        def wait(path):
+            until = time.monotonic() + 6
+            while not path.exists():
+                if proc.poll() is not None or time.monotonic() >= until:
+                    raise RuntimeError(f"No {path.name} from the native receiver: {proc.poll()}")
+                time.sleep(.01)
+
+        try:
+            wait(local / "ready")
+            raw = socket.create_connection(addr, timeout=3)
+            with raw, wire.context(peer, False, server).wrap_socket(raw) as conn:
+                conn.settimeout(5)
+                wire.send(conn, 3, dict(op="file", name=name, size=len(data), hash=token))
+                if mode != "prepared":
+                    wait(local / "question")
+                    text = (local / "question").read_bytes()
+                    assert json.loads(text) == dict(
+                        device="Laptop Łucji", name=name, size=len(data), id=token)
+                    assert not list(inbox.iterdir()), "Opened a file before the answer"
+                    answer = "yes " + hashlib.sha256(text).hexdigest()
+                    if mode == "decline":
+                        answer = "no" + answer[3:]
+                    elif mode == "other":
+                        answer = "yes " + "0" * 64
+                    if mode == "pause":
+                        (local / "paused").touch()
+                    elif mode == "untrust":
+                        (local / "pin").unlink()
+                    elif mode != "expire":
+                        # In one step, so that the receiver never reads a part of it.
+                        (local / "answer").write_text(answer)
+                        (local / "answer").replace(local / "decision")
+                if mode in ("accept", "revoke"):
+                    assert wire.recv(conn, 4, "file") == {"offset": 0}
+                    for pos in range(0, len(data), 262144):
+                        if mode == "revoke" and pos + 262144 >= len(data):
+                            (local / "pin").write_bytes(bytes(32))
+                        wire.send(conn, 4, data[pos:pos + 262144])
+                if mode == "accept":
+                    assert wire.recv(conn, 4, "receipt") == {"ok": True}
+                else:
+                    try:
+                        wire.recv(conn, 4, "receipt")
+                        raise AssertionError("Accepted " + mode)
+                    except (ValueError, EOFError, OSError) as error:
+                        assert mode == "revoke" or "Odmowa" in str(error), (mode, error)
+            code = proc.wait(timeout=6)
+            assert code == (0 if mode == "accept" else 8), (mode, code)
+            files = list(inbox.iterdir())
+            assert [f.name for f in files] == ([name] if mode == "accept" else [])
+            assert all(f.read_bytes() == data for f in files)
+            assert not (local / "question").exists()
+            print("native consent", mode, "OK", flush=True)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
 if __name__ == "__main__":
     from profile_cases import exercise_profiles
     exercise_profiles(Path(sys.argv[1]).resolve())
@@ -222,3 +303,5 @@ if __name__ == "__main__":
     desktop(Path(sys.argv[1]).resolve())
     for mode in ("empty", "full", "corrupt", "interrupt", "collision", "both"):
         native_inbox(Path(sys.argv[1]).resolve(), mode)
+    for mode in ("accept", "decline", "expire", "pause", "untrust", "other", "prepared", "revoke"):
+        native_consent(Path(sys.argv[1]).resolve(), mode)

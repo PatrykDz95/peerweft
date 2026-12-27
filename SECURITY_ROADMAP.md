@@ -8,12 +8,12 @@ A module is finished only when its security tests pass. Use maintained libraries
 | --- | --- | --- |
 | S1 | [Threat model](THREAT_MODEL.md) for the whole architecture | Done |
 | S2 | Private keys in the system key store | Done |
-| S3 | Profile isolation and local data | Done for the Qt desktop: F8, F12. The native desktop still needs the same lock, see [NATIVE.md](NATIVE.md). |
+| S3 | Profile isolation and local data | Done: F8, F12, one lock for the Qt and native desktops |
 | S4 | Audit of mTLS and trust | Done: F4, F14. Open: F9 |
 | S5 | Pairing | Done: commit and reveal, F1 |
 | S6 | File transfers | Done: F2, F3, F5, F13, F15 |
-| S7 | Fuzzing and automatic security tests | Open: F6 and the list below |
-| S8 | Continue networking and the native interface | Waiting |
+| S7 | Fuzzing and automatic security tests | Done: F6 and the list below |
+| S8 | Continue networking and the native interface | In progress: receiver approval, see [NATIVE.md](NATIVE.md) |
 | S9 | WebRTC, DNS and mesh | Done: F10, F11. Open: review of the WebRTC libraries with every new version |
 | S10 | Review before the first public release | Open |
 

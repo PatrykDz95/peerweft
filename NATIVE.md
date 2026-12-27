@@ -77,11 +77,19 @@ Local Linux receiver: `sh experiments/tls/check.sh` passed the 20 VM tests, prev
 
 [62153e6 on Windows x64](https://github.com/PatrykDz95/peerweft/actions/runs/52151604685) passed both Blood builds, 19 preview tests, 20 TLS tests, all sender and UI cases, the existing desktop inbox, five receiver cases and the native-to-native mTLS transfer. No two-machine or phone result is implied. The separate Portable desktop workflow was pending at handoff.
 
+## Receiver approval · 2026-12-27
+
+[consent.blood](experiments/tls/consent.blood) replaces the fixed-name grant in a separate test mode, `--receive-ask`. After mutual TLS and the pin check the receiver writes one question: the label stored for that peer, the checked file name, the exact size and the digest. Nothing is opened and no offset is sent before the answer. The answer must contain the SHA-256 of that exact question, so an answer prepared for another offer never fits. The session policy from `policy.blood` ends the wait on a pause. Trust is read again before each chunk and before the file gets its name.
+
+`sh experiments/tls/check.sh` on Linux passed the earlier cases and eight new ones: accept, decline, expiry, pause while waiting, lost trust while waiting, an answer to another question, an answer prepared in advance and trust revoked during the last chunk. The Win32 window does not show the question yet.
+
+`profiles.claim` gives the Qt desktop the same lock as the native code. `profile_cases.py` checks both startup orders. The native code still refuses to open a real profile.
+
 ## Next action
 
-Start at experiments/tls/sink.blood and experiments/windows/host.blood. Replace the test-only fixed-name grant with an explicit receiver decision in a separate disposable Windows build. Display the authenticated device label, sanitized filename and exact byte count. Require approval before opening a file or returning an offset. Add cases to interop.py for decline, expiry, pause while awaiting approval and revocation immediately before commit. Keep this isolated from production credentials.
+Show the question in the Win32 window. Give the worker the disposable directory of the test, read `question`, display the label, name and size as text, and write `decision` in one step. Two buttons, "no" as the default. Pause and closing the window must answer "no". Add the cases to the `file-ui-` group in interop.py.
 
-Then implement single-owner profile locking and read-only identity selection against profiles.py. Ensure a second process cannot mutate the profile. Require a disposable restart and rollback test before writing any real settings. Implement cancellable streaming from a selected source instead of loading the entire file. Test on a filesystem without hard links, preserving existing destinations. The native guest path remains blocked on verified passive ICE and DTLS certificate access. A physical phone trial is still outstanding.
+Then implement cancellable streaming from a selected source instead of loading the entire file. Test on a filesystem without hard links, preserving existing destinations. The native guest path remains blocked on verified passive ICE and DTLS certificate access. A physical phone trial is still outstanding.
 
 ### Profile increment · 2026-12-27
 
@@ -97,4 +105,4 @@ Extend experiments/tls/profile.blood with a test-only compare-and-swap operation
 
 [c2bdae5 Windows CI](https://github.com/PatrykDz95/peerweft/actions/runs/52152868033) passed native profile inspection, contention, crash recovery and interoperability. With the new switch operation, Linux `sh experiments/tls/check.sh` again passed 22 Blood tests and all profile and network scenarios. The root suite passed 31 and the three existing `test_profiles` tests passed with WASM. The only write operation requires a disposable test marker. No production settings migration or key encryption has occurred.
 
-**Next profile action:** Test coordination with the Qt launcher in both startup orders before exposing this to real roots. The current native lock is independent of QLockFile. Validate identity files through stable handles before enabling production writes, since OpenSSL currently reopens checked paths. Keep user-owned keys out of temporary fixtures.
+**Next profile action:** Validate identity files through stable handles before enabling production writes, since OpenSSL currently reopens checked paths. Keep user-owned keys out of temporary fixtures.
