@@ -1,6 +1,28 @@
 # Peerweft roadmap
 
-**Current priority: [Direct connections without a VPS](NAT_TRAVERSAL.md).** The implementation is ready and waits for a field trial between two real networks. The existing LAN and relay trials remain independent. Keep the desktop usable without a terminal. Put portable protocol and state decisions in Blood, with OS integration and Qt in the host.
+**Current priority: [Peerweft Web](#peerweft-web).** Desktop direct connections are on main. Keep the two-desktop [N7 field trial](NAT_TRAVERSAL.md) open independently. A browser session does not close N7.
+
+## Peerweft Web
+
+Planning baseline [f58263d](https://github.com/PatrykDz95/peerweft/commit/f58263db4a5ed93a3cb6c136f6881655f6b27b7a), 2026-12-27. No browser support is claimed yet. Start at the first unchecked item. Update the checklist and test evidence after each increment.
+
+**First usable result:** on the same Wi-Fi, a Windows user opens “Połącz telefon”, approves one foreground browser session and receives a photo from an iPhone. The phone receives a file back. No account, app install, terminal or user-operated VPS. Keep a manual signaling option. Use Polish UI and English repository prose.
+
+### Implementation order
+
+- [ ] **W1 · Browser to desktop proof.** Start in `web/engine.js` and `web/engine.test.mjs`. Instantiate the tracked [Blood WASM](peerweft.wasm) following [wasmcore.py](wasmcore.py). Compare valid and rejected frame fixtures with the desktop. Then use an isolated loopback harness to exchange synthetic bytes both ways between a real browser data channel and aiortc. Test Chromium, Firefox and WebKit with no external ICE servers. Record differences in SDP, mDNS candidates and channel open/close. Keep the harness separate from real profiles.
+- [ ] **W2 · Quick Connect trust boundary.** Document a versioned, browser-only session before exposing files. Review [direct.py](direct.py), [INVITATIONS.md](INVITATIONS.md) and [trial.blood](trial.blood). Keep existing desktop mTLS and pairing intact. Bind both WebRTC fingerprints, roles, expiry and the complete exchange to an authenticated invitation using reviewed libraries. Require user confirmation on both screens. Reject modified, expired, reused and wrong-session replies. Cancel on pause, revocation or shutdown. Give a guest no relay, DNS, BLE, automatic clipboard or filesystem access.
+- [ ] **W3 · First phone test.** Add a responsive HTTPS page and a Qt dialog. Start with manual offer and answer exchange through a trusted channel. The first QR can open the web client. A short link alone cannot return an answer. Show waiting, verified, failed and cancelled states. Prove a verified ping and a short message in both directions. Test a real iPhone on Wi-Fi before promising mobile support.
+- [ ] **W4 · Photos and files.** Use explicit picker and download actions, recipient approval, bounded chunks, backpressure, progress and cancellation. Reuse Blood transfer rules where compatible. Compare digests for empty, small and 10 MiB files both ways. Test rejection, duplicate names, tab suspension and interrupted transfers. Never finalize a partial file. This is the first usable release candidate.
+- [ ] **W5 · Single-scan pairing.** Evaluate optional short-lived signaling on a managed service without a dedicated VPS. Document operator visibility, retention, cost and abuse limits before deployment. Keep secrets out of server logs and query strings. The service must not carry file contents. Test expiry, replay and unavailable signaling. Retain manual exchange. Try separate networks with explicitly chosen STUN and report failures without silent relay fallback.
+- [ ] **W6 · Trusted Device and PWA.** Add installable UI and opt-in persistent browser identity with revocation on desktop. Clear trust when storage is lost. Test private browsing, removal, fresh pairing, offline shell and upgrade. Cache only static assets. Keep Quick Connect ephemeral.
+- [ ] **W7 · Polish and compatibility.** Add the connection map, drag and drop, photo previews, local transfer history and themes. Record actual browser, OS, build, route and pass/fail for Windows, iOS, Android, macOS and Linux. Separate automated browser engines from real-device evidence. Prioritize iPhone plus Windows, then Android. Treat folder selection and background operation as capabilities to measure.
+
+### Engineering handoff
+
+Keep portable validation and state in Blood. Use browser APIs through a thin JavaScript adapter and Qt/Python for desktop I/O. Avoid a second implementation of existing protocol rules. Test invalid frames, allocation limits, stale callbacks and cancellation. Keep the existing desktop suite green and follow [AGENTS.md](AGENTS.md) for Blood rebuilds. Use disposable profiles in CI. Never commit invitation contents or user files.
+
+First command to add and run: `node --test web/engine.test.mjs`. W1 is complete only after both WASM parity and browser-to-Python loopback evidence are recorded. No production service or public deployment is part of this planning change.
 
 ## 0.3 baseline
 
