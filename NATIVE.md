@@ -13,6 +13,16 @@ Baseline [91b9211](https://github.com/PatrykDz95/peerweft/commit/91b9211). Keep 
 
 Run blood check and blood test in each staged package. Record individual results, limitations and the next step below.
 
+## Where to start
+
+See the [current handoff](#handoff) and the [next action](#next-action) before reading the earlier milestones. The two build targets are deliberately isolated.
+
+| Target | Current use | Command |
+| --- | --- | --- |
+| Win32 preview | Open a session window without the Python runtime | `./experiments/windows/build.ps1` then `./build/PeerweftNative.exe` |
+| Integrated Windows test | Exercise TLS sender, receiver and UI in disposable directories | Follow [.github/workflows/native.yml](.github/workflows/native.yml) including Visual Studio environment setup |
+| Linux test | Exercise the same network protocol without the Win32 UI | `sh experiments/tls/check.sh` |
+
 ## First native builds
 
 [40531f7 on Windows x64](https://github.com/PatrykDz95/peerweft/actions/runs/52149144190) passed Blood check, 18 VM tests, EXE linking and a Win32 smoke run. From a PowerShell 7 x64 developer prompt with Blood 0.0.23 and LLVM on PATH run `./experiments/windows/build.ps1`. The output is `build/PeerweftNative.exe`. The visible session controls are local simulations. No Qt or Python process is required.
@@ -39,7 +49,9 @@ Before exposing any file picker, send a bounded disposable fixture through the a
 
 Test the full Node listener as well. Pair two temporary reference nodes, close the sender and use its disposable credentials from the native client. Check the actual inbox after resume, repeated delivery and revocation. No real user profile is read.
 
-## Handoff · 2026-12-27
+## Handoff
+
+Updated 2026-12-27.
 
 - [6d8adca](https://github.com/PatrykDz95/peerweft/commit/6d8adca) moved the v2 fragment grammar from the browser regex to `pw_guest_code` in trial.blood. The browser still decodes fields, assembles SDP and uses WebRTC. [Chromium, Firefox and WebKit](https://github.com/PatrykDz95/peerweft/actions/runs/52149997792) passed. Local `sh build.sh` and `blood test --engine vm` passed 31 core tests. `node --test web/*.test.mjs` passed 19. `PW_LOOP=1 python -m unittest` and `PW_LOOP=1 PW_WASM=1 python -m unittest` passed 180 each. `PW_LOOP=1 PW_WASM=1 python gui_test.py` printed GUI OK.
 - At [dc48fd8](https://github.com/PatrykDz95/peerweft/commit/dc48fd8) local Linux `sh experiments/tls/check.sh` passed 20 VM tests, 13 protocol cases and a real Node inbox run with temporary identities. It resumed a 563456-byte file from byte 12345, checked duplicate delivery, then rejected the revoked sender. The client uses a fixed fixture name and a 1 MiB cap. The test scripts generate identities using the current desktop. The native client never opens a real profile.
@@ -53,8 +65,16 @@ Test the full Node listener as well. Pair two temporary reference nodes, close t
 
 The portable TLS command lives in experiments/tls/client.blood. The Linux entry is entry.blood. The Windows test entry is combined.blood.in, staged as entry.blood by check.ps1. Run the exact steps in [native.yml](.github/workflows/native.yml) on an isolated Windows runner. The integration build uses OpenSSL DLLs copied from the reference Python install for the duration of the test. The child process is Blood. Credentials are disposable. No bundle or installer is uploaded.
 
-**Next action:** stage the receiver in a new disposable directory. First add a Blood-only sink for validated chunks using std.sys.AtomicFile. Verify that interruption, a bad digest, a duplicate filename and cancellation leave existing files intact. Then connect it to an authenticated test listener with a bounded lifetime. Do not write to the real inbox until the existing desktop tests cover the new path. Keep the 1 MiB fixture cap out of production policy.
+**Receiver test plan:** stage the receiver in a new disposable directory. First add a Blood-only sink for validated chunks using std.sys.AtomicFile. Verify that interruption, a bad digest, a duplicate filename and cancellation leave existing files intact. Then connect it to an authenticated test listener with a bounded lifetime. Do not write to the real inbox until the existing desktop tests cover the new path. Keep the 1 MiB fixture cap out of production policy.
 
 [de9f957 Win32 controls](https://github.com/PatrykDz95/peerweft/actions/runs/52151186639) passed 19 window tests, 20 TLS tests, all 13 protocol cases, actual button send, pause and close against a blocked peer, and the desktop inbox test. The next fixture receives one explicitly named file from a pinned, authenticated test sender over localhost. Lifetime is bounded by the test harness.
 
 Local Linux receiver: `sh experiments/tls/check.sh` passed the 20 VM tests, previous client and desktop cases, five receiver cases and a transfer between two Blood processes. The fixture binds 127.0.0.1 only, requires the pinned client certificate, checks the expected name and size, streams to an exclusive sibling temporary file and publishes a verified file with a no-replace hard link. Unsupported filesystems must fail closed. These tests are isolated and do not enable a user-facing listener.
+
+[62153e6 on Windows x64](https://github.com/PatrykDz95/peerweft/actions/runs/52151604685) passed both Blood builds, 19 preview tests, 20 TLS tests, all sender and UI cases, the existing desktop inbox, five receiver cases and the native-to-native mTLS transfer. No two-machine or phone result is implied. The separate Portable desktop workflow was pending at handoff.
+
+## Next action
+
+Start at experiments/tls/sink.blood and experiments/windows/host.blood. Replace the test-only fixed-name grant with an explicit receiver decision in a separate disposable Windows build. Display the authenticated device label, sanitized filename and exact byte count. Require approval before opening a file or returning an offset. Add cases to interop.py for decline, expiry, pause while awaiting approval and revocation immediately before commit. Keep this isolated from production credentials.
+
+Then implement single-owner profile locking and read-only identity selection against profiles.py. Ensure a second process cannot mutate the profile. Require a disposable restart and rollback test before writing any real settings. Implement cancellable streaming from a selected source instead of loading the entire file. Test on a filesystem without hard links, preserving existing destinations. The native guest path remains blocked on verified passive ICE and DTLS certificate access. A physical phone trial is still outstanding.

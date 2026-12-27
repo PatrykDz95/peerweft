@@ -1,10 +1,8 @@
 # Peerweft roadmap
-**Active desktop work:** [Native migration and handoff](NATIVE.md). Keep the phone trial independent.
 
+**Current priority: [Native Blood desktop](NATIVE.md).** Start with its latest handoff.
 
-**Active handoff:** [Guest security and next steps](WEB_SECURITY.md).
-
-**Current priority: [Peerweft Web](#peerweft-web).** Desktop direct connections are on main. Keep the two-desktop [N7 field trial](NAT_TRAVERSAL.md) open independently. A browser session does not close N7.
+**Phone trial: [Guest security](WEB_SECURITY.md) and [checklist](TRIAL.md#phone-browser).** Desktop direct connections are on main. Keep the two-desktop [N7 field trial](NAT_TRAVERSAL.md) open independently. A browser session does not close N7.
 
 ## Peerweft Web
 
