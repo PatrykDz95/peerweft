@@ -28,13 +28,16 @@ This is Linux address translation, not a consumer router or a mobile operator. E
 
 One-way throughput on loopback was about 8 MB/s with both ends in one Python process, because aiortc implements SCTP in Python. Ordinary TCP remains much faster on a LAN.
 
-## Three library problems worth knowing
+## Library and platform problems worth knowing
 
 1. **Late answers.** aiortc starts checks when it creates the answer. aioice then waits up to 32 seconds between packets and gives up after 63, long before a person has carried the file back. `Direct._persist` restarts a check every 4 seconds until the attempt ends. Without it the 40-second case above fails.
 2. **Reused channel numbers.** aiortc gives a new channel the lowest free number. If the peer is still closing the previous channel, it silently ignores the new one and the request hangs. This failed about one run in 25 under load. `Direct._open` counts upwards instead.
 3. **Forgotten mappings.** While the offer waits, nothing else uses its socket, and a router may give the port away. `Direct._keep_mapping` asks the STUN server again every 10 seconds until connected.
 
-The first two use private members of aioice 0.15.1 and aiortc 1.18.0. `direct.unavailable` refuses any other version. Repeat `test_direct` and `natlab.py` before changing the pins.
+4. **Lost farewell on Windows.** asyncio drops queued packets when a UDP socket closes with one in flight, and never reports the close. The other side then waited 30 seconds for a timeout. `Direct._persist` lets the queue empty first.
+5. **Blocked writers on Windows.** A thread that waits for buffer space is not woken when the other end closes. `Stream.drain` makes space after a loss, and `wire.still_open` lets the sender check between chunks.
+
+The first two and the fourth use private members of aioice 0.15.1 and aiortc 1.18.0. `direct.unavailable` refuses any other version. Repeat `test_direct` and `natlab.py` before changing the pins.
 
 ## What “without a VPS” means
 

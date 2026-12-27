@@ -1,4 +1,5 @@
 """Peerweft requests over real WebRTC connections, on loopback only."""
+import contextlib
 import os
 import socket
 import ssl
@@ -9,6 +10,7 @@ import threading
 import time
 import traceback
 import unittest
+from collections import deque
 from pathlib import Path
 from unittest.mock import patch
 
@@ -134,6 +136,73 @@ class Transport(Loopback):
         self.assertLessEqual(sum(map(len, stream.inbox)), 512 * 1024)
         # Window plus the two operating system socket buffers.
         self.assertLess(sent[0], 4 << 20)
+
+    def test_farewell_is_sent_before_the_socket_closes(self):
+        """asyncio on Windows drops queued packets when a UDP transport closes."""
+        class Windows:
+            def __init__(self, inner, loop):
+                self.inner, self.loop = inner, loop
+                self.queue, self._write_fut, self.closing = deque(), None, False
+
+            def __getattr__(self, name):
+                return getattr(self.inner, name)
+
+            def get_write_buffer_size(self):
+                return sum(len(data) for data, _ in self.queue)
+
+            def sendto(self, data, address=None):
+                if not self.closing:
+                    self.queue.append((data, address))
+                    if self._write_fut is None:
+                        self.write()
+
+            def write(self, _=None):
+                if self.closing:
+                    return
+                self._write_fut = None
+                if self.queue:
+                    self.inner.sendto(*self.queue.popleft())
+                    self._write_fut = self.loop.create_future()
+                    self._write_fut.add_done_callback(self.write)
+                    self.loop.call_later(.001, self._write_fut.set_result, None)
+
+            def close(self):
+                self.closing = True
+                if not self.queue and self._write_fut is None:
+                    self.inner.close()
+
+        a, b, left, right = self.accepted()
+
+        def install():
+            for protocol in b.pc.sctp.transport.transport._connection._protocols:
+                protocol.transport = Windows(protocol.transport, b.loop)
+
+        b.loop.call_soon_threadsafe(install)
+        left.settimeout(5)
+
+        def produce():
+            with contextlib.suppress(OSError):
+                while True:
+                    left.sendall(b"z" * 65536)
+
+        def consume():
+            with contextlib.suppress(OSError):
+                while right.recv(65536):
+                    pass
+            right.close()
+
+        workers = [threading.Thread(target=x) for x in (produce, consume)]
+        for w in workers:
+            w.start()
+        time.sleep(1)
+        started = time.monotonic()
+        b.close()
+        wait(a.closed.is_set, 3)
+        b.thread.join(4)
+        self.assertFalse(b.thread.is_alive())
+        self.assertLess(time.monotonic() - started, 4)
+        for w in workers:
+            w.join(10)
 
     def test_loss_releases_a_blocked_writer(self):
         """Without help from the operating system, as on Windows."""

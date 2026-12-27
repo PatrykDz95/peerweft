@@ -389,7 +389,20 @@ class Direct:
                     return await asyncio.wait_for(original(pair, message), RESTART)
             return await original(pair, message, consent)
 
+        async def close():
+            # On Windows asyncio drops queued packets when a UDP socket closes,
+            # and never reports the close if one is in flight. The other side
+            # would miss the farewell and wait half a minute for a timeout.
+            end = self.loop.time() + 1
+            while self.loop.time() < end and any(
+                    p.transport.get_write_buffer_size() or getattr(p.transport, "_write_fut", None)
+                    for p in connection._protocols):
+                await asyncio.sleep(.005)
+            await finish()
+
+        finish = connection.close
         connection._pair_request = request
+        connection.close = close
 
     # Requests
 
