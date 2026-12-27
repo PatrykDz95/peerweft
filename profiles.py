@@ -12,6 +12,18 @@ from wire import context, identity
 MARKER = "active-profile"
 
 
+def private_folder(path):
+    """Create the profile folder or take it back from other accounts."""
+    path.mkdir(0o700, parents=True, exist_ok=True)
+    if os.name != "nt":
+        # On Windows the folder inherits the permissions of the user's own data.
+        if path.stat().st_uid != os.getuid():
+            raise PermissionError(f"Folder profilu należy do innego użytkownika: {path}")
+        if path.stat().st_mode & 0o077:
+            path.chmod(0o700)
+        os.umask(0o077)
+
+
 def open_identity(path, find=keystore.system):
     """Create, encrypt or unlock the key. Return why it stays unprotected.
 

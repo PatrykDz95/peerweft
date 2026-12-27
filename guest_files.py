@@ -16,6 +16,7 @@ import shutil
 import time
 from pathlib import Path
 
+import origin
 from wire import Transfer, filename
 
 PART = 16384
@@ -31,7 +32,7 @@ def safe_name(name):
     """Phones allow names that another desktop could not store."""
     with contextlib.suppress(ValueError):
         return filename(name)
-    name = re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f]', "_", name).strip(". ")[:80].strip(". ")
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f-\x9f\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f]', "_", name).strip(". ")[:80].strip(". ")
     with contextlib.suppress(ValueError):
         return filename(name)
     return filename("plik-" + secrets.token_hex(3))
@@ -55,6 +56,7 @@ class Store:
             final = self.node.inbox / name
             if final.exists():
                 final = self.node.inbox / f"{secrets.token_hex(4)}-{name}"
+            origin.mark(path)
             path.rename(final)
         self.node.log("Telefon", "↓ " + final.name)
         return final.name

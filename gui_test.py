@@ -20,6 +20,7 @@ from desktop import (
     QFileDialog,
     QInputDialog,
     QMessageBox,
+    Qt,
     Window,
     key_status,
     locked_out,
@@ -433,6 +434,20 @@ with tempfile.TemporaryDirectory() as d:
         w.refresh()
         app.processEvents()
         assert w.grab().save(str(Path(tempfile.gettempdir()) / "gui.png"))
+        seen = []
+
+        def look(box):
+            seen.append((box.text(), box.textFormat()))
+            return QMessageBox.No
+
+        with patch.object(QMessageBox, "exec", look):
+            assert not w.ask_local("<img src='//host/x'>")
+        assert seen == [("<img src='//host/x'>", Qt.PlainText)]
+        assert w.n.history()
+        w.ask_local = lambda _: True
+        with patch.object(QInputDialog, "getItem", return_value=("Wyczyść historię", True)):
+            w.settings()
+        assert not w.n.history()
         w.ask_local = lambda _: False
         w.fresh_profile()
         assert selected(path) == path and not w.n.paused

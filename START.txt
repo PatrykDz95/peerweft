@@ -28,6 +28,8 @@ Using the desktop
   folder copies. Every 15 seconds Peerweft checks regular top-level files.
   It skips hidden dotfiles, symbolic links and subdirectories. Conflicting
   versions get a prefix. Deletions do not propagate.
+- “Ustawienia” → “Wyczyść historię” erases messages and transfer entries on
+  this computer. Received files stay.
 - “Kanały” joins a named channel. Click again to send a message. Other
   subscribers can read and relay the content. Use test messages only.
   Clipboard sharing sends text manually.

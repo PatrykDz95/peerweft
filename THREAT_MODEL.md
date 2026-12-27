@@ -9,7 +9,7 @@ Reviewed against [bc0bae8](https://github.com/PatrykDz95/peerweft/commit/bc0bae8
 | Identity key. Whoever holds it is this computer to every paired device. | `private.pem`, encrypted. Its password is in the system key store. |
 | Trust decisions | `peers.json` |
 | Messages, history, queue | `activity.db`, unencrypted |
-| Received files | `Odebrane`, unencrypted |
+| Received files | `Odebrane`, unencrypted. Marked as foreign on Windows and macOS. |
 | Secrets of one session: QR code, invitations, ICE credentials | Memory. An exported invitation is a file that the user deletes. |
 
 ## Who may attack
@@ -31,31 +31,16 @@ Reviewed against [bc0bae8](https://github.com/PatrykDz95/peerweft/commit/bc0bae8
 | Data port | TLS 1.3 with certificates from `peers.json` only, then a fingerprint match | `wire.context`, `Node.handle` |
 | Pairing port | Open for 120 seconds after a click, one exchange at a time, a fresh code from commit and reveal, confirmed on both screens | `Node.exchange`, `pairing.py`, `policy.blood` |
 | Frames and messages | Bounded length, allowed kinds per phase, strict schema, one canonical form | `main.blood`, `protocol.blood` |
-| Files | Approval, name rules, free space, digest before the file appears, no replacement | `Node.receive`, `engine.blood` |
+| Files | Approval, name rules, reserve of free space, digest before the file appears, no replacement | `Node.receive`, `engine.blood` |
 | Mesh | Off by default, separate consent to relay, inner TLS between the ends, hop and session limits | `mesh.py` |
 | Direct connection | Invitation signed by the paired key, then the same mutual TLS inside | `invitation.py`, `direct.py` |
 | Private DNS | Loopback only, private zone only | `private_dns.py` |
 | Identity key | Encrypted at rest, fails closed | `keystore.py` |
+| Load | Budgets per device, separate places for strangers, whole-message timeouts | `Node.greet`, `Node.enter`, `policy.blood` |
 
 ## Open findings
 
 Severity assumes the attacker named above and default settings. The step refers to [SECURITY_ROADMAP.md](SECURITY_ROADMAP.md).
-
-### F2 · Medium · A paired device can grow the history without limit (S6)
-
-`text` and `event` store up to 4,096 characters each. There is no rate limit and nothing prunes `activity.db`. Direction: a budget per peer and a maximum size of the history.
-
-### F3 · Medium · Automatic acceptance can use the whole disk (S6)
-
-`pw_admit` accepts a file that takes all of the free space. With automatic acceptance on, a paired device can fill the disk without a question. Direction: keep a reserve free and give automatic acceptance its own quota.
-
-### F4 · Medium · Strangers can occupy every worker (S4)
-
-One address may hold 8 of 16 workers before it proves an identity. Two addresses can hold all of them, up to 8 seconds each, and repeat. Paired devices then cannot connect. Direction: keep workers for connections that already passed the handshake.
-
-### F5 · Medium · Received files look like local files (S6)
-
-Windows and macOS do not learn that a file came from another computer, so opening a received program shows no warning. Direction: `Zone.Identifier` on Windows and the quarantine attribute on macOS.
 
 ### F6 · Medium · Python packages are pinned by version only (S7)
 
@@ -65,9 +50,9 @@ Windows and macOS do not learn that a file came from another computer, so openin
 
 Encrypting an existing profile replaces the file. Old blocks on a drive, snapshots and backups may still contain the earlier copy. A new profile never writes the plain key, see [START.txt](START.txt).
 
-### F8 · Low · Other profile data (S3)
+### F8 · Low · Unencrypted history and files (S3)
 
-History, trust and received files are not encrypted by the app. The app creates the profile folder for its user only, but does not correct an existing folder with wider permissions.
+Someone with a copy of the profile folder can read the history and received files. Use full-disk encryption.
 
 ### F9 · Low · Certificates do not rotate (S4)
 
@@ -92,6 +77,42 @@ Up to bc0bae8 the code was the first 64 bits of a hash over the two certificate 
 Pairings made earlier keep working. If one of them was made in a network that someone else could control, remove it on both computers and pair again.
 
 The code for a phone was never affected. It shows the digest of a certificate that the browser has just created, so an attacker would need a second preimage within two minutes.
+
+### F2 · Medium · A paired device could grow the history without limit (S6)
+
+Messages, clipboard text and channel events of one device now share a budget: 60 at once, then one per second. The history keeps the latest 5,000 entries and can be erased in the settings. SQLite overwrites deleted entries.
+
+### F3 · Medium · Automatic acceptance could use the whole disk (S6)
+
+2 GiB stay free when nobody is asked. Below that the person decides, and 64 MiB always stay free. Files on their way count, so parallel transfers cannot pass the check together. A device with automatic acceptance can still use the space above the reserve.
+
+### F4 · Medium · Strangers could occupy every worker (S4)
+
+Connections that have not signed in no longer use the workers of paired devices. Unknown addresses share 16 places, one address has at most 8. Addresses of paired devices do not count there. One paired device has at most 12 of 32 sessions. Someone who can forge addresses in the local network can still disturb it.
+
+### F5 · Medium · Received files looked like local files (S6)
+
+Files from computers and phones carry the internet zone on Windows and the quarantine attribute on macOS. On Linux they are never executable. FAT drives cannot store the mark.
+
+### F8 · Low · Profile folder with wider permissions (S3, first part)
+
+The desktop now takes an existing folder back (mode 0700), refuses a folder of another user and creates private files only. Trust and settings are replaced in one step and written through to the disk. On Windows the folder inherits the permissions of the user's data.
+
+### F12 · High on Windows · A device name could contain HTML (S3)
+
+Local questions used `QMessageBox.question`, which reads HTML. A paired device chooses its own name. A name such as `<img src=//host/x>` could make Windows contact that host and offer the user's login hash. All dialogs with foreign text now show plain text.
+
+### F13 · Medium · File names could hide their ending (S6)
+
+Direction controls make `photo<U+202E>gpj.exe` look like a picture. `main.blood` refuses them, invisible separators and C1 controls. Names from a phone are cleaned.
+
+### F14 · Medium · Slow senders were not limited (S4)
+
+Timeouts applied to each piece of a message. One byte every few seconds held a worker or the only pairing exchange. The timeout now covers the whole message.
+
+### F15 · Low · Endless questions (S6)
+
+A paired device could open many questions at once until the user agreed. Each device now has one open question. After three refusals in a row the next ones are postponed, up to five minutes.
 
 ## Identity key at rest
 

@@ -228,8 +228,9 @@ def system():
 
 # The profile folder.
 
-def _write(path, data):
+def replace(path, data):
     """Replace a private file in one step. A crash leaves the old or the new one."""
+    # Files with this ending are never committed.
     temp = path.with_name(f".key-{secrets.token_hex(8)}.pem")
     try:
         with open(temp, "xb", opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
@@ -284,7 +285,7 @@ def _seal(folder, key, store):
                                  ser.BestAvailableEncryption(secret))
         ser.load_pem_private_key(data, secret)
         record = dict(version=1, store=store, id=ident, blob=blob)
-        _write(folder / RECORD, json.dumps(record).encode("ascii"))
+        replace(folder / RECORD, json.dumps(record).encode("ascii"))
     except BaseException:
         _remove(store, ident)
         raise
@@ -324,7 +325,7 @@ def protect(folder, store):
     certificate = x509.load_pem_x509_certificate((folder / CERTIFICATE).read_bytes())
     if certificate.public_key() != key.public_key():
         raise ValueError("Klucz prywatny nie pasuje do certyfikatu")
-    _write(folder / KEY, _seal(folder, key, store))
+    replace(folder / KEY, _seal(folder, key, store))
     return True
 
 

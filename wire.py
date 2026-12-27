@@ -7,6 +7,7 @@ import json
 import os
 import ssl
 import sys
+import time
 from pathlib import Path
 
 from cryptography import x509
@@ -32,12 +33,27 @@ else:
 
 
 def read(sock, n):
+    """The socket timeout covers all n bytes, not each piece of them.
+
+    Otherwise a sender of one byte every few seconds would hold a worker, or the
+    only pairing exchange, for as long as it likes.
+    """
+    timeout = sock.gettimeout()
+    end = None if timeout is None else time.monotonic() + timeout
     buf = bytearray()
-    while len(buf) < n:
-        part = sock.recv(n - len(buf))
-        if not part:
-            raise EOFError("Połączenie zamknięte")
-        buf.extend(part)
+    try:
+        while len(buf) < n:
+            if buf and end is not None:
+                left = end - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError("Przekroczono czas oczekiwania")
+                sock.settimeout(left)
+            part = sock.recv(n - len(buf))
+            if not part:
+                raise EOFError("Połączenie zamknięte")
+            buf.extend(part)
+    finally:
+        sock.settimeout(timeout)
     return bytes(buf)
 
 

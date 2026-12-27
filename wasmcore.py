@@ -53,7 +53,7 @@ class Portable:
         with self.lock:
             self.mem.write(self.s, bytes(left), self.ptr)
             args = [self.ptr, size]
-            if name not in ("pw_step", "pw_probe", "pw_session", "pw_trial", "pw_flow"):
+            if name not in ("pw_step", "pw_probe", "pw_session", "pw_trial", "pw_flow", "pw_budget"):
                 if right:
                     self.mem.write(self.s, right, self.ptr + 65536)
                 args.extend((self.ptr + 65536, len(right)))
@@ -81,6 +81,9 @@ class Portable:
 
     def pw_probe(self, record, n, *args):
         return self._buffers("pw_probe", record, n, b"", *args)
+
+    def pw_budget(self, record, n, *args):
+        return self._buffers("pw_budget", record, n, b"", *args)
 
     def pw_step(self, record, n, *args):
         return self._buffers("pw_step", record, n, b"", *args)

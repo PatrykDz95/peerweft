@@ -3,6 +3,7 @@ import time
 from enum import IntEnum
 from pathlib import Path
 
+from keystore import replace
 from node import bg
 from wire import core
 
@@ -27,9 +28,7 @@ class Backup:
             self.save()
 
     def save(self):
-        tmp = self.db.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.rules))
-        tmp.replace(self.db)
+        replace(self.db, json.dumps(self.rules).encode())
 
     def once(self, k, rule):
         for f in Path(rule["dir"]).iterdir():

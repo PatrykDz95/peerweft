@@ -226,6 +226,7 @@ class Mesh:
                         raise ConnectionAbortedError("Niezgodny certyfikat")
                     s.settimeout(100)
                     s.peer_ip = s.getpeername()[0]
+                    n.recognize(s.peer_ip)
                     if near and address == tuple(near[1:]):
                         self._remember(key, p, address)
                     return s
