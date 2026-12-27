@@ -30,6 +30,7 @@ function end(reason) {
   for (const row of el("files").querySelectorAll("li")) {
     if (!row.querySelector("a[href]")) row.remove();
   }
+  el("hint").textContent = "Zapisz odebrane pliki, zanim zamkniesz tę kartę.";
   show(reason);
 }
 el("stop").onclick = () => end("Sesja zakończona.");
@@ -64,7 +65,7 @@ document.querySelector("form").onsubmit = event => {
 };
 
 // Files.
-const UNITS = ["B", "KB", "MB", "GB"];
+const UNITS = ["B", "kB", "MB", "GB"];
 function bytes(n) {
   let unit = 0;
   while (n >= 1000 && unit < 3) { n /= 1000; unit++; }

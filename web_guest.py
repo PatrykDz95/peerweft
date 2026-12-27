@@ -262,6 +262,10 @@ class GuestLink:
                 now = time.monotonic()
                 if phase == "closed":
                     break
+                if sctp._advertised_rwnd < 0:
+                    # An endless message from a sender that ignores the window.
+                    self.failure = "protocol"
+                    break
                 if phase == "waiting" and listener.started and now - listener.started > HANDSHAKE:
                     self.failure = "silent"
                     break

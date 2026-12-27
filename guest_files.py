@@ -99,7 +99,7 @@ class Incoming:
         if self.state != "asked":
             return
         if not answer:
-            return self.refuse("declined")
+            return self.refuse("refused")
         self.trusted = self.trusted or answer == "all"
         try:
             if self.size + (1 << 20) > self.files.store.room():

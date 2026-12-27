@@ -68,7 +68,7 @@ class Phone:
     @staticmethod
     def frame(data, kind=3):
         header = web_guest.C.create_string_buffer(8)
-        assert core.pw_frame(kind, len(data), header, 8)
+        assert core.pw_frame(kind, len(data), header, 8) or len(data) > 65536
         return header.raw + data
 
     async def text(self):
@@ -302,6 +302,17 @@ class OneScan(unittest.IsolatedAsyncioTestCase):
                 while not self.events.empty():
                     self.assertEqual(self.events.get_nowait()[0], "chat")
                 await self.again()
+
+    async def test_endless_message(self):
+        """Even before approval. Only finished messages reach the size check."""
+        phone = self.phone()
+        unlimited = phone.code.answer().replace("message-size:65536", "message-size:0")
+        phone.code.answer = lambda: unlimited
+        with patch.object(self.link, "received") as received:
+            await phone.connect(first=b"x" * (8 << 20))
+            await self.ended("protocol")
+        received.assert_not_called()
+        self.assertTrue(self.events.empty())
 
     async def test_code_is_small_and_changes(self):
         first = Code(self.code)

@@ -66,7 +66,9 @@ QPushButton,QLineEdit{border:1px solid #343e51;border-radius:9px;padding:10px 14
 QPushButton:hover{background:#293446;border-color:#63768d}
 QPushButton#primary{background:#82ebce;color:#0a2521;font-weight:700}
 QPushButton#primary:hover{background:#acffe0}
-QPushButton:disabled{color:#758196;background:#1b2230}
+QPushButton:disabled,QPushButton#primary:disabled{color:#758196;background:#1b2230}
+QPlainTextEdit{background:#161c28;border-radius:13px;border:1px solid #283142;padding:8px}
+QComboBox{border:1px solid #343e51;border-radius:9px;padding:8px 14px;background:#1a2130}
 QListWidget{outline:0;background:#161c28;border-radius:13px;border:1px solid #283142;padding:6px}
 QListWidget::item{border-radius:8px;padding:12px}
 QListWidget::item:selected{background:#23413f;color:#90f7d8}
@@ -517,7 +519,7 @@ class Window(QWidget):
         self.count = txt("", "status")
         self.pair_button = button("＋  Połącz urządzenie", self.pair, True)
         self.phone = button("Połącz telefon", self.phone_dialog)
-        self.phone.setVisible(bool(os.getenv("PEERWEFT_WEB_URL")))
+        self.guest = None
         self.pause = button("Wstrzymaj", self.toggle)
         row(
             base,
@@ -1116,14 +1118,16 @@ class Window(QWidget):
         reason = unavailable()
         if reason:
             return self.message(reason)
-        from guest_dialog import GuestDialog
-        try:
-            dialog = GuestDialog(self, os.environ["PEERWEFT_WEB_URL"])
-        except ValueError as exc:
-            return self.message(str(exc))
-        dialog.exec()
-        dialog.stop()
-        dialog.deleteLater()
+        if not self.guest:
+            from guest_dialog import GuestDialog
+            try:
+                self.guest = GuestDialog(self, os.getenv("PEERWEFT_WEB_URL", ""))
+            except ValueError as exc:
+                return self.message(str(exc))
+        elif not self.guest.isVisible():
+            self.guest.offer()
+        self.guest.show()
+        self.guest.raise_()
 
     def direct_dialog(self, key):
         if key not in self.dialogs:

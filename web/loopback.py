@@ -131,7 +131,7 @@ async def files(page, computer, folder):
     started = time.monotonic()
     for name in names:
         computer.tell("file", folder / name)
-    await page.click(".all", timeout=5000)
+    await page.click(".all:visible", timeout=5000)
     for name in names:
         assert await computer.event("sent", 60) == name
     down = LARGE / (time.monotonic() - started) / 1e6

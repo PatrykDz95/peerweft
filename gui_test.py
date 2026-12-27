@@ -4,7 +4,10 @@ import os
 
 os.environ["PW_LOOP"] = "1"
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
+import asyncio
+import hashlib
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -167,43 +170,149 @@ def direct_trial(w, peer, folder):
     b.close()
 
 
+class Browser:
+    """A phone on its own thread. The tests of the guest link explain the parts."""
+
+    def __init__(self, url):
+        from test_web_guest import Phone
+        self.loop = asyncio.new_event_loop()
+        threading.Thread(target=self.loop.run_forever, daemon=True).start()
+        self.phone = self.do(self.create(Phone, url.partition("#")[2]))
+
+    async def create(self, kind, code):
+        phone = kind(code)
+        with patch("aioice.ice.get_host_addresses", return_value=["127.0.0.1"]):
+            await phone.connect()
+        return phone
+
+    def do(self, work):
+        return asyncio.run_coroutine_threadsafe(work, self.loop).result(10)
+
+    def send(self, data, kind=3):
+        self.loop.call_soon_threadsafe(self.phone.channel.send, self.phone.frame(data, kind))
+
+    def close(self):
+        self.do(self.phone.pc.close())
+        self.loop.call_soon_threadsafe(self.loop.stop)
+
+
 def guest_trial(w, folder):
+    from urllib.request import urlopen
+
+    from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
+    from PySide6.QtGui import QDropEvent
+
+    if unavailable():
+        w.phone_dialog()
+        assert "NETWORK.md" in w.footer.text() and not w.guest
+        return
+    import guest_dialog
     from guest_dialog import GuestDialog
 
-    from PySide6.QtWidgets import QMessageBox
-    from PySide6.QtCore import QTimer
+    assert [guest_dialog.amount(n) for n in (0, 999, 1500, 3_249_000, 250_000_000, 4 << 30)] == [
+        "0 B", "999 B", "1,5 kB", "3,2 MB", "250 MB", "4,3 GB"]
     for url in ("http://example.org/", "https://example.org/shared/", "https://a@b.test/"):
         try:
             GuestDialog(w, url)
         except ValueError:
             continue
         raise AssertionError("Unexpected web origin")
-    declined = GuestDialog(w, "https://example.org/")
-    declined.show()
-    QTimer.singleShot(0, lambda: declined.findChild(QMessageBox).defaultButton().click())
-    assert not declined.confirm_code("AAAA BBBB CCCC DDDD")
-    assert declined.cancel.is_set()
-    d = GuestDialog(w, "https://example.org/")
-    d.show()
-    assert not d.image.pixmap().isNull()
-    d.update_session("connected", "")
-    path = folder / "test.jpg"
-    with patch.object(QFileDialog, "getSaveFileName", return_value=(str(path), "")):
-        d.update_session("file", ("test.jpg", 4))
-        assert d.link.outbox.get_nowait() == ("accept", True)
-        d.update_session("download", b"test")
-        assert path.read_bytes() == b"test"
-        assert d.link.outbox.get_nowait() == ("saved",)
-        d.update_session("file", ("test.jpg", 4))
-        assert d.link.outbox.get_nowait() == ("accept", False)
-        assert path.read_bytes() == b"test"
-    w.n.paused = True
-    d.tick()
-    assert d.cancel.is_set() and not d.isVisible()
-    w.n.paused = False
-    assert not d.active()
-    d.update_session("chat", "late")
-    assert not d.transcript.toPlainText()
+    codes, draw = [], guest_dialog.qr
+
+    def shown():
+        """Start and return the address inside the QR code on the screen."""
+        codes.clear()
+        d.start_button.click()
+        wait(lambda: codes and d.pages.currentIndex() == 1)
+        assert not d.image.pixmap().isNull() and codes[0].partition("#")[0] in d.status.text()
+        assert codes[0].partition("#")[2] not in d.status.text() + d.scanning.text()
+        return codes[0]
+
+    def reachable(url):
+        try:
+            with urlopen(url.partition("#")[0], timeout=2) as page:
+                return b"Peerweft" in page.read()
+        except OSError:
+            return False
+
+    with patch.object(guest_dialog, "qr", lambda url: codes.append(url) or draw(url)):
+        w.phone_dialog()
+        d = w.guest
+        # Nothing listens before the person agrees.
+        assert d.isVisible() and d.pages.currentIndex() == 0 and not d.page and not d.link
+        assert "bez szyfrowania" in d.intro.text()
+        url = shown()
+        assert "Zostało" in d.scanning.text() and reachable(url)
+        d.close()
+        wait(lambda: not d.thread.is_alive() and not reachable(url))
+        assert d.image.pixmap().isNull()
+
+        # The person sees another code than the phone shows.
+        w.phone_dialog()
+        assert w.guest is d and d.pages.currentIndex() == 0
+        phone = Browser(shown())
+        wait(lambda: d.pages.currentIndex() == 2)
+        d.differ.click()
+        assert phone.do(phone.phone.text()) == "declined"
+        wait(lambda: d.pages.currentIndex() == 0)
+        assert d.status.text() == "Odrzucono połączenie."
+        phone.close()
+
+        url = shown()
+        phone = Browser(url)
+        wait(lambda: d.pages.currentIndex() == 2)
+        assert d.code.text().replace(" ", "") == phone.phone.own.replace(":", "")[:16]
+        wait(lambda: not reachable(url))
+        d.match.click()
+        assert phone.do(phone.phone.text()) == "ready"
+        wait(lambda: d.live and d.pages.currentIndex() == 3)
+        phone.send("Zdjęcia z wakacji".encode())
+        wait(lambda: "Telefon · Zdjęcia z wakacji" in d.transcript.toPlainText())
+        d.entry.setText("Dzięki <b>")
+        d.entry.returnPressed.emit()
+        assert phone.do(phone.phone.text()) == "Dzięki <b>" and not d.entry.text()
+        phone.send(b'O\x01["IMG_1.HEIC",5]', 4)
+        wait(d.request.isVisible)
+        assert d.question.text() == "Telefon wysyła IMG_1.HEIC (5 B)"
+        d.decide(True)
+        assert phone.do(phone.phone.got.get())[8:] == b"Y\x01"
+        phone.send(b"D\x01photo", 4)
+        phone.send(b"E\x01" + hashlib.sha256(b"photo").digest(), 4)
+        wait(lambda: "↓ IMG_1.HEIC · odebrano" in d.transcript.toPlainText())
+        assert (w.n.inbox / "IMG_1.HEIC").read_bytes() == b"photo" and not d.request.isVisible()
+        assert phone.do(phone.phone.got.get())[8:] == b"V\x01"
+
+        # Files dropped on the window.
+        (folder / "dla telefonu.txt").write_text("x")
+        data = QMimeData()
+        data.setUrls([QUrl.fromLocalFile(str(folder / "dla telefonu.txt"))])
+        d.dropEvent(QDropEvent(QPointF(5, 5), Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier))
+        assert phone.do(phone.phone.got.get())[8:] == b'O\x01["dla telefonu.txt", 1]'
+        phone.send(b"N\x01", 4)
+        wait(lambda: "↑ dla telefonu.txt · telefon odrzucił" in d.transcript.toPlainText())
+
+        # Pausing ends the session but keeps the transcript on the screen.
+        w.toggle()
+        wait(lambda: not d.live and not d.thread.is_alive())
+        assert "wstrzymana" in d.status.text() and "Dzięki <b>" in d.transcript.toPlainText()
+        assert not d.entry.isEnabled() and d.again.isVisibleTo(d)
+        d.again.click()
+        assert not d.start_button.isEnabled() and not d.transcript.toPlainText()
+        w.toggle()
+        phone.close()
+        d.close()
+        w.phone_dialog()
+        assert d.start_button.isEnabled()
+
+        # An expired code.
+        clock = time.monotonic
+        shown()
+        with patch.object(guest_dialog.time, "monotonic", lambda: clock() + 121), \
+                patch("web_guest.time.monotonic_ns", lambda: int((clock() + 121) * 1e9)):
+            wait(lambda: d.pages.currentIndex() == 0)
+        assert d.status.text() == "Kod wygasł."
+        d.close()
+        wait(lambda: not d.thread.is_alive())
 
 
 def readout():
