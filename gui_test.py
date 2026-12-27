@@ -19,13 +19,17 @@ from desktop import (
     QApplication,
     QFileDialog,
     QInputDialog,
+    QMessageBox,
     Window,
+    key_status,
+    locked_out,
     pace,
     progress,
 )
 from direct import unavailable
+import keystore
 from node import Node
-from profiles import selected
+from profiles import locate, selected
 
 
 def wait(predicate):
@@ -433,8 +437,33 @@ with tempfile.TemporaryDirectory() as d:
         w.fresh_profile()
         assert selected(path) == path and not w.n.paused
         w.ask_local = lambda _: True
-        w.fresh_profile()
-        assert selected(path) != path and w.n.paused
+        assert "niezaszyfrowany" in key_status(path)
+        passwords = {}
+
+        class Memory:
+            def put(self, ident, secret):
+                passwords[ident] = secret
+                return ""
+
+            def get(self, ident, _):
+                if ident not in passwords:
+                    raise keystore.Unavailable("test")
+                return passwords[ident]
+
+        with patch.dict(keystore.STORES, dpapi=Memory), \
+                patch.object(keystore, "system", lambda: "dpapi"):
+            w.fresh_profile()
+            fresh = selected(path)
+            assert fresh != path and w.n.paused
+            assert "DPAPI" in key_status(fresh)
+            # The password is gone. Closing keeps everything as it was.
+            passwords.clear()
+            keystore._open.clear()
+            answers = [QMessageBox.No, QMessageBox.Yes]
+            with patch.object(QMessageBox, "exec", lambda _: answers.pop(0)):
+                assert locked_out(path, "test") is None and locate(path) == fresh
+                assert locked_out(path, "test") == selected(path) != fresh
+            assert (fresh / "private.pem").read_bytes().startswith(keystore.ENCRYPTED)
         print("GUI OK")
     finally:
         w.n.close()

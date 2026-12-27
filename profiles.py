@@ -6,12 +6,42 @@ import secrets
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+import keystore
 from wire import context, identity
 
 MARKER = "active-profile"
 
 
-def selected(root):
+def open_identity(path, find=keystore.system):
+    """Create, encrypt or unlock the key. Return why it stays unprotected.
+
+    A new key falls back to file permissions when the system has no key store.
+    An encrypted key never does and raises keystore.Locked instead.
+    """
+    store = reason = None
+    try:
+        store = find()
+    except keystore.Unavailable as exc:
+        reason = str(exc)
+    if not (path / keystore.CERTIFICATE).exists():
+        try:
+            identity(path, store)
+        except keystore.Unavailable as exc:
+            reason = str(exc)
+            identity(path)
+    elif store:
+        try:
+            keystore.protect(path, store)
+        except OSError as exc:
+            reason = str(exc)
+    if keystore.password(path):
+        return None
+    keystore.restrict(path)
+    return reason or "nieznany powód"
+
+
+def locate(root):
+    """The active profile folder. Checks its structure without using the key."""
     root = Path(root)
     marker = root / MARKER
     if marker.is_symlink():
@@ -28,20 +58,33 @@ def selected(root):
         file = path / item
         if file.is_symlink() or not file.is_file():
             raise ValueError("Incomplete profile")
-    context(path, True)
     return path
 
 
-def prepare_fresh(root, current, name):
-    """Select a newly generated identity for next start, retaining all old data."""
+def selected(root):
+    path = locate(root)
+    if path != Path(root):
+        context(path, True)
+    return path
+
+
+def prepare_fresh(root, current, name, find=None):
+    """Select a newly generated identity for next start, retaining all old data.
+
+    The current key may be unreadable. This is the way out when its password
+    is lost. With `find` the new key is encrypted from the beginning.
+    """
     root = Path(root)
-    if selected(root) != current:
+    if locate(root) != current:
         raise ValueError("Active profile changed")
     path = root / ("profile-" + secrets.token_hex(16))
     path.mkdir(mode=0o700)
     # Never copy keys, trust, file jobs, subscriptions or automatic approvals.
     (path / "name").write_text(name, encoding="utf-8")
-    identity(path)
+    if find:
+        open_identity(path, find)
+    else:
+        identity(path)
     context(path, True)
     with NamedTemporaryFile(dir=root, delete=False, prefix=".selector-") as f:
         temp = Path(f.name)

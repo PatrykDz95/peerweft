@@ -13,6 +13,10 @@ Baseline [91b9211](https://github.com/PatrykDz95/peerweft/commit/91b9211). Keep 
 
 Run blood check and blood test in each staged package. Record individual results, limitations and the next step below.
 
+Work on this milestone is paused in favour of the [security roadmap](SECURITY_ROADMAP.md). It continues there as step S8.
+
+Desktop profiles now encrypt `private.pem`, see [keystore.py](keystore.py). The native code cannot open them yet. Before it reads a real profile it must take the password from the system store and pass it to OpenSSL through a callback. Without one OpenSSL asks on the terminal. The fixtures use `wire.identity`, which leaves a test key unencrypted.
+
 ## Where to start
 
 See the [current handoff](#handoff) and the [next action](#next-action) before reading the earlier milestones. The two build targets are deliberately isolated.

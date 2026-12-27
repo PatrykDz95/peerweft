@@ -14,6 +14,8 @@ from cryptography.hazmat.primitives import serialization as ser
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.hashes import SHA256
 
+import keystore
+
 LIB = {
     "linux": "libpeerweft.so",
     "darwin": "libpeerweft.dylib",
@@ -106,8 +108,9 @@ def certificate_dates(pem):
     return int(cert.not_valid_before_utc.timestamp()), int(cert.not_valid_after_utc.timestamp())
 
 
-def identity(folder):
-    key, cert = folder / "private.pem", folder / "public.pem"
+def identity(folder, store=None):
+    """Create the certificate on first use. A store name encrypts the new key."""
+    cert = folder / keystore.CERTIFICATE
     if not cert.exists():
         sk = ec.generate_private_key(ec.SECP256R1())
         subject = x509.Name(
@@ -130,14 +133,7 @@ def identity(folder):
             )
             .sign(sk, SHA256())
         )
-        with os.fdopen(
-            os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb"
-        ) as f:
-            f.write(
-                sk.private_bytes(
-                    ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()
-                )
-            )
+        keystore.create(folder, sk, store)
         cert.write_bytes(signed.public_bytes(ser.Encoding.PEM))
     return cert.read_text()
 
@@ -146,7 +142,9 @@ def context(folder, server, trust=None):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER if server else ssl.PROTOCOL_TLS_CLIENT)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     ctx.check_hostname = False
-    ctx.load_cert_chain(folder / "public.pem", folder / "private.pem")
+    # Ask first. OpenSSL would otherwise prompt for a password on a terminal.
+    ctx.load_cert_chain(folder / keystore.CERTIFICATE, folder / keystore.KEY,
+                        password=keystore.password(folder))
     if trust is None:  # isolated pairing listener only
         ctx.verify_mode = ssl.CERT_NONE
     else:

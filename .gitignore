@@ -28,6 +28,7 @@ topics.json
 backup.json
 active-profile
 active.lock
+key-store.json
 .selector-*
 profile-*/
 Odebrane/
