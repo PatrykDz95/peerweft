@@ -1,81 +1,250 @@
+"""Both ends of the guest file protocol, without a network."""
 import hashlib
 import json
+import tempfile
+import threading
 import unittest
 from collections import deque
+from pathlib import Path
+from types import SimpleNamespace
 
-from guest_files import Files, LIMIT
+import guest_files
+from guest_files import Files, Store, safe_name
+from wire import core
+
+BLOCK = 262144
+
+
+class Side:
+    def __init__(self, root, name):
+        path = root / name
+        (path / "Odebrane").mkdir(parents=True)
+        self.log = []
+        self.node = SimpleNamespace(path=path, inbox=path / "Odebrane", lock=threading.RLock(),
+                                    log=lambda *a: self.log.append(a))
+        self.out, self.events = deque(), []
+        self.files = Files(self.out.append, lambda *e: self.events.append(e), Store(self.node), core)
+
+    def names(self):
+        return [kind for kind, _ in self.events if kind != "progress"]
 
 
 class GuestFiles(unittest.TestCase):
     def setUp(self):
-        self.events = []
-        self.pending = deque()
-        self.active = True
-        self.a, self.b = [
-            Files(self.pending.append, lambda *e: self.events.append(e), lambda: self.active)
-            for _ in range(2)
-        ]
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.a, self.b = Side(self.root, "a"), Side(self.root, "b")
+        for side in (self.a, self.b):
+            self.addCleanup(side.files.close)
 
-    def deliver(self, receiver):
-        receiver.receive(self.pending.popleft())
+    def file(self, name, size):
+        path = self.root / name
+        path.write_bytes(bytes(i % 251 for i in range(min(size, 1000))) * (size // 1000 + 1))
+        with path.open("r+b") as f:
+            f.truncate(size)
+        return path
 
-    def test_explicit_approval_and_receipt(self):
-        for size in (0, 1, 600001, LIMIT):
-            data = b"x"*size
-            self.a.offer("demo.jpg", data)
-            self.deliver(self.b)
-            self.assertFalse(self.pending)
-            self.b.accept(True)
-            while self.pending:
-                self.deliver(self.a)
-                self.deliver(self.b)
-            self.assertEqual(self.events[-1], ("download", data))
-            self.b.saved()
-            self.deliver(self.a)
-            self.assertEqual(self.events[-1], ("sent", ""))
+    def step(self):
+        for source, target in ((self.a, self.b), (self.b, self.a)):
+            if source.out:
+                target.files.receive(source.out.popleft())
 
-    def test_declined(self):
-        self.a.offer("demo", b"private")
-        self.deliver(self.b)
-        self.b.accept(False)
-        self.deliver(self.a)
-        self.assertFalse(self.pending)
-        self.assertEqual(self.a.state, "idle")
+    def settle(self):
+        while self.a.out or self.b.out:
+            self.step()
 
-    def test_declines_still_count_toward_session_limit(self):
-        for i in range(20):
-            self.a.offer("empty", b"")
-            self.deliver(self.b)
-            self.b.accept(False)
-            self.deliver(self.a)
+    def begin(self, name="demo.jpg", size=BLOCK):
+        path = self.file(name, size)
+        self.a.files.add(path)
+        self.a.files.pump()
+        self.settle()
+        return path
+
+    def inbox(self, side):
+        return sorted(p.name for p in side.node.inbox.iterdir())
+
+    def leftovers(self):
+        return [p.name for s in (self.a, self.b) for p in s.node.path.glob("*.part")]
+
+    def test_sizes_and_receipts(self):
+        for size in (0, 1, 16384, 16385, BLOCK - 1, BLOCK, BLOCK + 1, 3 * BLOCK + 7):
+            with self.subTest(size=size):
+                path = self.begin(f"{size}.bin", size)
+                self.assertEqual(self.b.events[-1], ("file", (path.name, size)))
+                self.assertFalse((self.b.node.inbox / path.name).exists())
+                self.b.files.decide(True)
+                self.settle()
+                self.assertEqual((self.b.node.inbox / path.name).read_bytes(), path.read_bytes())
+                self.assertEqual(self.a.events[-1], ("sent", path.name))
+                self.assertEqual(self.b.names()[-1], "saved")
+        self.assertFalse(self.leftovers())
+
+    def test_both_directions_at_once(self):
+        paths = [self.file(n, 2 * BLOCK + i) for i, n in enumerate(("up.bin", "down.bin"))]
+        for side, path in zip((self.a, self.b), paths):
+            side.files.add(path)
+            side.files.pump()
+        self.settle()
+        for side in (self.a, self.b):
+            side.files.decide(True)
+        self.settle()
+        for side, path in zip((self.b, self.a), paths):
+            self.assertEqual((side.node.inbox / path.name).read_bytes(), path.read_bytes())
+
+    def test_queue_continues_after_a_refusal(self):
+        for i in range(4):
+            self.a.files.add(self.file(f"{i}.txt", i))
+        for i, answer in enumerate((False, True, "all", None)):
+            self.a.files.pump()
+            self.settle()
+            if answer is not None:
+                self.b.files.decide(answer)
+                self.settle()
+        self.assertEqual(self.inbox(self.b), ["1.txt", "2.txt", "3.txt"])
+        self.assertEqual([k for k in self.a.names()], ["declined", "sent", "sent", "sent"])
+        # The last file needed no question.
+        self.assertEqual(self.b.names().count("file"), 3)
+
+    def test_existing_files_are_never_replaced(self):
+        existing = self.b.node.inbox / "demo.jpg"
+        existing.write_text("mine")
+        self.begin()
+        self.b.files.decide(True)
+        self.settle()
+        self.assertEqual(existing.read_text(), "mine")
+        self.assertEqual(len(self.inbox(self.b)), 2)
+        self.assertTrue(self.b.log[0][1].endswith("-demo.jpg"))
+
+    def test_window_bounds_unread_data(self):
+        self.begin(size=8 * BLOCK)
+        self.b.files.decide(True)
+        self.a.files.receive(self.b.out.popleft())
+        for _ in range(5):
+            self.a.files.pump()
+        self.assertEqual(sum(len(p) - 2 for p in self.a.out), 512 * 1024)
+
+    def test_cancel_from_either_side_and_start_again(self):
+        for canceller in (self.a, self.b):
+            with self.subTest(side=canceller is self.a):
+                self.begin(size=8 * BLOCK)
+                self.b.files.decide(True)
+                for _ in range(20):
+                    self.step()
+                canceller.files.stop()
+                # A new file starts while packets of the old one are still on the way.
+                fresh = self.file("fresh.txt", 5)
+                self.a.files.add(fresh)
+                for _ in range(200):
+                    self.step()
+                    self.a.files.pump()
+                self.settle()
+                self.b.files.decide(True)
+                self.settle()
+                self.assertIn("stopped", self.a.names())
+                self.assertIn("stopped", self.b.names())
+                self.assertEqual(self.a.events[-1], ("sent", "fresh.txt"))
+                self.assertFalse(self.leftovers())
+                self.assertNotIn("demo.jpg", self.inbox(self.b))
+                self.a.events.clear()
+                self.b.events.clear()
+
+    def test_late_acceptance_belongs_to_the_old_file(self):
+        self.begin("old.txt", 5)
+        self.b.files.decide(True)
+        late = self.b.out.popleft()
+        self.a.files.stop()
+        self.a.files.add(self.file("new.txt", 5))
+        self.a.files.pump()
+        self.a.files.receive(late)
+        self.assertEqual(self.a.files.outgoing.state, "offered")
+
+    def test_wrong_digest_and_protocol_violations(self):
+        def offered(size=5):
+            side = Side(self.root, f"x{len(list(self.root.iterdir()))}")
+            self.addCleanup(side.files.close)
+            side.files.receive(b"O\x01" + json.dumps(["x", size]).encode())
+            return side
+
+        side = offered()
+        side.files.decide(True)
+        side.files.receive(b"D\x01hello")
         with self.assertRaises(ValueError):
-            self.a.offer("empty", b"")
+            side.files.receive(b"E\x01" + hashlib.sha256(b"other").digest())
+        side.files.close()
+        self.assertFalse(self.inbox(side))
+        self.assertFalse(list(side.node.path.glob("*.part")))
+        for packets in ([b"D\x01hello"], [b"E\x01" + bytes(32)], [b"O\x02" + b'["y",1]'],
+                        [b"Z\x01"], [b"D"], [b""]):
+            with self.subTest(packets), self.assertRaises(ValueError):
+                side = offered()
+                for p in packets:
+                    side.files.receive(p)
+        for packet in (b"D\x01", b"D\x01too long", b"E\x01" + hashlib.sha256(b"").digest()):
+            with self.subTest(packet), self.assertRaises(ValueError):
+                side = offered()
+                side.files.decide(True)
+                side.files.receive(packet)
+        for fields in (["x"], ["x", 1, 2], [5, 1], ["x", -1], ["x", True], ["x", 1.5], ["", 1],
+                       ["x", guest_files.TO_COMPUTER + 1], {"x": 1}):
+            with self.subTest(fields), self.assertRaises(ValueError):
+                self.b.files.receive(b"O\x01" + json.dumps(fields).encode())
+        self.begin(size=8 * BLOCK)
+        for packet in (b"Y\x01x", b"V\x01", b"K\x01" + b"9999999", b"K\x01-1", b"K\x010"):
+            with self.subTest(packet):
+                self.a.files.outgoing.state = "sending" if packet[:1] != b"V" else "offered"
+                self.a.files.outgoing.window = guest_files.C.create_string_buffer(24)
+                with self.assertRaises(ValueError):
+                    self.a.files.receive(packet)
+        # Unknown numbers are leftovers, not violations.
+        for tag in b"YNKV":
+            self.a.files.receive(bytes((tag, 77)))
 
-    def test_total_size_limit(self):
-        offer = b"O"+json.dumps(["demo", LIMIT, "a"*64]).encode()
-        for i in range(5):
-            self.b.receive(offer)
-            self.b.accept(False)
-        with self.assertRaises(ValueError):
-            self.b.receive(offer)
+    def test_full_or_failing_disk_declines(self):
+        self.begin("big.bin", BLOCK)
+        self.b.files.store.room = lambda: BLOCK
+        self.b.files.decide(True)
+        self.settle()
+        self.assertEqual((self.a.events[-1][0], self.b.events[-1][0]), ("declined", "full"))
+        self.b.files.store.room = lambda: 1 << 40
+        self.begin("big.bin", 8 * BLOCK)
+        self.b.files.decide(True)
+        self.step()
 
-    def test_bad_digest(self):
-        self.a.offer("demo", b"hello")
-        self.deliver(self.b)
-        self.b.accept(True)
-        self.b.receive(b"Dother")
-        with self.assertRaises(ValueError):
-            self.b.receive(b"E")
-        self.assertFalse(any(k == "download" for k, _ in self.events))
+        class Broken:
+            def write(self, _):
+                raise OSError(28, "No space left on device")
 
-    def test_invalid_or_interrupted(self):
-        for name, size in (("../x", 1), ("x", LIMIT+1), ("x", -1)):
-            with self.assertRaises(ValueError):
-                self.b.receive(b"O"+json.dumps([name,size,hashlib.sha256().hexdigest()]).encode())
-        self.a.offer("file", b"hello")
-        self.deliver(self.b)
-        self.b.accept(True)
-        self.active = False
-        with self.assertRaises(ValueError):
-            self.b.receive(b"Dhello")
-        self.assertFalse(any(k == "download" for k, _ in self.events))
+            def close(self):
+                pass
+
+        self.b.files.incoming.handle.close()
+        self.b.files.incoming.handle = Broken()
+        self.settle()
+        self.assertEqual((self.a.events[-1][0], self.b.events[-1][0]), ("stopped", "failed"))
+        self.assertFalse(self.leftovers())
+
+    def test_source_file_shrinks_or_disappears(self):
+        path = self.begin("shrinks.bin", 8 * BLOCK)
+        self.b.files.decide(True)
+        with path.open("r+b") as f:
+            f.truncate(1000)
+        self.settle()
+        self.assertEqual((self.a.names()[-1], self.b.names()[-1]), ("failed", "stopped"))
+        gone = self.file("gone.bin", 5)
+        self.a.files.add(gone)
+        gone.unlink()
+        self.a.files.pump()
+        self.assertEqual(self.a.events[-1], ("failed", "gone.bin"))
+        self.a.files.add(self.root)
+        self.assertEqual(self.a.names()[-1], "unsuitable")
+
+    def test_names_from_a_phone(self):
+        self.assertEqual(safe_name("Zdjęcie 🌲.HEIC"), "Zdjęcie 🌲.HEIC")
+        self.assertEqual(safe_name("Zrzut 14:30?.png"), "Zrzut 14_30_.png")
+        self.assertEqual(safe_name("../../etc/passwd"), "_.._etc_passwd")
+        for bad in ("..", "CON", "...", "\x00", "a" * 500):
+            with self.subTest(bad):
+                name = safe_name(bad)
+                self.assertNotIn("/", name)
+                self.assertTrue(name.strip(". "))

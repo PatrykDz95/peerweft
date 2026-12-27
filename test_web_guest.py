@@ -1,79 +1,328 @@
-"""One-use guest signaling fixtures, isolated from real profiles."""
+"""One scan, one phone, one approval. A second aiortc plays the browser."""
+import asyncio
 import base64
+import contextlib
+import hashlib
+import os
+import re
+import socket
+import sys
+import tempfile
+import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-from web_guest import Guest, pack
+import direct
+import web_guest
+from guest_files import Store
+from node import Node
+from web_guest import LABEL, GuestLink, Listener, comparison, local_addresses
+from wire import core
 
-SDP = ("v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
-       "a=fingerprint:sha-256 " + ":".join(["AB"] * 32) + "\r\n")
+
+class Code:
+    """What a phone reads from the QR code. web/scan.js does the same."""
+
+    def __init__(self, text):
+        fields = re.fullmatch(r"2\.((?:[0-9a-f]{8}){1,3})\.(\d{1,5})\.([A-Za-z0-9]{6})\."
+                              r"([A-Za-z0-9]{24})\.([\w-]{43})\.([\w-]{22})", text, re.ASCII)
+        hosts, port, self.user, self.password, digest, self.secret = fields.groups()
+        self.hosts = [socket.inet_ntoa(bytes.fromhex(hosts[i:i + 8])) for i in range(0, len(hosts), 8)]
+        self.port = int(port)
+        self.digest = base64.urlsafe_b64decode(digest + "=").hex(":").upper()
+
+    def answer(self):
+        lines = ["v=0", "o=- 0 0 IN IP4 0.0.0.0", "s=-", "t=0 0", "a=ice-lite", "a=group:BUNDLE 0",
+                 "m=application 9 UDP/DTLS/SCTP webrtc-datachannel", "c=IN IP4 0.0.0.0", "a=mid:0",
+                 "a=ice-ufrag:" + self.user, "a=ice-pwd:" + self.password,
+                 "a=fingerprint:sha-256 " + self.digest, "a=setup:passive", "a=sctp-port:5000",
+                 "a=max-message-size:65536"]
+        lines += [f"a=candidate:{i} 1 udp {2130706431 - i} {h} {self.port} typ host"
+                  for i, h in enumerate(self.hosts, 1)]
+        return "\r\n".join([*lines, "a=end-of-candidates", ""])
 
 
-class OneTime(unittest.TestCase):
-    def setUp(self):
-        self.pc = Guest()
-        self.key = base64.urlsafe_b64decode(self.pc.fragment().split(".")[1] + "=")
-        self.fields = ["offer", self.pc.expires, "", SDP]
-        self.offer = pack(self.key, self.fields)
+class Phone:
+    def __init__(self, code, **changes):
+        rtc = direct.library()
+        self.code = Code(code)
+        vars(self.code).update(changes)
+        self.rtc, self.got = rtc, asyncio.Queue()
+        self.pc = rtc.RTCPeerConnection(rtc.RTCConfiguration(iceServers=[]))
+        self.closed = asyncio.Event()
 
-    def test_one_round_only(self):
-        with self.assertRaises(ValueError):
-            self.pc.answer(SDP)
-        self.assertEqual(self.pc.approve(self.offer, confirmed=lambda code: True), SDP)
-        with self.assertRaises(ValueError):
-            self.pc.approve(self.offer, confirmed=lambda code: True)
-        self.pc.answer(SDP)
-        with self.assertRaises(ValueError):
-            self.pc.answer(SDP)
-        with self.assertRaises(ValueError):
-            self.pc.fragment()
+    async def connect(self, label=LABEL, first=None, **options):
+        self.channel = self.pc.createDataChannel(label, **options)
+        self.channel.on("message", self.got.put_nowait)
+        self.channel.on("close", self.closed.set)
 
-    def test_wrong_role_session_target_or_signature(self):
-        altered = self.offer[:-2] + ("A" if self.offer[-2] != "A" else "B") + self.offer[-1]
-        bad = ["x" * 32769, altered, pack(bytes(32), self.fields)]
-        for i, value in [(0, "answer"), (1, self.pc.expires + 1), (2, "wrong"),
-                         (3, SDP + "a=candidate:invalid\r\n"), (3, SDP + "m=audio 9\r\n"),
-                         (3, SDP.replace("sha-256", "sha-1"))]:
-            fields = self.fields.copy()
-            fields[i] = value
-            bad.append(pack(self.key, fields))
-        for token in bad:
-            with self.assertRaises(ValueError):
-                self.pc.approve(token, confirmed=lambda code: True)
-        self.assertEqual(self.pc.approve(self.offer, confirmed=lambda code: True), SDP)
+        @self.channel.on("open")
+        def opened():
+            self.channel.send(self.frame(first or self.code.secret.encode()))
 
-    def test_comparison_rejected_and_expired(self):
-        with self.assertRaises(ValueError):
-            self.pc.approve(self.offer, confirmed=lambda code: False)
-        with self.assertRaises(ValueError):
-            self.pc.approve(self.offer, confirmed=lambda code: True)
-        self.setUp()
+        await self.pc.setLocalDescription(await self.pc.createOffer())
+        self.own = re.search("a=fingerprint:sha-256 (.*)\r", self.pc.localDescription.sdp).group(1)
+        await self.pc.setRemoteDescription(self.rtc.RTCSessionDescription(self.code.answer(), "answer"))
 
-        def late(code):
-            self.assertRegex(code, r"^[A-F0-9]{4}( [A-F0-9]{4}){3}$")
-            self.pc.deadline = 0
-            return True
+    @staticmethod
+    def frame(data, kind=3):
+        header = web_guest.C.create_string_buffer(8)
+        assert core.pw_frame(kind, len(data), header, 8)
+        return header.raw + data
 
-        with self.assertRaises(ValueError):
-            self.pc.approve(self.offer, confirmed=late)
+    async def text(self):
+        data = await asyncio.wait_for(self.got.get(), 5)
+        assert data[3] == 3
+        return data[8:].decode()
 
-    def test_approval_requires_comparison(self):
-        with self.assertRaises(ValueError):
-            self.pc.approve(self.offer, confirmed=True)
 
-    def test_declined(self):
-        with self.assertRaises(ValueError):
-            self.pc.approve(self.offer, confirmed=lambda code: False)
-        with self.assertRaises(ValueError):
-            self.pc.approve(self.offer, confirmed=lambda code: True)
+class OneScan(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        if direct.unavailable():
+            self.skipTest("install requirements-ice-small.txt")
+        self.enterContext(patch.dict(os.environ, PW_LOOP="1"))
+        self.enterContext(patch("aioice.ice.get_host_addresses", return_value=["127.0.0.1"]))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.node = Node(root, "PC", host="127.0.0.1", discover=False)
+        self.addCleanup(self.node.close)
+        self.events, self.on = asyncio.Queue(), True
+        self.link = GuestLink(core, lambda *e: self.events.put_nowait(e), lambda: self.on,
+                              Store(self.node), ["127.0.0.1"])
+        self.task = asyncio.ensure_future(self.link.run(direct.library()))
+        self.phones = []
+        self.code = await self.event("code")
 
-    def test_expired_after_approval(self):
-        self.pc.approve(self.offer, confirmed=lambda code: True)
-        with patch("web_guest.time.monotonic", return_value=self.pc.deadline):
-            with self.assertRaises(ValueError):
-                self.pc.answer(SDP)
+    async def asyncTearDown(self):
+        self.on = False
+        for phone in self.phones:
+            await phone.pc.close()
+        await asyncio.wait_for(self.task, 8)
+        self.assertEqual(self.link.phase(), "closed")
+        self.assertFalse(list(self.node.path.glob("guest-*.part")))
 
-    def test_expired_before_approval(self):
-        with patch("web_guest.time.time", return_value=self.pc.expires):
-            with self.assertRaises(ValueError):
-                self.pc.approve(self.offer, confirmed=lambda code: True)
+    async def event(self, kind, skip=("progress",)):
+        while True:
+            get = asyncio.ensure_future(self.events.get())
+            await asyncio.wait({get, self.task}, timeout=5, return_when=asyncio.FIRST_COMPLETED)
+            if not get.done():
+                get.cancel()
+                self.fail(f"No event {kind}; the link ended with {self.link.failure}")
+            name, value = get.result()
+            if name not in skip or name == kind:
+                self.assertEqual(name, kind)
+                return value
+
+    def phone(self, **changes):
+        self.phones.append(Phone(self.code, **changes))
+        return self.phones[-1]
+
+    async def ended(self, failure=None, seconds=5):
+        await asyncio.wait_for(asyncio.shield(self.task), seconds)
+        self.assertEqual(self.link.failure, failure)
+
+    async def live(self):
+        phone = self.phone()
+        await phone.connect()
+        shown = await self.event("compare")
+        self.assertEqual(shown, comparison(phone.own))
+        self.assertRegex(shown, r"^[0-9A-F]{4}( [0-9A-F]{4}){3}$")
+        self.link.outbox.put(("approve", True))
+        self.assertEqual(await phone.text(), "ready")
+        await self.event("connected")
+        return phone
+
+    async def test_scan_approve_and_talk(self):
+        self.assertEqual(self.link.phase(), "waiting")
+        phone = await self.live()
+        self.assertEqual(self.link.phase(), "live")
+        self.assertNotIn("guest", repr(self.node.peers))
+        phone.channel.send(phone.frame("Zażółć 📱".encode()))
+        self.assertEqual(await self.event("chat"), "Zażółć 📱")
+        self.link.outbox.put(("chat", "z komputera"))
+        self.assertEqual(await phone.text(), "z komputera")
+
+    async def test_file_reaches_the_inbox_after_approval(self):
+        phone = await self.live()
+        data = os.urandom(300000)
+        phone.channel.send(phone.frame(b'O\x01["IMG_1.HEIC",300000]', 4))
+        self.assertEqual(await self.event("file"), ("IMG_1.HEIC", 300000))
+        self.link.outbox.put(("decide", True))
+        reply = await asyncio.wait_for(phone.got.get(), 5)
+        self.assertEqual(reply[8:], b"Y\x01")
+        for at in (*range(0, 262144, 16384), *range(262144, 300000, 16384)):
+            end = min(at + 16384, 262144 if at < 262144 else 300000)
+            phone.channel.send(phone.frame(b"D\x01" + data[at:end], 4))
+        phone.channel.send(phone.frame(b"E\x01" + hashlib.sha256(data).digest(), 4))
+        self.assertEqual(await self.event("saved"), "IMG_1.HEIC")
+        self.assertEqual((self.node.inbox / "IMG_1.HEIC").read_bytes(), data)
+
+    async def test_nothing_works_before_approval(self):
+        for early in (Phone.frame(b"hello"), Phone.frame(b'O\x01["x",1]', 4)):
+            with self.subTest(early[3]):
+                phone = self.phone()
+                await phone.connect()
+                await self.event("compare")
+                phone.channel.send(early)
+                await self.ended("protocol")
+                self.assertTrue(self.events.empty())
+                await self.again()
+
+    async def again(self):
+        """A new code after the previous one was used up."""
+        self.link = GuestLink(core, lambda *e: self.events.put_nowait(e), lambda: self.on,
+                              Store(self.node), ["127.0.0.1"])
+        self.task = asyncio.ensure_future(self.link.run(direct.library()))
+        self.code = await self.event("code")
+
+    async def test_declined(self):
+        phone = self.phone()
+        await phone.connect()
+        await self.event("compare")
+        self.link.outbox.put(("approve", False))
+        self.assertEqual(await phone.text(), "declined")
+        await self.ended("declined")
+        await asyncio.wait_for(phone.closed.wait(), 5)
+
+    async def test_wrong_secret_inside_the_channel(self):
+        for first in (b"wrong", Code(self.code).secret[:-1].encode() + b"!"):
+            phone = self.phone()
+            await phone.connect(first=first)
+            await self.ended("protocol")
+            self.assertTrue(self.events.empty())
+            await self.again()
+
+    async def test_wrong_credentials_get_no_reply(self):
+        """Not even an error, so the port reveals nothing and cannot be used against others."""
+        for changes in (dict(user="AAAAAA"), dict(password="A" * 24)):
+            phone = self.phone(**changes)
+            with patch.object(web_guest.Listener, "check", autospec=True,
+                              side_effect=web_guest.Listener.check) as check:
+                await phone.connect()
+                await asyncio.sleep(1)
+                self.assertGreater(check.call_count, 1)
+            self.assertNotEqual(phone.pc.connectionState, "connected")
+            self.assertFalse(self.link.listener.proved)
+        self.assertEqual(self.link.phase(), "waiting")
+        # The right phone is not affected.
+        await self.live()
+
+    async def test_impostor_computer(self):
+        """The phone accepts only the certificate from the QR code."""
+        phone = self.phone(digest=":".join(["AB"] * 32))
+        with patch.object(web_guest, "HANDSHAKE", 1):
+            await phone.connect()
+            await self.ended("silent")
+        self.assertNotEqual(phone.pc.connectionState, "connected")
+        self.assertTrue(self.events.empty())
+
+    async def test_only_the_first_phone(self):
+        first = await self.live()
+        second = self.phone()
+        await second.connect()
+        await asyncio.sleep(1)
+        self.assertNotEqual(second.pc.connectionState, "connected")
+        first.channel.send(first.frame(b"still here"))
+        self.assertEqual(await self.event("chat"), "still here")
+
+    async def test_unknown_senders_and_garbage(self):
+        port = Code(self.code).port
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.bind(("127.0.0.1", 0))
+            s.setblocking(False)
+            for data in (b"\x00", b"\x00\x01" + bytes(18), b"\x16\xfe\xfd" + bytes(60), b"\x80" * 50,
+                         b"x" * 3000, os.urandom(500)):
+                s.sendto(data, ("127.0.0.1", port))
+            await asyncio.sleep(.3)
+            with self.assertRaises(BlockingIOError):
+                s.recv(100)
+        await self.live()
+
+    async def test_expiry_before_and_after_the_scan(self):
+        clock = time.monotonic_ns
+        with patch.object(web_guest.time, "monotonic_ns", lambda: clock() + 121 * 10**9):
+            await self.ended()
+        await self.again()
+        phone = self.phone()
+        await phone.connect()
+        await self.event("compare")
+        with patch.object(web_guest.time, "monotonic_ns", lambda: clock() + 31 * 10**9):
+            self.link.outbox.put(("approve", True))
+            await self.ended()
+        self.assertTrue(self.events.empty())
+
+    async def test_pause_ends_everything(self):
+        phone = await self.live()
+        self.on = False
+        await self.ended()
+        await asyncio.wait_for(phone.closed.wait(), 5)
+
+    async def test_phone_that_disappears_or_does_nothing(self):
+        await self.live()
+        with patch.object(web_guest, "SILENCE", .1):
+            await self.ended("silent")
+        await self.again()
+        await self.live()
+        with patch.object(web_guest, "IDLE", .1):
+            await self.ended("idle")
+
+    async def test_phone_leaves(self):
+        phone = await self.live()
+        await phone.pc.close()
+        await self.ended()
+
+    async def test_unexpected_channels(self):
+        for label, options in (("other", {}), (LABEL, dict(ordered=False)), (LABEL, dict(maxRetransmits=1))):
+            with self.subTest(label, **options):
+                phone = self.phone()
+                await phone.connect(label, **options)
+                await self.ended()
+                self.assertTrue(self.events.empty())
+                await self.again()
+
+    async def test_flood_and_bad_frames(self):
+        for frames in ([Phone.frame(b"x")] * 40, [b"PW\x01\x03" + bytes(4)], [Phone.frame(b"\xff\xfe")],
+                       [Phone.frame(b"{}", 1)], ["text"], [Phone.frame(b"Z\x01", 4)]):
+            with self.subTest(frames[0]):
+                phone = await self.live()
+                for f in frames:
+                    phone.channel.send(f)
+                await self.ended("protocol")
+                while not self.events.empty():
+                    self.assertEqual(self.events.get_nowait()[0], "chat")
+                await self.again()
+
+    async def test_code_is_small_and_changes(self):
+        first = Code(self.code)
+        self.assertLess(len(self.code), 150)
+        self.on = False
+        await self.ended()
+        self.on = True
+        await self.again()
+        second = Code(self.code)
+        for name in ("user", "password", "secret", "digest"):
+            self.assertNotEqual(getattr(first, name), getattr(second, name))
+
+    async def test_two_addresses_share_a_port(self):
+        listener = Listener()
+        hosts = ["127.0.0.1", "127.0.0.2"] if sys.platform == "linux" else ["127.0.0.1"]
+        port = await listener.open(hosts)
+        self.assertEqual({t.get_extra_info("sockname") for t in listener.transports},
+                         {(h, port) for h in hosts})
+        await listener.close()
+        with self.assertRaises(ConnectionError):
+            await listener._recv()
+        with self.assertRaises(ConnectionError):
+            await listener._send(b"x")
+
+
+class Addresses(unittest.TestCase):
+    def test_default_route_first_and_loopback_only_in_tests(self):
+        with patch("web_guest.addresses", return_value=["10.0.0.5", "127.0.0.1", "192.168.1.7"]):
+            with patch("web_guest.socket.socket") as s, patch.dict(os.environ):
+                os.environ.pop("PW_LOOP", None)
+                s.return_value.__enter__.return_value.getsockname.return_value = ("192.168.1.7", 1)
+                self.assertEqual(local_addresses(), ["192.168.1.7", "10.0.0.5"])
+                s.return_value.__enter__.return_value.connect.side_effect = OSError
+                with contextlib.suppress(OSError):
+                    self.assertEqual(local_addresses(), ["10.0.0.5", "192.168.1.7"])

@@ -1,222 +1,359 @@
-"""One-use guest signaling only. Never insert a browser into Node.peers."""
+"""One-scan link to a browser. Never insert a browser into Node.peers.
+
+The QR code gives the phone everything it needs to connect at once, so nothing
+has to travel back. See web/PROTOCOL.md for the format and the trust boundary.
+"""
+
 import asyncio
-import ctypes
-import queue
 import base64
-import hashlib
+import collections
+import contextlib
+import ctypes as C
 import hmac
-import json
-import re
+import os
+import queue
 import secrets
+import socket
+import string
 import time
 
+from guest_files import PART, Files
+from node import addresses
 
-def encode(data):
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
-
-
-HEADER = encode(b'{"alg":"HS256","typ":"peerweft-guest-v1"}')
-
-
-def pack(key, fields):
-    body = json.dumps(fields, separators=(",", ":"), ensure_ascii=True).encode()
-    message = HEADER + "." + encode(body)
-    return message + "." + encode(hmac.digest(key, message.encode(), "sha256"))
-
-
-def description(sdp, offer):
-    if (not isinstance(sdp, str) or not 1 <= len(sdp) <= 16384
-            or not re.fullmatch(r"(?:[a-z]=[ -~]*\r\n)+", sdp)):
-        raise ValueError("Invalid description")
-    lines = sdp.splitlines()
-    media = [line for line in lines if line.startswith("m=")]
-    fingerprints = [line for line in lines if line.startswith("a=fingerprint:sha-256 ")]
-    if (len(media) != 1 or not re.fullmatch(
-            r"m=application [0-9]{1,5} UDP/DTLS/SCTP webrtc-datachannel", media[0])
-            or len(fingerprints) != 1 or not re.fullmatch(
-                r"a=fingerprint:sha-256 (?:[0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2}", fingerprints[0])
-            or (offer and any(line.lower().startswith(("a=candidate", "a=end-of-candidates"))
-                              for line in lines))):
-        raise ValueError("Invalid guest session")
-    return sdp
+LABEL = "peerweft-guest-v2"
+SCAN = 120
+IDLE = 900
+# Browsers repeat connectivity checks every few seconds. RFC 7675 allows 30.
+SILENCE = 30
+# A phone that began but did not finish, for example because its page was reloaded.
+HANDSHAKE = 10
+STATE, BEGIN, _, READY, CONSUMED, CONFIRMED, CANCEL = range(7)
+PHASES = ("idle", "opening", "waiting", "deciding", "live", "closed")
 
 
-def comparison(token):
-    raw = hashlib.sha256(token.encode("ascii")).hexdigest()[:16].upper()
-    return " ".join(raw[i:i+4] for i in range(0, 16, 4))
+def local_addresses():
+    """Addresses a phone could reach, the one with the default route first."""
+    found = [ip for ip in addresses() if not ip.startswith("127.") or os.getenv("PW_LOOP")]
+    with contextlib.suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        # Selects a route. Sends nothing, and the address is reserved for examples.
+        s.connect(("192.0.2.1", 9))
+        preferred = s.getsockname()[0]
+        found.sort(key=lambda ip: ip != preferred)
+    return found
 
 
-class Guest:
-    """One owner on the signaling loop. No network activity before approval."""
+def text_id(n):
+    """ICE credentials may use only letters, digits, + and /."""
+    return "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(n))
+
+
+class Listener:
+    """Answer the connectivity checks of one phone. Never send a check.
+
+    Nothing leaves this computer for an address that has not proved the QR code.
+    Invalid packets get no reply. aiortc's DTLS transport uses this object in
+    place of a complete ICE transport.
+    """
+
+    role, state = "controlled", "completed"
+
     def __init__(self):
-        self._key = secrets.token_bytes(32)
-        self.expires = int(time.time()) + 120
-        self.deadline = time.monotonic() + 120
-        self._offer = None
+        self.user, self.password = text_id(6), text_id(24)
+        self.transports = []
+        self.proved = collections.OrderedDict()
+        self.phone = self.peer = self.started = None
+        self.inbox = asyncio.Queue(1024)
+        self.seen = time.monotonic()
+        self.closed = False
 
-    def close(self):
-        self._key = self._offer = None
+    async def open(self, hosts):
+        """Use one port on every address, so that the QR code stays small."""
+        for _ in range(20):
+            port = 0
+            try:
+                for host in hosts:
+                    transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+                        lambda: Endpoint(self), local_addr=(host, port))
+                    self.transports.append(transport)
+                    port = transport.get_extra_info("sockname")[1]
+                return port
+            except OSError:
+                if not port:
+                    raise
+                for transport in self.transports:
+                    transport.close()
+                self.transports.clear()
+        raise OSError("No common port")
 
-    def _active(self):
-        if not self._key or time.time() >= self.expires or time.monotonic() >= self.deadline:
-            self.close()
-            raise ValueError("Invitation closed")
+    def received(self, transport, data, address):
+        if self.closed or not 0 < len(data) <= 2048:
+            return
+        path = transport, address
+        if data[0] < 4:
+            self.check(path, data)
+        elif 20 <= data[0] <= 63:
+            user = self.proved.get(path)
+            # The first phone that starts DTLS keeps the code for itself.
+            if user is None or self.phone not in (None, user) or self.inbox.full():
+                return
+            self.phone = user
+            self.peer = self.peer or path
+            self.started = self.started or time.monotonic()
+            self.inbox.put_nowait(data)
 
-    def fragment(self):
-        self._active()
-        return f"{self.expires}.{encode(self._key)}"
+    def check(self, path, data):
+        from aioice import stun
 
-    def approve(self, token, *, confirmed):
-        self._active()
-        if not callable(confirmed):
-            self.close()
-            raise ValueError("Declined")
-        if (self._offer or not isinstance(token, str) or len(token) > 32768
-                or not re.fullmatch(r"[\w-]+\.[\w-]+\.[\w-]+", token, re.ASCII)):
-            raise ValueError("Invalid invitation")
-        header, payload, signature = token.split(".")
-        mac = hmac.digest(self._key, f"{header}.{payload}".encode(), "sha256")
-        if header != HEADER or not hmac.compare_digest(signature, encode(mac)):
-            raise ValueError("Invalid signature")
         try:
-            fields = json.loads(base64.urlsafe_b64decode(payload + "==="))
-            if (not isinstance(fields, list) or len(fields) != 4
-                    or fields[:3] != ["offer", self.expires, ""] or type(fields[1]) is not int
-                    or pack(self._key, fields) != token):
-                raise ValueError
-            sdp = description(fields[3], True)
-        except (ValueError, RecursionError):
-            raise ValueError("Invalid offer") from None
-        # A modal prompt can outlive the invitation or be dismissed by pause.
-        accepted = confirmed(comparison(token))
-        self._active()
-        if accepted is not True:
-            self.close()
-            raise ValueError("Declined")
-        self._offer = encode(hashlib.sha256(token.encode()).digest())
-        return sdp
+            request = stun.parse_message(data)
+            local, _, remote = request.attributes["USERNAME"].partition(":")
+            if (request.message_method != stun.Method.BINDING
+                    or request.message_class != stun.Class.REQUEST
+                    or local != self.user or not 4 <= len(remote) <= 256
+                    or not request.check_message_integrity(self.password.encode())
+                    or self.phone not in (None, remote)):
+                return
+        except (ValueError, KeyError, UnicodeError):
+            return
+        self.proved[path] = remote
+        self.proved.move_to_end(path)
+        while len(self.proved) > 32:
+            self.proved.popitem(last=False)
+        self.seen = time.monotonic()
+        if "USE-CANDIDATE" in request.attributes or path == self.peer:
+            self.peer = path
+        reply = stun.Message(message_method=stun.Method.BINDING, message_class=stun.Class.RESPONSE,
+                             transaction_id=request.transaction_id)
+        reply.attributes["XOR-MAPPED-ADDRESS"] = path[1]
+        reply.add_message_integrity(self.password.encode())
+        reply.add_fingerprint()
+        path[0].sendto(bytes(reply), path[1])
 
-    def answer(self, sdp):
-        self._active()
-        if not self._offer:
-            raise ValueError("Missing approval")
-        try:
-            result = pack(self._key, ["answer", self.expires, self._offer, description(sdp, False)])
-            if len(result) > 32768:
-                raise ValueError("Answer too large")
-            return result
-        finally:
-            self.close()
+    async def _recv(self):
+        data = await self.inbox.get()
+        if data is None:
+            raise ConnectionError
+        return data
+
+    async def _send(self, data):
+        if self.closed or not self.peer:
+            raise ConnectionError
+        self.peer[0].sendto(data, self.peer[1])
+
+    async def close(self):
+        """Let queued packets leave. See Direct._persist for the Windows reason."""
+        end = time.monotonic() + 1
+        while time.monotonic() < end and any(
+                t.get_write_buffer_size() or getattr(t, "_write_fut", None) for t in self.transports):
+            await asyncio.sleep(.005)
+        self.closed = True
+        while self.inbox.full():
+            self.inbox.get_nowait()
+        self.inbox.put_nowait(None)
+        for transport in self.transports:
+            transport.close()
 
 
-class BrowserLink:
-    """Single guest data channel. No access to Node or desktop RPC dispatch."""
-    def __init__(self, guest, engine, emit):
-        self.guest, self.engine, self.emit = guest, engine, emit
-        self.channel = None
-        self.live = False
-        self.until = None
-        self.outbox = queue.Queue(maxsize=16)
+class Endpoint(asyncio.DatagramProtocol):
+    def __init__(self, listener):
+        self.listener = listener
 
-    def packet(self, text):
-        kind = 4 if isinstance(text, bytes) else 3
-        data = text if kind == 4 else text.encode("utf-8")
-        header = ctypes.create_string_buffer(8)
+    def connection_made(self, transport):
+        self.transport = transport
+
+    def datagram_received(self, data, address):
+        self.listener.received(self.transport, data, address)
+
+
+def comparison(fingerprint):
+    """The start of the phone's certificate digest, as both screens show it."""
+    text = fingerprint.replace(":", "").upper()[:16]
+    return " ".join(text[i:i + 4] for i in range(0, 16, 4))
+
+
+class GuestLink:
+    """One QR code and at most one browser session on a private event loop.
+
+    `emit(kind, value)` reports to the interface and `active()` ends everything
+    when it turns false. Commands arrive through `outbox` from any thread.
+    """
+
+    def __init__(self, engine, emit, active, store, hosts):
+        self.engine, self.emit, self.active = engine, emit, active
+        self.store, self.hosts = store, hosts[:3]
+        self.record = C.create_string_buffer(18)
+        self.ticket = 0
+        self.secret = base64.urlsafe_b64encode(secrets.token_bytes(16)).rstrip(b"=").decode()
+        self.outbox = queue.Queue(maxsize=256)
+        self.channel = self.failure = self.listener = None
+
+    def step(self, op, value=0):
+        return self.engine.pw_trial(self.record, len(self.record), op,
+                                    time.monotonic_ns() // 1000000, value)
+
+    def phase(self):
+        return PHASES[self.step(STATE)]
+
+    def cancel(self):
+        self.step(CANCEL)
+
+    def frame(self, kind, data):
+        header = C.create_string_buffer(8)
         if not self.engine.pw_frame(kind, len(data), header, 8):
-            raise ValueError
+            raise ValueError("Invalid frame size")
         return header.raw + data
 
-    async def run(self, rtc, offer, active):
-        from guest_files import Files
+    def say(self, text):
+        self.channel.send(self.frame(3, text.encode()))
 
-        files = Files(lambda raw: self.channel.send(self.packet(raw)), self.emit, active)
-        pc = rtc.RTCPeerConnection(rtc.RTCConfiguration(iceServers=[]))
-        closed = asyncio.Event()
-        recent = []
-        window, count = time.monotonic(), 0
+    async def run(self, rtc):
+        from aiortc.rtcdtlstransport import (
+            RTCCertificate,
+            RTCDtlsFingerprint,
+            RTCDtlsParameters,
+            RTCDtlsTransport,
+            certificate_digest,
+        )
+        from aiortc.rtcsctptransport import RTCSctpCapabilities, RTCSctpTransport
 
-        @pc.on("connectionstatechange")
-        def changed():
-            if pc.connectionState in ("failed", "closed"):
-                closed.set()
+        class Dtls(RTCDtlsTransport):
+            phone = None
 
-        @pc.on("datachannel")
-        def incoming(ch):
-            if (self.channel or ch.label != "peerweft-guest-v1" or not ch.ordered
-                    or ch.maxRetransmits is not None or ch.maxPacketLifeTime is not None):
-                closed.set()
+            def _validate_peer_identity(self, _):
+                # Nobody knows this certificate in advance. The secret proves the
+                # QR code inside the channel, and a person compares the digest.
+                certificate = self._ssl.get_peer_certificate(as_cryptography=True)
+                self.phone = certificate_digest(certificate, "sha-256")
+
+        self.ticket = self.step(BEGIN, SCAN)
+        listener = self.listener = Listener()
+        certificate = RTCCertificate.generateCertificate()
+        dtls = Dtls(listener, [certificate])
+        dtls._set_role("server")
+        sctp = RTCSctpTransport(dtls)
+        ended = asyncio.Event()
+        self.files = Files(lambda data: self.channel.send(self.frame(4, data)),
+                           self.emit, self.store, self.engine)
+        sctp.on("datachannel", lambda channel: self.incoming(channel, ended, dtls))
+
+        async def connect():
+            await dtls.start(RTCDtlsParameters([RTCDtlsFingerprint("sha-256", "")]))
+            if dtls.state != "connected":
+                ended.set()
                 return
-            self.channel = ch
-            ch.on("close", closed.set)
+            await sctp.start(RTCSctpCapabilities(65536), 5000)
 
-            @ch.on("message")
-            def message(data):
-                nonlocal window, count
-                now = time.monotonic()
-                if now - window >= 1:
-                    window, count = now, 0
-                count += 1
-                recent[:] = [t for t in recent if t > now - 1]
-                if (closed.is_set() or not active() or count > 2048
-                        or (self.until is not None and now >= self.until)
-                        or not isinstance(data, bytes) or not 9 <= len(data) <= 16393 or data[3] not in (3, 4)
-                        or self.engine.pw_size(data[:8], 8) != len(data)-8):
-                    closed.set()
-                    return
-                if data[3] == 4:
-                    try:
-                        if not self.live:
-                            raise ValueError
-                        files.receive(data[8:])
-                    except (ValueError, RecursionError, OSError):
-                        closed.set()
-                    return
-                if len(recent) >= 20:
-                    closed.set()
-                    return
-                recent.append(now)
-                try:
-                    text = data[8:].decode()
-                except UnicodeError:
-                    closed.set()
-                    return
-                if self.live:
-                    self.emit("chat", text)
-                elif text == "ping" and now < self.guest.deadline and time.time() < self.guest.expires:
-                    ch.send(self.packet("pong"))
-                    self.until = now + 900
-                    self.live = True
-                    self.emit("connected", "")
-                else:
-                    closed.set()
-
+        work = None
         try:
-            async with asyncio.timeout(12):
-                await pc.setRemoteDescription(rtc.RTCSessionDescription(offer, "offer"))
-                await pc.setLocalDescription(await pc.createAnswer())
-                if not active():
-                    return
-                self.emit("answer", self.guest.answer(pc.localDescription.sdp))
-            while active() and not closed.is_set():
-                if not self.live:
-                    if time.monotonic() >= self.guest.deadline or time.time() >= self.guest.expires:
-                        break
-                elif time.monotonic() >= self.until:
+            port = await listener.open(self.hosts)
+            digest, = [f.value for f in certificate.getFingerprints() if f.algorithm == "sha-256"]
+            self.step(READY, self.ticket)
+            self.emit("code", ".".join((
+                "2", "".join(socket.inet_aton(ip).hex() for ip in self.hosts), str(port),
+                listener.user, listener.password,
+                base64.urlsafe_b64encode(bytes.fromhex(digest.replace(":", ""))).rstrip(b"=").decode(),
+                self.secret)))
+            work = asyncio.ensure_future(connect())
+            while self.active() and not ended.is_set():
+                phase = self.phase()
+                now = time.monotonic()
+                if phase == "closed":
                     break
-                elif self.channel.bufferedAmount < 65536:
-                    try:
-                        item = self.outbox.get_nowait()
-                        if isinstance(item, str):
-                            self.channel.send(self.packet(item))
-                        elif item[0] == "offer":
-                            files.offer(*item[1:])
-                        elif item[0] == "accept":
-                            files.accept(item[1])
-                        elif item[0] == "saved":
-                            files.saved()
-                    except queue.Empty:
-                        pass
-                await asyncio.sleep(.04)
+                if phase == "waiting" and listener.started and now - listener.started > HANDSHAKE:
+                    self.failure = "silent"
+                    break
+                if phase == "live":
+                    if now - listener.seen > SILENCE or now - self.used > IDLE:
+                        self.failure = "silent" if now - listener.seen > SILENCE else "idle"
+                        break
+                await self.commands()
+                await asyncio.sleep(.03)
         finally:
-            self.guest.close()
-            await pc.close()
+            live = self.phase() == "live"
+            self.cancel()
+            self.files.close()
+            if work:
+                work.cancel()
+            with contextlib.suppress(ConnectionError, TimeoutError):
+                async with asyncio.timeout(3):
+                    # A refusal must arrive before the farewell.
+                    while self.channel and not live and self.channel.bufferedAmount:
+                        await asyncio.sleep(.01)
+                    await sctp.stop()
+                    await dtls.stop()
+            await listener.close()
+
+    def incoming(self, channel, ended, dtls):
+        if (self.channel or channel.label != LABEL or not channel.ordered
+                or channel.maxRetransmits is not None or channel.maxPacketLifeTime is not None):
+            ended.set()
+            return
+        self.channel = channel
+        self.used = time.monotonic()
+        self.recent = collections.deque(maxlen=20)
+        channel.on("close", ended.set)
+
+        @channel.on("message")
+        def message(data):
+            if ended.is_set() or not self.active():
+                return
+            try:
+                self.received(data, dtls)
+            except (ValueError, OSError, RecursionError, ConnectionError):
+                self.failure = self.failure or "protocol"
+                ended.set()
+
+    def received(self, data, dtls):
+        if (not isinstance(data, bytes) or not 9 <= len(data) <= 10 + PART or data[3] not in (3, 4)
+                or self.engine.pw_size(data[:8], 8) != len(data) - 8):
+            raise ValueError("Invalid frame")
+        phase, payload = self.phase(), data[8:]
+        if phase == "waiting":
+            if data[3] != 3 or not hmac.compare_digest(payload, self.secret.encode()):
+                raise ValueError("Wrong secret")
+            if not self.step(CONSUMED, self.ticket):
+                raise ValueError("Too late")
+            self.emit("compare", comparison(dtls.phone))
+            return
+        if phase != "live":
+            raise ValueError("Not approved")
+        self.used = time.monotonic()
+        if data[3] == 4:
+            self.files.receive(payload)
+            return
+        if len(self.recent) == 20 and self.used - self.recent[0] < 1:
+            raise ValueError("Too many messages")
+        self.recent.append(self.used)
+        self.emit("chat", payload.decode())
+
+    async def commands(self):
+        phase = self.phase()
+        if phase not in ("deciding", "live"):
+            return
+        while True:
+            try:
+                kind, value = self.outbox.get_nowait()
+            except queue.Empty:
+                break
+            self.used = time.monotonic()
+            if kind == "approve" and phase == "deciding":
+                if not value:
+                    self.failure = "declined"
+                    self.say("declined")
+                    self.cancel()
+                elif self.step(CONFIRMED, self.ticket):
+                    self.say("ready")
+                    self.emit("connected", "")
+                return
+            if phase != "live":
+                continue
+            if kind == "chat":
+                self.say(value)
+            elif kind == "file":
+                self.files.add(value)
+            elif kind == "decide":
+                self.files.decide(value)
+            elif kind == "stop":
+                self.files.stop()
+        if phase == "live":
+            self.files.pump()
