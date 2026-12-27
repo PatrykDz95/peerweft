@@ -12,11 +12,13 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 STUN = "198.51.100.1:3478"
@@ -331,6 +333,54 @@ def disappears():
         a("stop")
 
 
+def sleeps():
+    """B sleeps in the middle of a file and wakes up. The next exchange finishes the file.
+
+    A frozen process keeps its sockets and sends nothing, like a laptop with a
+    closed lid. Unlike a lost computer it later finds out by itself.
+    """
+    with computers(STUN) as (a, b, root):
+        exchange(a, b)
+        finish(a, b)
+        path = root / "sleep.bin"
+        path.write_bytes(os.urandom(32 << 20))
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+
+        def saved():
+            return sum(p.stat().st_size for p in (root / "B").glob("*.part"))
+
+        with ThreadPoolExecutor(1) as pool:
+            push = pool.submit(a.ask, "push", str(path))
+            end = time.monotonic() + 30
+            while saved() < 8 << 20:
+                check(time.monotonic() < end and not push.done(), "the transfer did not start")
+                time.sleep(.01)
+            b.process.send_signal(signal.SIGSTOP)
+            started = time.monotonic()
+            try:
+                check("error" in push.result(60), "a sleeping computer confirmed the file")
+                state, = finish(a)
+                check(state[0] == "disconnected" and not state[2], state)
+                print(f"    noticed after {time.monotonic() - started:.0f} s")
+            finally:
+                b.process.send_signal(signal.SIGCONT)
+        started = time.monotonic()
+        while (state := b("status"))[0] != "disconnected":
+            check(time.monotonic() - started < 45, f"loss not noticed after waking up: {state}")
+            time.sleep(.2)
+        done = saved()
+        check(not b("inbox") and 8 << 20 <= done < 32 << 20, "unexpected files after waking up")
+        print(f"    awake for {time.monotonic() - started:.0f} s, {done >> 20} of 32 MiB kept")
+        for side in (a, b):
+            check("error" in side.ask("ping"), "unexpected fallback")
+        exchange(a, b)
+        for state in finish(a, b):
+            check(state[0] == "authenticated", state)
+        a("push", str(path))
+        check(b("inbox") == {path.name: digest}, "the file differs after waking up")
+        check(not saved(), "an unfinished file remained")
+
+
 def symmetric():
     """Unpredictable ports on both routers. Reported as no route, never relayed."""
     with computers(STUN, symmetric=("ra", "rb")) as (a, b, _):
@@ -394,6 +444,7 @@ def main(argv=None):
                       ("STUN on answerer only", lambda: no_mapping("b")),
                       (f"STUN, answer after {delay} s", lambda: with_stun(delay)),
                       ("the other computer disappears", disappears),
+                      ("the other computer sleeps during a file", sleeps),
                       ("symmetric translation", symmetric),
                       ("UDP blocked", udp_blocked)):
         started = time.monotonic()
