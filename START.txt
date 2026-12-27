@@ -82,8 +82,9 @@ Connecting a phone (experiment)
 Phone and computer must be in the same Wi-Fi that you trust. Nothing has to be
 installed on the phone. This needs the same optional packages as above.
 
-1. Click “Połącz telefon”, read the note and choose “Pokaż kod QR”. If there are
-   several addresses, pick the one of the Wi-Fi that the phone uses.
+1. Click “Połącz telefon” and select the address on the phone's Wi-Fi.
+   For a local page, read the warning and check the box only if you trust
+   this network. Click “Pokaż kod QR”. Each new code needs fresh consent.
 2. Scan the code with the phone camera, open the page and tap “Połącz z
    komputerem”. The code works once and for 2 minutes.
 3. Compare the four groups on both screens. Click “Kody są zgodne” only if they

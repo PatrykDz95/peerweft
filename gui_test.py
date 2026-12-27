@@ -217,12 +217,21 @@ def guest_trial(w, folder):
         except ValueError:
             continue
         raise AssertionError("Unexpected web origin")
+    hosted = GuestDialog(w, "https://web.example.org/")
+    assert hosted.consent.isHidden() and hosted.start_button.isEnabled()
+    hosted.deleteLater()
     codes, draw = [], guest_dialog.qr
 
     def shown():
         """Start and return the address inside the QR code on the screen."""
         codes.clear()
+        assert not d.consent.isChecked() and not d.start_button.isEnabled()
+        d.begin()
+        assert not d.page and not d.link
+        d.consent.click()
+        assert d.start_button.isEnabled()
         d.start_button.click()
+        assert not d.consent.isChecked()
         wait(lambda: codes and d.pages.currentIndex() == 1)
         assert not d.image.pixmap().isNull() and codes[0].partition("#")[0] in d.status.text()
         assert codes[0].partition("#")[2] not in d.status.text() + d.scanning.text()
@@ -306,7 +315,7 @@ def guest_trial(w, folder):
         phone.close()
         d.close()
         w.phone_dialog()
-        assert d.start_button.isEnabled()
+        assert not d.start_button.isEnabled()
 
         # An expired code.
         clock = time.monotonic
@@ -315,6 +324,7 @@ def guest_trial(w, folder):
                 patch("web_guest.time.monotonic_ns", lambda: int((clock() + 121) * 1e9)):
             wait(lambda: d.pages.currentIndex() == 0)
         assert d.status.text() == "Kod wygasł."
+        assert not d.consent.isChecked() and not d.start_button.isEnabled()
         d.close()
         wait(lambda: not d.worker.is_alive())
 

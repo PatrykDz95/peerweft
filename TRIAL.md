@@ -38,7 +38,7 @@ This is steps W3 and W4 of [ROADMAP.md](ROADMAP.md). Start with an iPhone and a 
 
 | Check | Action | Expected result |
 | --- | --- | --- |
-| First scan | Click “Połącz telefon” → “Pokaż kod QR”. Scan with the camera app and tap “Połącz z komputerem”. | The page opens without installing anything. Both screens show the same four groups. Record any firewall or local network prompt. |
+| First scan | Click “Połącz telefon”. For a local page, verify that “Pokaż kod QR” stays disabled until you check the trust box. Click it to show the code. Scan with the camera app and tap “Połącz z komputerem”. | The page opens without installing anything. Both screens show the same four groups. Record any firewall or local network prompt. |
 | Decline | Click “Kody są różne”. | The phone says that the computer refused. The old code no longer works. |
 | Photos | Approve a new session. Choose three photos at once on the phone and “Odbieraj wszystkie” on the computer. | All three open from “Odebrane”. Note whether an iPhone sends HEIC or JPEG. |
 | Large file | Send a video of at least 500 MB from the phone. | It arrives complete. Record the time. |

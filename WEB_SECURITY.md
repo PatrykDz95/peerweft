@@ -9,7 +9,10 @@ No deployment, DNS change or public release in this milestone.
 The first gate below required a dedicated HTTPS domain before the feature could
 be used at all. The [one-scan guest](web/PROTOCOL.md) adds a second way: the
 computer serves the page itself over HTTP in the local network, after an explicit
-consent for each session. What that means:
+consent for each code. The trust checkbox starts unchecked and changing the
+selected address resets it. Without consent the desktop cannot start the
+local guest listener. This does not authenticate the page. A person able to
+modify network traffic can still replace the browser app.
 
 | Threat | Local page over HTTP | Dedicated HTTPS origin |
 | --- | --- | --- |

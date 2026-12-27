@@ -17,6 +17,15 @@ Base [395b027](https://github.com/PatrykDz95/peerweft/commit/395b027) in PR #2.
 1. In web/app.js prevent delayed startup and WebRTC callbacks from reopening a closed session.
 2. Release screen wake locks on exit and renew on foreground return only during a live session. Keep verified downloads after Stop.
 3. Exercise delayed startup, foreground return, stop and page exit in web/loopback.py. Run Node, WASM desktop and Qt checks. Keep hardware results separate.
+4. Require a fresh trusted-network acknowledgement for every local HTTP code in guest_dialog.py. Test direct invocation, retries, expiry and the hosted exception in gui_test.py. Update START.txt and TRIAL.md.
+
+**Handoff for PR #2.** Steps 1–4 implemented. See the [browser run for 5f97130](https://github.com/PatrykDz95/peerweft/actions/runs/52144812434). Its visibility and wake lock transitions are simulated. The subsequent consent change affects Qt and documentation only. Local checks on Linux:
+
+- `PW_LOOP=1 PW_WASM=1 python -m unittest` passed 180 tests before the checkbox change. `node --test web/*.test.mjs` passed 18 tests.
+- After the checkbox change, `PW_LOOP=1 PW_WASM=1 python gui_test.py` printed GUI OK. The same environment passed 11 tests in `python -m unittest test_web_build test_guest_page`. `git diff --check` passed.
+- The local Chromium launcher lacks its executable. Use browser CI for real WebRTC. The Blood CLI is absent locally. The portable workflow runs build.sh including Blood checks. No Blood source or generated output changed in these two follow-ups.
+
+**Next action:** check [PR #2 checks](https://github.com/PatrykDz95/peerweft/pull/2/checks) at its latest head. Resolve the owner's choice of HTTP with consent versus hosted HTTPS and replacement of manual pairing before merging. Then run [the phone trial](TRIAL.md#phone-browser) with disposable files on Windows and iPhone. No phone or public deployment has been tested. Keep N7 separate.
 
 ### One-scan guest · plan of 2026-12-27
 

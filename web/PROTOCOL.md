@@ -102,8 +102,10 @@ messages per second are accepted. A sender that ignores the SCTP window is cut o
 1. Install the base and optional packages from [NETWORK.md](../NETWORK.md) and start
    the desktop. Phone and computer must be in the same trusted Wi-Fi. Guest networks
    often separate devices from each other.
-2. Choose "Połącz telefon", then "Pokaż kod QR". With several addresses pick the one
-   of that Wi-Fi. Allow access through the system firewall if asked.
+2. Choose "Połącz telefon". Pick the address on that Wi-Fi. For local HTTP,
+   acknowledge the risk only on a trusted network, then choose "Pokaż kod QR".
+   Changing the address or generating another code requires fresh consent.
+   A configured HTTPS origin skips the HTTP prompt.
 3. Scan with the camera, tap "Połącz z komputerem", compare the codes and approve.
 4. Send photos from the phone and a file to it. Save received files before leaving.
    Keep the tab in front and the screen on.

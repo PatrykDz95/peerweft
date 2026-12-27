@@ -11,6 +11,7 @@ import qrcode
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QImage, QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -139,6 +140,11 @@ class GuestDialog(QDialog):
         intro.addWidget(self.address_note)
         intro.addWidget(self.address)
         intro.addStretch()
+        self.consent = QCheckBox("Ufam tej sieci i zgadzam się na stronę bez szyfrowania.")
+        self.consent.setVisible(not self.url)
+        self.consent.toggled.connect(self.update_start)
+        self.address.currentIndexChanged.connect(lambda _: self.consent.setChecked(False))
+        intro.addWidget(self.consent)
         self.start_button = button("Pokaż kod QR", self.begin, True)
         self.line(intro, self.start_button, button("Anuluj", self.close))
 
@@ -226,11 +232,21 @@ class GuestDialog(QDialog):
         self.address_note.setVisible(several)
         self.pages.setCurrentIndex(0)
         ready = self.address.count() and not self.node.paused
-        self.start_button.setEnabled(bool(ready))
+        self.consent.setChecked(False)
+        self.update_start()
         self.status.setText("" if ready else "Wznów sieć, aby połączyć telefon." if self.node.paused
                             else "Ten komputer nie ma połączenia z siecią lokalną.")
 
+    def update_start(self):
+        allowed = bool(self.url) or self.consent.isChecked()
+        self.start_button.setEnabled(allowed and self.address.currentIndex() >= 0
+                                     and not self.node.paused and not self.link)
+
     def begin(self):
+        self.update_start()
+        if not self.start_button.isEnabled() or self.pages.currentIndex() != 0:
+            return
+        self.consent.setChecked(False)
         self.stop()
         host = self.address.currentText()
         # A page from elsewhere may try every address. This computer's own page
