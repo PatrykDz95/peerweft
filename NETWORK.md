@@ -10,7 +10,7 @@ A reachable TCP service is required. Peerweft does not provision servers, open r
 
 ## Direct connection without a server (experiment)
 
-Two paired computers can connect to each other through their routers by exchanging two short texts. This needs a few optional packages (about 1 MB). After installing `requirements.txt` run `python -m pip install --no-deps --only-binary=:all: -r requirements-ice-small.txt`.
+Two paired computers can connect to each other through their routers by exchanging two short texts. This needs a few optional packages (about 1 MB). After installing `requirements.txt` run `python -m pip install --no-deps --only-binary=:all: -r requirements-ice-small.txt`. [Connecting a phone](web/PROTOCOL.md) uses the same packages.
 
 1. On both computers select the other one and open **Dostęp i kopie → Połączenie bezpośrednie**.
 2. On A click **Utwórz ofertę**, then save it as a file or copy it as text. Send it to B through a private channel.

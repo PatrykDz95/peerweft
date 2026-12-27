@@ -2,7 +2,17 @@ name: Browser interoperability
 on:
   push:
     branches: [main]
-    paths: ["web/**", "test_web_build.py", "web_guest.py", "guest_files.py", "test_guest_files.py", "test_web_guest.py", "peerweft.wasm", "wasmcore.py", ".github/workflows/browser.yml"]
+    paths:
+      - "web/**"
+      - "*guest*.py"
+      - "test_web_build.py"
+      - "stage_desktop.py"
+      - "node.py"
+      - "wire.py"
+      - "wasmcore.py"
+      - "peerweft.wasm"
+      - "requirements*.txt"
+      - ".github/workflows/browser.yml"
   pull_request:
   workflow_dispatch:
 permissions:
@@ -26,11 +36,11 @@ jobs:
         with:
           node-version: "24"
       - run: node --test web/*.test.mjs
-      - run: python -m unittest test_web_guest test_web_build
       - run: python web/build.py > build-checksums.txt
       - run: cd build/web && sha256sum --check ../../build-checksums.txt
-      - run: python -m pip install -r requirements-ice.txt wasmtime==51.0.0 playwright==1.66.1
+      - run: python -m pip install -r requirements.txt -r requirements-ice.txt playwright==1.66.1
+      - run: python -m unittest test_web_guest test_guest_files test_guest_page test_web_build
+        env:
+          PW_LOOP: "1"
       - run: python -m playwright install --with-deps ${{ matrix.engine }}
       - run: python web/loopback.py ${{ matrix.engine }}
-        env:
-          PW_SAME_HOST: "1"

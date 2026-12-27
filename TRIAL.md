@@ -32,6 +32,23 @@ A failure with a mobile operator is a valid result. Record the time to connect, 
 
 Before stopping the attempt, open “Podgląd raportu” in the direct dialog. The preview stays local. Use “Kopiuj raport” only if you want to replace the clipboard. The timer includes manual exchange time and stops on the first authenticated ping or failure. File sizes describe the last completed transfer in each direction. Verify checksums separately. A source build shows “source”, so record its commit manually. Starting a new attempt or restoring ordinary paths clears the previous report.
 
+## Phone browser
+
+This is steps W3 and W4 of [ROADMAP.md](ROADMAP.md). Start with an iPhone and a Windows computer, then Android. Both need the same trusted Wi-Fi. The computer needs the [optional packages](NETWORK.md). Read the [limits](web/PROTOCOL.md) first and use disposable photos.
+
+| Check | Action | Expected result |
+| --- | --- | --- |
+| First scan | Click “Połącz telefon” → “Pokaż kod QR”. Scan with the camera app and tap “Połącz z komputerem”. | The page opens without installing anything. Both screens show the same four groups. Record any firewall or local network prompt. |
+| Decline | Click “Kody są różne”. | The phone says that the computer refused. The old code no longer works. |
+| Photos | Approve a new session. Choose three photos at once on the phone and “Odbieraj wszystkie” on the computer. | All three open from “Odebrane”. Note whether an iPhone sends HEIC or JPEG. |
+| Large file | Send a video of at least 500 MB from the phone. | It arrives complete. Record the time. |
+| To the phone | Drop a photo and a PDF on the window. | The phone shows a preview of the photo. Saving works for both. Record where they end up. |
+| Lock screen | Lock the phone for 20 seconds, then unlock it. | The computer says that the phone does not answer, then the session continues. |
+| Long lock | Lock it for 3 minutes. | The session ends on both devices. A new code works. |
+| Cancel | Stop a large file on each device in turn, then send another. | No partial file in “Odebrane”. The next file arrives. |
+| Pause | Click “Wstrzymaj” during a session. | The phone is disconnected and the old page cannot return. |
+| Other network | Scan while the phone uses mobile data. | A clear message about Wi-Fi within 20 seconds, or the page does not open. |
+
 ## Result template
 
 Record only OS versions, Peerweft commit, test names, pass/fail/skipped, and a short description of the first unexpected result. Omit IP addresses, device names, pairing codes, keys, profiles, chat logs and screenshots of personal files. Leave hardware results unchecked until actually observed.

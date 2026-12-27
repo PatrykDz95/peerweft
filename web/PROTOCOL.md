@@ -1,82 +1,114 @@
-# Quick Connect v1 · experimental design
+# Quick Connect v2 · experimental design
+
+A phone browser joins one computer for one foreground session. The person scans
+a QR code, taps once and compares one short code. Nothing travels back by hand.
+Version 1 needed a dedicated HTTPS domain and two long texts carried between the
+devices. Version 2 reaches the same networks, because the computer never dialed
+the guest in version 1 either. It replaces version 1 completely.
 
 The guest service is separate from desktop pairing, TLS, stored peers and mesh.
-Only the person at the PC can start a two-minute attempt. A trusted HTTPS
-client receives a fresh 32-byte random secret in the QR URL fragment. Treat
-anyone who sees the QR as holding the invitation. Do not send it over the
-signaling channel. Strip the fragment before rendering, never log it, use no
-third-party scripts, analytics or persistent storage. Do not deploy on an
-origin that hosts untrusted scripts. The page provider is trusted with the
-session. A copied URL or compromised client defeats this trust model.
+A guest gets no device list, history, clipboard, relay, DNS, BLE or path. It can
+exchange messages and offer files. Only the person at the computer can start it.
 
-Use compact JWS (RFC 7515) with a fixed HS256 header and the QR secret.
-Credentials and network descriptions are authenticated, not encrypted.
-Exchange only the signed tokens through a private channel. Never accept a key
-or algorithm supplied by the token. Use Web Crypto and Python hmac.
-Both implementations use unpadded canonical base64url and a bounded ASCII
-JSON array [role, expiration, offerDigest, sdp]. The offer digest is empty in
-offers. In answers it is the base64url SHA-256 of the entire signed offer.
-The expiration is Unix seconds from the QR. Both sides enforce it and the PC
-also enforces a monotonic deadline. Require one application media section
-and a SHA-256 DTLS fingerprint. The browser initiates ICE. Send its initial
-description without candidates. The PC must not dial guest-provided targets.
-The PC gathers host candidates only. Disable public ICE services.
+## The code
 
-Before enabling data, require both users to approve the exchange and verify
-the authenticated DTLS descriptions through WebRTC. Reject stale, substituted,
-oversized or reused replies. One capability is valid for one attempt only.
-Pause, cancel, expiry before authentication and shutdown invalidate the
-attempt and close all streams. Do not reconnect automatically. Guest access
-does not confer desktop trust or access to existing device lists, filesystem
-paths, clipboard, relay, DNS or BLE. Limit the first probe to synthetic bytes.
-No public deployment until the trust boundary and device behavior are reviewed.
+The part after `#` in the QR address, which a browser never sends to a server:
 
-## Foreground guest trial
+    2.<addresses>.<port>.<user>.<password>.<fingerprint>.<secret>
 
-The binary probe is tested separately from the interactive guest channel.
-The latter requires explicit approval before applying each description.
-Before applying the offer the PC displays the first 16 hexadecimal digits
-of the SHA-256 digest of the complete signed offer. Match all four groups
-against the phone. Declining consumes the invitation. This catches mix-ups
-between sessions. It cannot establish trust in compromised page code.
-The browser creates one ordered, reliable `peerweft-guest-v1` data channel.
-Each message carries exactly one Blood frame. Kind 3 is UTF-8 chat, initially
-the reserved ping/pong exchange. Kind 4 is a guest file event. These meanings
-are scoped to this channel. Nothing is passed to the desktop RPC dispatcher.
+| Field | Content |
+| --- | --- |
+| addresses | One to three IPv4 addresses, eight lowercase hex digits each |
+| port | One UDP port, the same on every address |
+| user, password | ICE credentials, 6 and 24 letters or digits, about 142 random bits in the password |
+| fingerprint | SHA-256 of the computer's fresh DTLS certificate, base64url |
+| secret | 128 random bits, base64url |
 
-Only one file may be active at a time. O announces [name, size, SHA-256 hex]
-as UTF-8 JSON. N declines. A grants credit for exactly one D fragment of up to
-16 KiB, respecting the next Blood chunk boundary. After the final A, E asks
-the receiver to verify the complete file. V confirms verified receipt.
-On the PC a new destination is created exclusively after verification.
-On the browser receipt means the bytes are ready for a separate download.
-A simultaneous offer, invalid sequence, digest mismatch or interrupted
-channel ends the session. Cancel by ending the session. No partial resume.
-Each transfer allows 10 MiB plus working copies. A guest session expires
-after 15 minutes online. Both directions share a budget of 20 file offers
-and 50 MiB declared data, including declines. Exceeding it ends the session.
-The PC also bounds input frames and rate-limits incoming traffic.
+Everything is new for each code. The page removes the fragment from the address
+before doing anything else. The computer allows 120 seconds and one phone.
+The state machine is `pw_trial` in [trial.blood](../trial.blood).
 
-## Private setup
+## Connecting
 
-1. From a clean checkout run `python web/build.py`. Serve only the resulting
-   `build/web/` directory on a dedicated trusted HTTPS origin. Use the
-   application/wasm MIME type. Do not serve the repo, desktop profiles or logs.
-   Apply web/_headers as response headers using a compatible host or
-   equivalent server configuration. Confirm the live headers independently. The static host
-   serves the app and is trusted with its code. It does not carry file data.
-2. Install the base and optional desktop dependencies from [NETWORK.md](../NETWORK.md).
-   Set `PEERWEFT_WEB_URL` to the dedicated HTTPS domain root with a trailing slash,
-   then launch the desktop. Without a configured origin the feature stays hidden.
-3. Choose “Połącz telefon”. Scan the QR privately on the same Wi-Fi. Press
-   “Utwórz ofertę”. Pass the copied offer to the PC, copy it there and compare all four groups before approval.
-   Send the copied reply back and press “Zatwierdź i połącz”. Use a separate
-   trusted channel for these texts. Expire after two minutes if not connected.
-4. Send a message and a disposable photo both ways. Download the file before
-   ending the session. Keep the tab visible. If interrupted, start a fresh QR.
-   Test denied saves, duplicate names, sleep, foreground return and cancellation.
-   Record only device class, browser version, build and pass/fail.
+1. The browser creates an ordinary WebRTC offer and keeps it. It writes the
+   computer's answer itself from the code: ICE-lite, DTLS passive, the known
+   fingerprint and the listed addresses. See `answer` in [guest.js](guest.js).
+2. The browser sends connectivity checks. The computer answers only a check with
+   the right user name and message integrity. Everything else gets no reply. The
+   computer never sends a check, contacts no other address and uses no STUN server.
+3. The first phone that starts DTLS keeps the code. Checks from others are ignored.
+   The browser accepts only the certificate from the QR code.
+4. The browser opens one ordered, reliable channel `peerweft-guest-v2` and sends
+   the secret. The computer compares it in constant time. A wrong one ends the attempt.
+5. Both screens show the first 16 hex digits of the phone's certificate digest.
+   The phone shows its own. The computer shows the one that DTLS really used. A
+   difference means that another device used the code. The person approves within
+   30 seconds or declines. Until then every other message ends the attempt.
+6. The computer answers `ready` or `declined`.
 
-No web origin is deployed or preconfigured. No TURN, external STUN, user
-accounts, background transfer, persistent trust or automatic signaling.
+A photograph of the screen is enough to try step 1, so the comparison matters.
+It cannot reveal a changed page, see below.
+
+## Where the page comes from
+
+**From the computer, the default.** [guest_page.py](../guest_page.py) serves seven
+fixed files over plain HTTP on the chosen address and a random port, only while a
+code waits for a phone. The desktop first explains the risk and asks. Someone who
+can change traffic in the same network can replace the page, read the secret and
+take over the session, and the comparison would not show it. Use it on a trusted
+network only. The page refuses a code that names another computer.
+
+**From a dedicated HTTPS origin, optional.** Set `PEERWEFT_WEB_URL` to its root.
+This removes the risk above and trusts the operator of that origin instead. The
+[release gates](../WEB_SECURITY.md) apply. No origin is deployed or configured.
+
+In both cases messages and files travel in DTLS between the browser and the
+computer. Pages over HTTP have no `crypto.subtle`, so digests come from
+[hash.blood](../hash.blood).
+
+## Messages and files
+
+Each channel message is one Blood frame. Kind 3 is UTF-8 text up to 4,096 bytes.
+Kind 4 is a file packet: a tag, the sender's file number and a body. The two
+directions are independent and carry one file each. More files wait in a queue.
+
+| Tag | From | Body |
+| --- | --- | --- |
+| `O` | sender | JSON `[name, size]`. The number changes with each offer. |
+| `Y`, `N` | receiver | Accept, or decline. `N` during a transfer stops it. |
+| `D` | sender | Up to 16 KiB that do not cross a 262,144-byte Blood chunk |
+| `K` | receiver | Bytes that it finished with, as decimal text |
+| `E` | sender | SHA-256 of the whole file, computed while sending |
+| `V` | receiver | The digest matches and the file is stored |
+| `C` | sender | Stop this file |
+
+Transfer rules are `pw_step`, the 512 KiB window is `pw_flow` and digests are
+`pw_hash`. Both ends use the same Blood code. A packet with an old number is a
+late reply to a cancelled file and is dropped. Any other surprise ends the session.
+
+The computer accepts files up to 4 GiB. It writes to a temporary file, checks
+free space first and moves a verified file into the usual inbox under a new name
+if needed. The browser accepts up to 200 MiB per file and holds 500 MiB until the
+person removes saved files, because it keeps them in memory. "Accept all" lasts
+until the end of the session. There is no partial resume.
+
+A session ends when either side stops it, when the network is paused, after 15
+minutes without messages or files, or after 2 minutes without a sign of the phone.
+Without checks for 30 seconds the computer stops sending (RFC 7675). Up to 20
+messages per second are accepted. A sender that ignores the SCTP window is cut off.
+
+## Try it
+
+1. Install the base and optional packages from [NETWORK.md](../NETWORK.md) and start
+   the desktop. Phone and computer must be in the same trusted Wi-Fi. Guest networks
+   often separate devices from each other.
+2. Choose "Połącz telefon", then "Pokaż kod QR". With several addresses pick the one
+   of that Wi-Fi. Allow access through the system firewall if asked.
+3. Scan with the camera, tap "Połącz z komputerem", compare the codes and approve.
+4. Send photos from the phone and a file to it. Save received files before leaving.
+   Keep the tab in front and the screen on.
+
+Physical phones have not been tested yet. Follow the phone section of
+[TRIAL.md](../TRIAL.md) and record only device class, browser version, build and result.
+No TURN, external STUN, accounts, background transfer or persistent trust.
 This experiment does not authorize public hosting or claim an audited protocol.

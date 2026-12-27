@@ -17,10 +17,10 @@ Starting revision [0bb9871](https://github.com/PatrykDz95/peerweft/commit/0bb987
 Order of work, each with tests before the next step:
 
 1. [x] SHA-256 in Blood (`hash.blood`), because browsers hide `crypto.subtle` from pages served over HTTP. Published vectors and comparison with hashlib and Node.
-2. [ ] `web_guest.py`: a UDP responder without outgoing checks, DTLS with the phone's fingerprint recorded, a secret proved inside the encrypted channel, approval after comparing codes. Lifecycle in Blood (`pw_trial`). Tests: wrong credentials, wrong secret, second phone, replayed code, expiry, decline, pause, lost phone.
-3. [ ] `guest_page.py`: static files from an allowlist on the chosen local address, only while a code is shown. Tests: other paths and methods, idle clients, shutdown.
-4. [ ] `web/`: connect from the QR data, one tap, one code, several photos at once.
-5. [ ] `guest_dialog.py`: consent for the unencrypted page, address choice, approval, files into the usual inbox.
+2. [x] `web_guest.py`: a UDP responder without outgoing checks, DTLS with the phone's fingerprint recorded, a secret proved inside the encrypted channel, approval after comparing codes. Lifecycle in Blood (`pw_trial`). Tests: wrong credentials, wrong secret, second phone, replayed code, expiry, decline, pause, lost phone.
+3. [x] `guest_page.py`: static files from an allowlist on the chosen local address, only while a code is shown. Tests: other paths and methods, idle clients, shutdown.
+4. [x] `web/`: connect from the QR data, one tap, one code, several photos at once.
+5. [x] `guest_dialog.py`: consent for the unencrypted page, address choice, approval, files into the usual inbox.
 6. [ ] Browser matrix in CI against the real page server and the real Qt dialog. Update WEB_SECURITY.md and web/PROTOCOL.md.
 
 ### Implementation order
