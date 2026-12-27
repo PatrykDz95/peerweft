@@ -31,6 +31,7 @@ from wire import (
     identity,
     recv,
     send,
+    still_open,
 )
 
 SERVICE = "_peerweft._tcp.local."
@@ -669,6 +670,7 @@ class Node(Discovery):
                         raise ValueError("Plik uległ zmianie")
                     flow.accepted(len(data))
                     send(s, 4, data)
+                    still_open(s)
                     pos += count
                     self.jobs[job] = ("↑ " + path.name, pos, size, k)
                 recv(s, 4, "receipt")

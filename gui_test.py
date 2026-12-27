@@ -214,6 +214,8 @@ with tempfile.TemporaryDirectory() as d:
             w.network_settings()
         assert w.key() == peers[0].uid
         direct_trial(w, peers[2], path)
+        # The file above appears in the inbox a moment before its job ends.
+        wait(lambda: not w.n.jobs)
         w.map.snapshot()
         assert w.map.timer.interval() == 100
         w.n.jobs["test"] = ("↑ a", 1, 2, peers[0].uid)

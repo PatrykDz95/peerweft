@@ -60,6 +60,23 @@ def send(s, k, data):
     s.sendall(h.raw + data)
 
 
+def still_open(s):
+    """Fail early if the receiver left while this side only sends.
+
+    Nothing may arrive at that point. A blocked writer does not learn of a
+    closed connection by itself on Windows, so senders ask between chunks.
+    """
+    timeout = s.gettimeout()
+    s.settimeout(0)
+    try:
+        s.recv(1)
+    except (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError):
+        return
+    finally:
+        s.settimeout(timeout)
+    raise EOFError("Połączenie zamknięte")
+
+
 def recv(s, phase, operation=None):
     h = read(s, 8)
     n = core.pw_size(h, 8)

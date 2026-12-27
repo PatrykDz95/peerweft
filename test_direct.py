@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -133,6 +134,41 @@ class Transport(Loopback):
         self.assertLessEqual(sum(map(len, stream.inbox)), 512 * 1024)
         # Window plus the two operating system socket buffers.
         self.assertLess(sent[0], 4 << 20)
+
+    def test_loss_releases_a_blocked_writer(self):
+        """Without help from the operating system, as on Windows."""
+        # The hard close at the end would wake the writer on Linux and macOS.
+        self.enterContext(patch.object(direct, "DRAIN", 30))
+        a, b, left, right = self.accepted()
+        progress = [0]
+
+        def produce():
+            left.settimeout(20)
+            while True:
+                left.sendall(b"z" * 65536)
+                progress[0] += 1
+                left.setblocking(False)
+                try:
+                    if left.recv(1) == b"":
+                        return left.close()
+                except BlockingIOError:
+                    left.settimeout(20)
+
+        worker = threading.Thread(target=produce)
+        worker.start()
+        wait(lambda: progress[0] > 4)
+        # Blocked: nobody reads on the other side.
+        while True:
+            before = progress[0]
+            time.sleep(.5)
+            if progress[0] == before:
+                break
+        right.close()
+        b.close()
+        worker.join(5)
+        self.assertFalse(worker.is_alive())
+        a.thread.join(5)
+        self.assertFalse(a.thread.is_alive())
 
     def test_abrupt_loss_reaches_both_sockets(self):
         a, b, left, right = self.accepted()
@@ -432,6 +468,8 @@ class Traffic(Loopback):
         self.assertEqual((self.b.inbox / path.name).read_bytes(), path.read_bytes())
 
     def test_break_and_resume(self):
+        # The sender must notice the loss by itself. See the blocked writer test.
+        self.enterContext(patch.object(direct, "DRAIN", 30))
         self.link()
         path = self.file("resume.bin", 6 << 20)
         errors = []
@@ -447,6 +485,9 @@ class Traffic(Loopback):
         wait(lambda: any(pos > 1 << 20 for _, pos, _, _ in list(self.b.jobs.values())))
         self.b.direct.transports[self.a.uid].close()
         worker.join(15)
+        if worker.is_alive():
+            stack = traceback.format_stack(sys._current_frames()[worker.ident])
+            self.fail("The sender hangs:\n" + "".join(stack))
         self.assertEqual(len(errors), 1)
         wait(lambda: self.both("disconnected"))
         for n in (self.a, self.b):

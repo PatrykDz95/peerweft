@@ -20,6 +20,8 @@ import socket
 import ssl
 import sys
 import threading
+import time
+import weakref
 from collections import deque
 from importlib import metadata
 
@@ -36,6 +38,8 @@ RESTART = 4.0
 # Home routers may forget an idle UDP mapping after 30 seconds. Until the answer
 # arrives, only the offering side's own packets keep its mapped port open.
 KEEPALIVE = 10.0
+# After a loss, time for the application to notice before its socket is closed.
+DRAIN = 3.0
 
 
 @functools.cache
@@ -94,7 +98,7 @@ class Stream:
         self.channel, self.pipe = channel, pipe
         self.record = C.create_string_buffer(24)
         self.inbox = deque()
-        self.ended = False
+        self.ended = self.aborted = False
         self.open, self.credit, self.arrived = (asyncio.Event() for _ in range(3))
         if channel.readyState == "open":
             self.open.set()
@@ -109,7 +113,10 @@ class Stream:
         return core.pw_flow(self.record, len(self.record), op, n)
 
     def abort(self):
-        self.task.cancel()
+        # A second cancellation would cut the drain short.
+        if not self.aborted:
+            self.aborted = True
+            self.task.cancel()
 
     def finish(self, _):
         self.pipe.close()
@@ -174,13 +181,27 @@ class Stream:
             back.cancel()
             # The loop must stop watching the socket before its number is reused.
             await asyncio.gather(out, back, return_exceptions=True)
+            await self.drain()
+
+    async def drain(self):
+        """Release an application thread that waits for space to write.
+
+        Windows does not wake it when the other end of the pair closes. So signal
+        the end, make space until the application closes its side, then close.
+        """
+        with contextlib.suppress(OSError):
+            async with asyncio.timeout(DRAIN):
+                self.pipe.shutdown(socket.SHUT_WR)
+                while await asyncio.get_running_loop().sock_recv(self.pipe, 65536):
+                    pass
 
 
 class Direct:
     """Negotiator and TrialTransport over one peer connection.
 
     `accept(self, sock)` runs for each incoming request. `changed(self, state)`
-    runs with "connected" at most once and "closed" once. Both use worker threads.
+    runs with "connected" at most once and "closed" once, as soon as the transport
+    stops working. All use worker threads.
     """
 
     def __init__(self, accept=lambda _, sock: sock.close(), changed=lambda *_: None, stun=None):
@@ -196,6 +217,7 @@ class Direct:
         # None without STUN. Otherwise whether the server revealed an address.
         self.mapped = None
         self.closed = threading.Event()
+        self.noticed = False
         self.registered = threading.Event()
         self.streams = set()
         self.limit = STREAMS
@@ -222,7 +244,12 @@ class Direct:
             self.loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
             self.loop.run_until_complete(self.loop.shutdown_asyncgens())
             self.loop.close()
-            self.changed(self, "closed")
+            self._notice()
+
+    def _notice(self):
+        if not self.noticed:
+            self.noticed = True
+            threading.Thread(target=self.changed, args=(self, "closed"), daemon=True).start()
 
     async def _main(self):
         rtc = library()
@@ -243,11 +270,16 @@ class Direct:
         try:
             await self.stop.wait()
         finally:
+            self.closed.set()
+            self._notice()
+            streams = [stream.task for stream in self.streams]
             for stream in list(self.streams):
                 stream.abort()
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(5):
                     await self.pc.close()
+            if streams:
+                await asyncio.wait(streams, timeout=DRAIN + 1)
 
     def _call(self, make, timeout):
         """Run a coroutine on the private loop from a blocking caller."""
@@ -433,6 +465,7 @@ class Links:
     def __init__(self, node):
         self.node = node
         self.transports, self.stages, self.outcomes, self.paths = {}, {}, {}, {}
+        self.running = weakref.WeakSet()
         self.config = node.path / "direct.json"
         self.stun = None
         with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -450,6 +483,7 @@ class Links:
 
     def _start(self, key, stage, exchange):
         transport = Direct(self._accept, lambda t, state: self._changed(key, t, state), self.stun)
+        self.running.add(transport)
         text = exchange(transport)
         with self.node.lock:
             if transport.closed.is_set():
@@ -485,9 +519,10 @@ class Links:
 
     def close(self):
         """Wait briefly for the private threads. Call without the node lock."""
-        for transport in list(self.transports.values()):
+        end = time.monotonic() + 3
+        for transport in list(self.running):
             transport.close()
-            transport.thread.join(2)
+            transport.thread.join(max(0, end - time.monotonic()))
 
     def unmapped(self, key):
         """True if the chosen STUN server gave this attempt no public address."""
