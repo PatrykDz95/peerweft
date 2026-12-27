@@ -71,6 +71,13 @@ class Phone:
         assert core.pw_frame(kind, len(data), header, 8) or len(data) > 65536
         return header.raw + data
 
+    async def close(self):
+        # On Windows asyncio never reports the end of a socket that was closed
+        # with queued packets, and this stand-in for a browser waits for it.
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(3):
+                await self.pc.close()
+
     async def text(self):
         data = await asyncio.wait_for(self.got.get(), 5)
         assert data[3] == 3
@@ -96,7 +103,7 @@ class OneScan(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         self.on = False
         for phone in self.phones:
-            await phone.pc.close()
+            await phone.close()
         await asyncio.wait_for(self.task, 8)
         self.assertEqual(self.link.phase(), "closed")
         self.assertFalse(list(self.node.path.glob("guest-*.part")))
@@ -279,7 +286,7 @@ class OneScan(unittest.IsolatedAsyncioTestCase):
 
     async def test_phone_leaves(self):
         phone = await self.live()
-        await phone.pc.close()
+        await phone.close()
         await self.ended()
 
     async def test_unexpected_channels(self):

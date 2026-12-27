@@ -192,7 +192,7 @@ class Browser:
         self.loop.call_soon_threadsafe(self.phone.channel.send, self.phone.frame(data, kind))
 
     def close(self):
-        self.do(self.phone.pc.close())
+        self.do(self.phone.close())
         self.loop.call_soon_threadsafe(self.loop.stop)
 
 
