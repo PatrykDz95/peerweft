@@ -8,7 +8,7 @@
 
 Planning baseline [f58263d](https://github.com/PatrykDz95/peerweft/commit/f58263db4a5ed93a3cb6c136f6881655f6b27b7a), 2026-12-27. Guest mode is experimental. Physical device compatibility is unverified. Start at the first unchecked item. Update the checklist and test evidence after each increment.
 
-**First usable result:** on the same Wi-Fi, a Windows user opens “Połącz telefon”, approves one foreground browser session and receives a photo from an iPhone. The phone receives a file back. No account, app install, terminal or user-operated VPS. Keep a manual signaling option. Use Polish UI and English repository prose.
+**First usable result:** on the same Wi-Fi, a Windows user opens “Połącz telefon”, approves one foreground browser session and receives a photo from an iPhone. The phone receives a file back. No account, app install, terminal or user-operated VPS. Quick Connect v2 replaces manual phone signaling. Use Polish UI and English repository prose.
 
 ### Phone session lifecycle · 2026-12-27
 
@@ -25,7 +25,9 @@ Base [395b027](https://github.com/PatrykDz95/peerweft/commit/395b027) in PR #2.
 - After the checkbox change, `PW_LOOP=1 PW_WASM=1 python gui_test.py` printed GUI OK. The same environment passed 11 tests in `python -m unittest test_web_build test_guest_page`. `git diff --check` passed.
 - The local Chromium launcher lacks its executable. Use browser CI for real WebRTC. The Blood CLI is absent locally. The portable workflow runs build.sh including Blood checks. No Blood source or generated output changed in these two follow-ups.
 
-**Next action:** check [PR #2 checks](https://github.com/PatrykDz95/peerweft/pull/2/checks) at its latest head. Resolve the owner's choice of HTTP with consent versus hosted HTTPS and replacement of manual pairing before merging. Then run [the phone trial](TRIAL.md#phone-browser) with disposable files on Windows and iPhone. No phone or public deployment has been tested. Keep N7 separate.
+**Merged to main in [a2eaadb](https://github.com/PatrykDz95/peerweft/commit/a2eaadbd8eb2f248b1bbee872f4b67240771aa45).** At c8a7e9d all three [browser engines](https://github.com/PatrykDz95/peerweft/actions/runs/52145033521) passed. [Desktop CI](https://github.com/PatrykDz95/peerweft/actions/runs/52145033447) passed Blood, Windows preview, NAT lab and desktop tests. macOS preview was cancelled. CI does not upload installers.
+
+**Next action:** run [the phone trial](TRIAL.md#phone-browser) with disposable files on Windows and iPhone. Use Python 3.12 and the Windows instructions in README.md. Before launch, install the [optional dependencies](NETWORK.md) using the same virtual environment. Record OS, browser, build and results only. Keep W3, W4 and N7 open.
 
 ### One-scan guest · plan of 2026-12-27
 
@@ -45,7 +47,7 @@ Order of work, each with tests before the next step:
 - Shipped on `feat/one-scan-guest`, [PR #2](https://github.com/PatrykDz95/peerweft/pull/2). [web/PROTOCOL.md](web/PROTOCOL.md) describes the result, [WEB_SECURITY.md](WEB_SECURITY.md) what changed in the threat model.
 - Evidence for `64ae472`: [Chromium 161, Firefox 162 and WebKit 27.2](https://github.com/PatrykDz95/peerweft/actions/runs/52127304806) opened the page over HTTP from a private address, connected with one scan, compared the code and exchanged files of 0 to 41,943,040 bytes both ways with equal bytes. Loopback speed was 5 to 14 MB/s to the computer and 7 to 18 MB/s to the phone. [Windows, macOS, Linux, private previews and the NAT lab](https://github.com/PatrykDz95/peerweft/actions/runs/52127304836) passed.
 - Not checked: any physical phone, Wi-Fi equipment, firewall prompts, a phone that sleeps, IPv6-only networks.
-- Decisions for the owner: whether the page may come from the computer over HTTP, and whether to bring back the manual exchange of version 1. It reached the same networks, because the computer never dialed the guest.
+- Decision at merge: keep the local page with fresh consent on trusted networks and the dedicated HTTPS option. Version 2 replaces manual phone pairing.
 - **Next action:** run the [phone checklist](TRIAL.md#phone-browser) with an iPhone and a Windows computer and record the results. It closes W3 and W4 or gives the first thing to fix.
 
 ### Implementation order
@@ -68,8 +70,8 @@ Run `node --test web/*.test.mjs`, `PW_LOOP=1 PW_WASM=1 python -m unittest` and `
 
 - [W1–W2](https://github.com/PatrykDz95/peerweft/actions/runs/52119239734) passed 108 desktop frame vectors and a binary WebRTC exchange with one-use authentication. The local development container blocked adapter enumeration. On hosted runners the browser initiates checks against same-machine host candidates. No mDNS candidate resolution is needed because the initial browser offer omits candidates.
 - [W3 UI and chat](https://github.com/PatrykDz95/peerweft/actions/runs/52119608710) and [W4 file checks](https://github.com/PatrykDz95/peerweft/actions/runs/52119964230) passed in Chromium 161, Firefox 162 and WebKit 27.2 on Linux. All sent and downloaded 0, 600001 and 10485760 bytes with exact matches. The automation connects the actual page to the Python endpoint. The Qt QR and save dialogs are exercised separately. Local checks passed 145 Python tests with WASM, six Node tests and offscreen Qt.
-- **Next action:** follow the [private setup and physical trial](web/PROTOCOL.md#private-setup). Verify iPhone and Windows on Wi-Fi. Test foreground return, cancellation and repeated saves. Record actual browser and OS versions without secrets. Do not mark W3 or W4 complete based on desktop browser automation alone.
-- No trusted web origin is configured by default. Keep the desktop button hidden without one. Before W5 deployment, review the signaling service, cost and privacy alongside the manual path. Avoid putting a secret in any HTTP request. No persistent trust or background transfer yet.
+- **Next action:** follow the [private setup and physical trial](web/PROTOCOL.md#try-it). Verify iPhone and Windows on Wi-Fi. Test foreground return, cancellation and repeated saves. Record actual browser and OS versions without secrets. Do not mark W3 or W4 complete based on desktop browser automation alone.
+- Historical v1 hosting requirements were superseded by the v2 consent flow above.
 
 ## 0.3 baseline
 
