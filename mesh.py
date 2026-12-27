@@ -10,6 +10,7 @@ import ssl
 import threading
 import time
 from collections import OrderedDict
+from typing import NamedTuple, Protocol
 
 from wire import context, fingerprint, recv, send
 
@@ -55,6 +56,19 @@ def bridge(a, b, allowed):
             return
 
 
+class Route(NamedTuple):
+    hop: str | None
+    ip: str | None
+    stamp: float
+    kind: str
+
+
+class TrialTransport(Protocol):
+    """Single-use session. close must signal shutdown without waiting on Node."""
+    def open_stream(self) -> socket.socket: ...
+    def close(self) -> None: ...
+
+
 class Mesh:
     def __init__(self, node):
         self.node = node
@@ -62,11 +76,48 @@ class Mesh:
         self.workers = set()
         self.idle = {}
         self.routes = {}
+        # Missing means normal routing. None means cancelled, still direct-only.
+        self.trials: dict[str, TrialTransport | None] = {}
         self.requests = OrderedDict()
         self.limit = threading.BoundedSemaphore(6)
 
     def enabled(self, key):
-        return bool(self.node.peers.get(key, {}).get("mesh"))
+        return key not in self.trials and bool(self.node.peers.get(key, {}).get("mesh"))
+
+    def _reset_path(self, key):
+        n = self.node
+        # Invalidate outstanding TCP dials and probes for this peer.
+        n.peers[key] = n.peers[key].copy()
+        n.up.pop(key, None)
+        n.probes.pop(key, None)
+        self.routes.pop(key, None)
+
+    def begin_trial(self, key, transport: TrialTransport):
+        with self.node.lock:
+            if self.node.paused or self.node.closed.is_set():
+                raise ConnectionAbortedError()
+            self._reset_path(key)
+            self.cancel(key)
+            self.trials[key] = transport
+
+    def end_trial(self, key):
+        with self.node.lock:
+            if key in self.trials:
+                self._reset_path(key)
+                self.cancel(key)
+                del self.trials[key]
+
+    def accept_trial(self, key, transport, raw):
+        """Take ownership of an incoming stream from a registered session."""
+        n = self.node
+        with n.lock:
+            gen = n._transition(0)
+            if (not gen or n.closed.is_set() or key not in n.peers
+                    or transport is None or self.trials.get(key) is not transport
+                    or not n.gate.acquire(False)):
+                raw.close()
+                return
+            worker(n.handle, raw, "ice", False, gen, key, transport)
 
     def configure(self, key, *, address="", mesh=False, reverse=False, relay=False):
         target = endpoint(address) if address else None
@@ -83,6 +134,12 @@ class Mesh:
 
     def cancel(self, key=None):
         with self.node.lock:
+            for uid, transport in self.trials.copy().items():
+                if transport is not None and (key is None or uid == key):
+                    self.trials[uid] = None
+                    self.routes.pop(uid, None)
+                    self.node.up.pop(uid, None)
+                    transport.close()
             for uid, sock in self.idle.copy().items():
                 if key is None or uid == key:
                     with contextlib.suppress(OSError):
@@ -94,7 +151,7 @@ class Mesh:
             if n.paused or n.closed.is_set():
                 return
             for key, peer in n.peers.items():
-                if peer.get("reverse") and key not in self.workers:
+                if peer.get("reverse") and key not in self.workers and self.enabled(key):
                     self.workers.add(key)
                     worker(self._standby, key, peer, n._transition(0))
 
@@ -159,7 +216,7 @@ class Mesh:
             addresses.insert(0, near[1:])
         last = None
         for address in dict.fromkeys(tuple(x) for x in addresses if x):
-            if n.paused or n.peers.get(key) is not p:
+            if n.paused or key in self.trials or n.peers.get(key) is not p:
                 raise ConnectionAbortedError()
             try:
                 with socket.create_connection(address, timeout=3) as raw:
@@ -169,6 +226,8 @@ class Mesh:
                         raise ConnectionAbortedError("Niezgodny certyfikat")
                     s.settimeout(100)
                     s.peer_ip = s.getpeername()[0]
+                    if near and address == tuple(near[1:]):
+                        self._remember(key, p, address)
                     return s
                 except Exception:
                     s.close()
@@ -176,6 +235,14 @@ class Mesh:
             except OSError as exc:
                 last = exc
         raise last or ConnectionError()
+
+    def _remember(self, key, peer, address):
+        """Keep a discovered address that the certificate has just confirmed."""
+        n = self.node
+        with n.lock:
+            if n.peers.get(key) is peer and (peer["ip"], peer["port"]) != address:
+                peer["ip"], peer["port"] = address
+                n.save()
 
     def _park(self, key, s, gen):
         n = self.node
@@ -250,7 +317,7 @@ class Mesh:
     def serve(self, key, msg, s, gen):
         n = self.node
         peer = n.peers[key]
-        if not peer.get("mesh") or not n.active(gen):
+        if not self.enabled(key) or not n.active(gen):
             raise ConnectionRefusedError()
         if msg["op"] == "standby":
             return self._park(key, s, gen)
@@ -294,16 +361,45 @@ class Mesh:
     def connect(self, key):
         n = self.node
         gen = n._transition(0)
-        peer = n.peers[key]
+        with n.lock:
+            peer = n.peers[key]
+            trial = key in self.trials
+            transport = self.trials.get(key)
+        if trial:
+            if transport is None:
+                raise ConnectionAbortedError()
+            with contextlib.ExitStack() as stack:
+                try:
+                    raw = stack.enter_context(transport.open_stream())
+                    raw.settimeout(10)
+                    s = stack.enter_context(context(n.path, False, peer["pem"]).wrap_socket(raw))
+                    with n.lock:
+                        if (not n.active(gen) or n.peers.get(key) is not peer
+                                or self.trials.get(key) is not transport
+                                or fingerprint(s.getpeercert(True)) != key):
+                            raise ConnectionAbortedError()
+                        s.settimeout(100)
+                        self.routes[key] = Route(None, None, time.monotonic(), "ice")
+                    yield s
+                except Exception:
+                    with n.lock:
+                        if self.trials.get(key) is transport:
+                            self.routes.pop(key, None)
+                            n.up.pop(key, None)
+                    raise
+            return
         try:
             direct = self.direct(key)
         except OSError:
             self.routes.pop(key, None)
-            if not peer.get("mesh") or not n.active(gen):
+            if not self.enabled(key) or not n.active(gen):
                 raise
         else:
             with direct:
-                self.routes[key] = (None, direct.peer_ip, time.monotonic())
+                with n.lock:
+                    if not n.active(gen) or n.peers.get(key) is not peer:
+                        raise ConnectionAbortedError()
+                    self.routes[key] = Route(None, direct.peer_ip, time.monotonic(), "tcp")
                 yield direct
             return
         msg = dict(op="tunnel", rid=secrets.token_hex(16), target=key, visited=[n.uid])
@@ -319,6 +415,9 @@ class Mesh:
                 with context(n.path, False, peer["pem"]).wrap_socket(local) as s:
                     if fingerprint(s.getpeercert(True)) != key or not allowed():
                         raise ConnectionAbortedError("Niezgodny certyfikat")
-                    self.routes[key] = (hop, None, time.monotonic())
+                    with n.lock:
+                        if not allowed():
+                            raise ConnectionAbortedError()
+                        self.routes[key] = Route(hop, None, time.monotonic(), "relay")
                     s.settimeout(100)
                     yield s

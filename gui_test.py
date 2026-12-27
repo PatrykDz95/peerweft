@@ -8,7 +8,19 @@ import tempfile
 import time
 from pathlib import Path
 
-from desktop import STYLE, QApplication, Window
+from unittest.mock import patch
+
+from desktop import (
+    STYLE,
+    DirectDialog,
+    QApplication,
+    QFileDialog,
+    QInputDialog,
+    Window,
+    pace,
+    progress,
+)
+from direct import unavailable
 from node import Node
 from profiles import selected
 
@@ -22,6 +34,155 @@ def wait(predicate):
     raise RuntimeError("Timeout")
 
 
+def direct_trial(w, peer, folder):
+    """Click through both sides of the exchange in two real windows."""
+    w.select(peer.uid)
+    with patch.object(QInputDialog, "getItem",
+                      return_value=("Połączenie bezpośrednie (eksperyment)", True)):
+        w.options_dialog()
+    a = w.dialogs[peer.uid]
+    assert a.isVisible() and "Brak próby" in a.state.text()
+    if unavailable():
+        assert not a.create.isEnabled() and "NETWORK.md" in a.note.text()
+        a.close()
+        print("Direct trial skipped: optional transport unavailable")
+        return
+
+    class Other:
+        n = peer
+        message = w.message
+
+    b = DirectDialog(w, peer.uid)
+    b.ui, b.k = Other, w.n.uid
+    b.show()
+
+    def save(dialog, name):
+        with patch.object(QFileDialog, "getSaveFileName", return_value=(str(folder / name), "")):
+            dialog.save.click()
+
+    def open_file(dialog, name):
+        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(folder / name), "")):
+            dialog.open.click()
+
+    def status(dialog, code):
+        def check():
+            dialog.refresh()
+            return not dialog.working and dialog.STATES[code] in dialog.state.text()
+        wait(check)
+
+    with patch("aioice.ice.get_host_addresses", return_value=["127.0.0.1"]):
+        # Cancel, then both sides make an offer.
+        a.create.click()
+        assert not a.create.isEnabled()
+        status(a, "waiting")
+        assert "przez STUN" not in a.note.text()
+        with patch.object(w.n.direct, "unmapped", return_value=True):
+            a.refresh()
+            assert "Nie uzyskano użytecznego adresu przez STUN" in a.note.text()
+        a.end.click()
+        assert not a.text and a.create.isVisible()
+        for dialog in (a, b):
+            dialog.create.click()
+            status(dialog, "waiting")
+            assert dialog.save.isVisible() and "Zostało" in dialog.state.text()
+        low, high = sorted((a, b), key=lambda x: x.ui.n.uid)
+        save(low, "oferta")
+        save(low, "oferta.pwinvite")
+        assert "już istnieje" in low.error
+        high.copy.click()
+        low.paste.click()
+        wait(lambda: not low.working)
+        assert "Oba urządzenia" in low.note.text()
+        # The first window can be closed and opened again without losing the offer.
+        low.close()
+        low.show()
+        assert low.text and low.save.isVisible()
+        (folder / "zepsuta.pwinvite").write_text("nie zaproszenie")
+        open_file(high, "zepsuta.pwinvite")
+        wait(lambda: not high.working)
+        assert "nie jest prawidłowe" in high.note.text() and high.text
+        open_file(high, "oferta.pwinvite")
+        status(high, "answered")
+        assert high.save.text() == "Zapisz odpowiedź"
+        save(high, "odpowiedz")
+        assert low.open.text() == "Wczytaj odpowiedź"
+        open_file(low, "odpowiedz.pwinvite")
+        for dialog in (low, high):
+            status(dialog, "authenticated")
+            assert not dialog.text and not dialog.save.isVisible()
+            assert "adres lokalny" in dialog.note.text()
+        assert w.grab() and a.grab().save(str(Path(tempfile.gettempdir()) / "direct.png"))
+        w.refresh()
+        assert "(ICE)" in w.details.text() and "ICE" in w.status(peer.uid)
+        w.chat.setText("Bezpośrednio")
+        w.saybtn.click()
+        wait(lambda: any("Bezpośrednio" in row[2] for row in peer.history()))
+        assert w.n.mesh.routes[peer.uid].kind == "ice"
+        payload = folder / "direct-test.bin"
+        payload.write_bytes(os.urandom(600001))
+        w.files(peer.uid, [payload])
+        received = peer.inbox / payload.name
+        wait(lambda: received.is_file() and not w.n.jobs)
+        assert received.read_bytes() == payload.read_bytes()
+        assert w.n.mesh.routes[peer.uid].kind == "ice"
+        assert a.report.isVisible()
+        with patch("desktop.QMessageBox") as box:
+            box.return_value.clickedButton.return_value = None
+            previous = QApplication.clipboard().text()
+            a.report.click()
+            preview = box.return_value.setText.call_args.args[0]
+            assert "600001 B" in preview and "host / host" in preview
+            assert payload.name not in preview and peer.uid not in preview
+            assert QApplication.clipboard().text() == previous
+        # Loss is visible and never hidden by the working LAN path.
+        b.end.click()
+        status(a, "disconnected")
+        assert a.end.text() == "Przywróć zwykłe połączenie" and a.end.isVisible()
+        w.refresh()
+        assert a.STATES["disconnected"] in w.details.text()
+        a.end.click()
+        status(a, "")
+        assert not a.end.isVisible() and not a.report.isVisible()
+    w.n.ping(peer.uid)
+    assert w.n.mesh.routes[peer.uid].kind == "tcp"
+    # A STUN operator is used only after the user names one and agrees.
+    for value, agree, expected in (("stun.example.org", False, None),
+                                   ("stun.example.org", True, ("stun.example.org", 3478)),
+                                   ("zła nazwa", True, ("stun.example.org", 3478)),
+                                   ("", False, None)):
+        with patch.object(QInputDialog, "getItem",
+                          return_value=("Serwer STUN do połączeń bezpośrednich", True)), \
+                patch.object(QInputDialog, "getText", return_value=(value, True)), \
+                patch.object(w, "ask_local", return_value=agree):
+            w.network_settings()
+        assert w.n.direct.stun == expected
+        a.refresh()
+        assert ("stun.example.org:3478" in a.note.text()) == bool(expected)
+    w.toggle()
+    a.refresh()
+    assert not a.create.isEnabled()
+    w.toggle()
+    b.timer.stop()
+    a.close()
+    b.close()
+
+
+def readout():
+    first = pace(None, 10.0, 0)
+    assert first == (10.0, 0, 0.0)
+    assert pace(first, 10.1, 999) is first
+    second = pace(first, 11.0, 8_250_000)
+    assert second[2] == 8_250_000
+    # A resumed transfer starts over instead of showing a negative speed.
+    assert pace(second, 12.0, 0) == (12.0, 0, 0.0)
+    assert progress("↑ a.bin", 0, 0, 0) == "↑ a.bin   0%"
+    assert progress("↑ a.bin", 10, 10, 5) == "↑ a.bin   100%"
+    assert progress("↑ a.b", 10**6, 9 * 10**6, 8.25e6) == "↑ a.b   11%   8,2 MB/s   ok. 1 s"
+    assert progress("x", 0, 10**7, 5e4) == "x   0%   50 kB/s   ok. 4 min"
+    assert progress("x", 0, 10**10, 10**6) == "x   0%   1,0 MB/s   ok. 2,8 h"
+
+
+readout()
 with tempfile.TemporaryDirectory() as d:
     app = QApplication([])
     app.setStyleSheet(STYLE)
@@ -46,13 +207,23 @@ with tempfile.TemporaryDirectory() as d:
         w.chat.setText("Test połączenia")
         w.saybtn.click()
         wait(lambda: any("Test połączenia" in row[2] for row in peers[0].history()))
+        def replaced(*args):
+            w.n.mesh._reset_path(peers[0].uid)
+            return "Przyjmuj pliki bez pytania", True
+
+        with patch.object(QInputDialog, "getItem", replaced):
+            w.options_dialog()
+        assert w.n.peers[peers[0].uid]["auto"]
+        with patch.object(w.n, "call", side_effect=OSError("offline")):
+            w.chat.setText("Niedoręczona")
+            w.saybtn.click()
+            wait(lambda: w.chat.text() == "Niedoręczona")
+        w.chat.clear()
         f = path / "ORION-R4.stl"
         f.write_bytes(os.urandom(600000))
         w.files(w.key(), [f])
         wait(lambda: (peers[0].inbox / f.name).exists())
         assert (peers[0].inbox / f.name).read_bytes() == f.read_bytes()
-        from unittest.mock import patch
-        from desktop import QInputDialog
         with patch.object(QInputDialog, "getItem", return_value=("Zmień nazwę DNS", True)), \
                 patch.object(QInputDialog, "getText", return_value=("studio", True)):
             w.peer_network(peers[0].uid)
@@ -62,6 +233,15 @@ with tempfile.TemporaryDirectory() as d:
                 patch.object(QInputDialog, "getText", return_value=("studio.peerweft.home.arpa", True)):
             w.network_settings()
         assert w.key() == peers[0].uid
+        direct_trial(w, peers[2], path)
+        # The file above appears in the inbox a moment before its job ends.
+        wait(lambda: not w.n.jobs)
+        w.map.snapshot()
+        assert w.map.timer.interval() == 100
+        w.n.jobs["test"] = ("↑ a", 1, 2, peers[0].uid)
+        w.map.snapshot()
+        assert w.map.timer.interval() == 40
+        del w.n.jobs["test"]
         original = w.n.validity
         w.n.validity = (0, int(time.time()) + 3600)
         w.refresh()

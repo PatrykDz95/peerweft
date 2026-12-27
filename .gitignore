@@ -16,6 +16,7 @@ build/
 *.pem
 *.db
 *.part
+*.pwinvite
 
 # Local configuration and Peerweft profile
 .env

@@ -5,7 +5,7 @@ The current repository is a source preview. No release signing or publication ru
 ## Evidence per candidate
 
 1. Choose a commit with a successful Blood rebuild, matching header and WASM, and passing desktop jobs for each supported OS. Inspect the dependency table in each job summary. Retain the commit ID, compiler version, platform, CPU architecture and exact runtime inventory with the release record.
-2. Build from a clean checkout. Include all runtime modules, including mesh.py, private_dns.py, profiles.py, the portable engine and launcher. Include out.h and bindings.py if using a native engine. Exclude user data, profiles, test logs and temporary folders. Verify artifact hashes before signing.
+2. Build from a clean checkout. Include all runtime modules, including direct.py, invitation.py, mesh.py, private_dns.py, profiles.py, the portable engine and launcher. Include out.h and bindings.py if using a native engine. Exclude user data, profiles, test logs and temporary folders. Verify artifact hashes before signing.
 3. Review the actual distribution including native libraries, plugins, Python, the Blood runtime and any installer dependencies. Collect upstream license texts, notices, corresponding sources where applicable and the build instructions. Wheel metadata alone cannot establish redistribution rights.
 4. Sign and verify Windows and macOS packages with the publisher's authorized credentials. Notarize and staple the macOS bundle. Keep signing keys outside the repository and all untrusted workflows.
 5. On clean machines test first launch, platform prompts, an upgrade from 0.3 with a disposable profile, explicit identity replacement and quit from the tray. Complete [the physical trial](TRIAL.md). Retain redacted observations for each OS.
@@ -24,6 +24,14 @@ These are declarations from a Python 3.12 test environment. Check the CI summary
 | cffi 2.1.1 | MIT-0 |
 | pycparser 3.12 | BSD-3-Clause |
 | dnspython 2.8.0 | ISC |
+
+## Private desktop previews
+
+On Windows x64 (Git Bash and LLVM on PATH) or Apple Silicon macOS, use Python 3.12 and uv 0.13.15. Run `python stage_desktop.py` from a clean checkout, then `python stage_desktop.py --base` for the build without direct connections. Linux supports the same staging smoke test. Builds use a separate CPython 3.12.16 runtime and an explicit application file list. The launcher test runs on a disposable extraction, followed by offscreen GUI tests. A desktop window on a physical machine still needs manual verification.
+
+Only successful previews go into `build/` with a SHA-256 sidecar and an internal inventory. Verify the digest before extraction. On Windows extract the whole ZIP and start Peerweft.exe. On macOS unpack the tar.gz preserving the application structure. Do not bypass platform protections. CI tests disposable copies and publishes no bundle. The archives are unsigned and need distribution review, including the bundled CPython runtime and native libraries.
+
+The default preview installs `requirements-ice-small.txt` with `--no-deps` into the bundled runtime. The check allows only aiortc's missing PyAV dependency. Declared licenses: aiortc, aioice and pylibsrtp BSD-3-Clause, pyOpenSSL and google-crc32c Apache-2.0, pyee MIT, typing-extensions PSF-2.0. Leave PyAV out. It adds over 100 MB of FFmpeg libraries with their own licenses, and `direct.py` works without it. Without these packages the desktop explains what is missing and everything else works.
 
 ## Permission checks
 

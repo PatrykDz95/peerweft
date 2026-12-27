@@ -1,12 +1,16 @@
 import os
 import socket
 import ssl
+import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from extras import Backup
+import node
+from extras import Backup, Outbox
 from node import Node
 from wire import digest, filename, recv, send
 
@@ -175,8 +179,6 @@ class Local(unittest.TestCase):
             c.close()
 
     def test_offline(self):
-        from extras import Outbox
-
         q = Outbox(self.a)
         f = self.path / "hello.txt"
         f.write_text("queued")
@@ -190,8 +192,6 @@ class Local(unittest.TestCase):
         self.assertEqual((self.b.inbox / f.name).read_text(), "queued")
 
     def test_queue_rejects_modified_file(self):
-        from extras import Outbox
-
         q = Outbox(self.a)
         f = self.path / "changed.bin"
         f.write_bytes(b"old")
@@ -208,8 +208,6 @@ class Local(unittest.TestCase):
         self.assertEqual((self.b.inbox / f.name).read_bytes(), b"")
 
     def test_removal_during_send_preserves_next_file(self):
-        from extras import Outbox
-
         q = Outbox(self.a)
         first, second = self.path / "first", self.path / "second"
         first.touch()
@@ -227,8 +225,6 @@ class Local(unittest.TestCase):
         self.assertNotEqual(q.items()[0][0], old_id)
 
     def test_upgrade_legacy_queue(self):
-        from extras import Outbox
-
         path = self.path / "legacy"
         path.write_bytes(b"old")
         with self.a.db as db:
@@ -243,8 +239,6 @@ class Local(unittest.TestCase):
         self.assertGreater(q.items()[0][0], 7)
 
     def test_queue_restart_and_retry(self):
-        from extras import Outbox
-
         path = self.path / "pending"
         path.write_bytes(b"pending")
         q = Outbox(self.a)
@@ -314,8 +308,6 @@ class Local(unittest.TestCase):
 
     def test_close_releases_database_and_ignores_late_events(self):
         import sqlite3
-        from extras import Outbox
-
         q = Outbox(self.a)
         self.a.close()
         self.a.close()
@@ -334,3 +326,235 @@ class Local(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.a.publish("room", "x" * 4001)
         self.assertEqual(history, self.a.history())
+
+    def wait(self, predicate, seconds=8):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and not predicate():
+            time.sleep(0.02)
+        self.assertTrue(predicate())
+
+    def test_hashing_an_existing_file_does_not_block_the_node(self):
+        f = self.path / "same.bin"
+        f.write_bytes(b"1" * 10)
+        self.a.push(self.key, f)
+        started, release = threading.Event(), threading.Event()
+
+        def slow(path):
+            if Path(path).parent == self.b.inbox:
+                started.set()
+                release.wait(5)
+            return digest(path)
+
+        with patch("node.digest", slow):
+            worker = threading.Thread(target=self.a.push, args=(self.key, f))
+            worker.start()
+            self.assertTrue(started.wait(5))
+            probe = threading.Thread(target=self.b.history)
+            probe.start()
+            probe.join(1)
+            blocked = probe.is_alive()
+            release.set()
+            worker.join()
+        self.assertFalse(blocked)
+        self.assertEqual(len(list(self.b.inbox.iterdir())), 1)
+
+    def test_listener_survives_a_failed_accept(self):
+        real, calls = self.b.listeners[0].accept, []
+
+        class Listener:
+            def accept(self):
+                calls.append(1)
+                if len(calls) == 1:
+                    raise OSError(24, "Too many open files")
+                return real()
+
+        worker = threading.Thread(target=self.b.listen, args=(Listener(), False))
+        worker.start()
+        self.wait(lambda: len(calls) > 1)
+        self.b.close()
+        worker.join(5)
+        self.assertFalse(worker.is_alive())
+
+    @unittest.skipUnless(sys.platform == "linux", "needs a second loopback address")
+    def test_silent_strangers_do_not_lock_out_paired_devices(self):
+        idle = []
+        try:
+            for _ in range(40):
+                idle.append(socket.create_connection(
+                    ("127.0.0.1", self.b.port), source_address=("127.0.0.2", 0)))
+            self.wait(lambda: self.b.strangers.get("127.0.0.2") == 8)
+            for _ in range(20):
+                self.a.ping(self.key)
+        finally:
+            for s in idle:
+                s.close()
+        self.wait(lambda: not self.b.strangers)
+
+    def test_queue_survives_a_connection_that_broke_silently(self):
+        f = self.path / "queued.bin"
+        f.write_bytes(os.urandom(400000))
+        q = Outbox(self.a)
+        with self.a.connect(self.key) as s:
+            send(s, 3, dict(op="file", name=f.name, size=400000, hash=digest(f)))
+            recv(s, 4)
+            # The receiver still waits here while the sender tries again.
+            q.add(self.key, [f])
+            q.once()
+            self.assertEqual(len(q.items()), 1)
+        self.wait(lambda: not q.items(), 12)
+        self.assertEqual(digest(self.b.inbox / f.name), digest(f))
+
+    def test_one_device_does_not_hold_back_the_queue(self):
+        c = self.start("c")
+        try:
+            c.toggle_invitation()
+            other = self.a.pair("127.0.0.1", c.pairport)
+            answer = threading.Event()
+            self.b.ask = lambda _: answer.wait(10)
+            first, second = self.path / "first", self.path / "second"
+            first.write_text("1")
+            second.write_text("2")
+            q = Outbox(self.a)
+            q.add(self.key, [first])
+            q.add(other, [second])
+            self.wait((c.inbox / "second").exists)
+            self.assertFalse((self.b.inbox / "first").exists())
+            answer.set()
+            self.wait(lambda: not q.items())
+            self.assertTrue((self.b.inbox / "first").exists())
+        finally:
+            c.close()
+
+    def test_file_is_hashed_once_per_version(self):
+        f = self.path / "large.bin"
+        f.write_bytes(b"one")
+        self.b.close()
+        with patch("node.digest", wraps=digest) as count:
+            for _ in range(3):
+                with self.assertRaises(OSError):
+                    self.a.push(self.key, f)
+            self.assertEqual(count.call_count, 1)
+            f.write_bytes(b"changed")
+            with self.assertRaises(OSError):
+                self.a.push(self.key, f)
+            self.assertEqual(count.call_count, 2)
+
+    def test_backup_reports_a_problem_once_and_continues(self):
+        source = self.path / "out"
+        source.mkdir()
+        names = ["a:b.txt", "good.txt", "z:z.txt"] if os.name != "nt" else [".x", "good.txt"]
+        for name in names:
+            (source / name).write_text(name)
+            os.utime(source / name, (100, 100))
+        backup = Backup(self.a)
+        backup.toggle(self.key, source)
+        rule = backup.rules[self.key]
+        with patch.object(Path, "iterdir", lambda p: iter(sorted(map(p.joinpath, os.listdir(p))))):
+            for _ in range(3):
+                backup.once(self.key, rule)
+        self.assertTrue((self.b.inbox / "good.txt").exists())
+        reports = [what for _, who, what in self.a.history() if who == "Kopie"]
+        self.assertEqual(len(reports), len([n for n in names if ":" in n]))
+        # A refusal by the other user is not asked again for the same version.
+        questions = []
+        self.b.ask = lambda text: questions.append(text)
+        (source / "new.txt").write_text("new")
+        os.utime(source / "new.txt", (100, 100))
+        for _ in range(3):
+            backup.once(self.key, rule)
+        self.assertEqual(len(questions), 1)
+        # Losing the connection is silent and does not count as a refusal.
+        (source / "later.txt").write_text("later")
+        os.utime(source / "later.txt", (100, 100))
+        before = len(self.a.history())
+        self.b.close()
+        backup.once(self.key, rule)
+        self.assertEqual(len(self.a.history()), before)
+        self.b = self.start("b")
+        backup.once(self.key, rule)
+        self.assertTrue((self.b.inbox / "later.txt").exists())
+
+    def test_unfinished_downloads_are_removed(self):
+        def leave_part():
+            f = self.path / "part.bin"
+            f.write_bytes(os.urandom(400000))
+            with self.a.connect(self.key) as s:
+                send(s, 3, dict(op="file", name=f.name, size=400000, hash=digest(f)))
+                recv(s, 4)
+                send(s, 4, f.read_bytes()[:262144])
+            self.wait(lambda: list(self.b.path.glob("*.part")) and not self.b.busy)
+
+        leave_part()
+        self.b.close()
+        self.b = self.start("b")
+        part, = self.b.path.glob("*.part")
+        self.b.close()
+        os.utime(part, (100, 100))
+        self.b = self.start("b")
+        self.assertFalse(part.exists())
+        leave_part()
+        self.b.forget(self.a.uid)
+        self.assertFalse(list(self.b.path.glob("*.part")))
+
+    def test_discovered_address_is_remembered_after_authentication(self):
+        self.b.close()
+        (self.b.path / "port").unlink()
+        with socket.create_server(("127.0.0.1", 0)) as busy:
+            old = self.a.peers[self.key]["port"]
+            self.b = self.start("b")
+            self.assertNotEqual(self.b.port, old)
+            # A wrong announcement is never stored.
+            self.a.near[self.key] = ("b", "127.0.0.1", busy.getsockname()[1])
+            busy.close()
+            with self.assertRaises(OSError):
+                self.a.ping(self.key)
+            self.assertEqual(self.a.peers[self.key]["port"], old)
+        self.a.near[self.key] = ("b", "127.0.0.1", self.b.port)
+        self.a.ping(self.key)
+        self.a.near.clear()
+        self.a.ping(self.key)
+        self.assertIn(str(self.b.port), self.a.config.read_text())
+
+    def test_discovery_follows_address_changes(self):
+        made = []
+
+        class Network:
+            def __init__(self, interfaces, ip_version):
+                made.append(self)
+                self.interfaces, self.info, self.open = interfaces, None, True
+                if interfaces == ["192.0.2.9"]:
+                    raise OSError("not ready")
+
+            def register_service(self, info):
+                self.info = info
+
+            def unregister_service(self, info):
+                self.info = None
+
+            def close(self):
+                self.open = False
+
+        local = [("127.0.0.1", 8)]
+        with patch("node.Zeroconf", Network), patch("node.ServiceBrowser"), \
+                patch("node.interfaces", lambda: list(local)), \
+                patch.object(node, "ANNOUNCE", 0.05):
+            n = Node(self.path / "d", "d", host="127.0.0.1")
+            try:
+                self.wait(lambda: made and made[0].info)
+                n.near["x"] = ("old", "198.51.100.1", 1)
+                local[:] = [("192.0.2.9", 24)]
+                self.wait(lambda: len(made) > 3)
+                self.assertFalse(made[0].open)
+                self.assertFalse(n.near)
+                problems = [what for _, who, what in n.history() if who == "mDNS"]
+                self.assertEqual(problems, ["not ready"])
+                local[:] = [("192.0.2.8", 24), ("192.0.2.7", 24)]
+                self.wait(lambda: made[-1].info)
+                count = len(made)
+                self.assertEqual(made[-1].info.parsed_addresses(), ["192.0.2.7", "192.0.2.8"])
+                local.reverse()
+                time.sleep(0.3)
+                self.assertEqual(len(made), count)
+            finally:
+                n.close()
+            self.assertFalse(made[-1].open)

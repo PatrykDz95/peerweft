@@ -13,6 +13,25 @@ Use two physical computers on the same trusted IPv4 LAN, with different test pro
 | Revocation | Remove trust in B on A. Try to send a message from B. | A no longer accepts messages from B. Clear the stale pairing on B before pairing again. |
 | Optional BLE | With both peers paired, choose Bluetooth on A and select a device offering Battery Service. On B read the shared level under “Dostęp i kopie”. Click the BLE percentage button on A and repeat the read. | The first reading is between 0 and 100 percent. The second request reports the service unavailable. |
 
+## Direct connection between two networks
+
+This is step N7 of [NAT_TRAVERSAL.md](NAT_TRAVERSAL.md). It needs two computers, two networks and the [optional packages](NETWORK.md) on both. Pair them on one LAN first. Then put A on home broadband and B on another network, for example a phone hotspot. Turn off any VPN, mesh and reverse connection on both, and do not change router settings. Agree on a private way to pass two short texts, such as a messenger you trust.
+
+| Check | Action | Expected result |
+| --- | --- | --- |
+| Separation | Send a message from A to B before the exchange. | It fails and returns to the input field. If it arrives, the networks are not separate. |
+| Without STUN | Exchange an offer and an answer. | Usually “Nie znaleziono bezpośredniej drogi” about 30 seconds after A loads the answer. A connection is possible if both networks have IPv6. Record which. |
+| With STUN | Enter the same server on both computers under “Ustawienia” → “Sieć i prywatny DNS”. Exchange new texts. | “Połączono bezpośrednio”. The dialog names the kind of address on each side. The list shows ICE. |
+| Slow user | Wait 5 minutes before returning the answer. | The same result. |
+| Traffic | Send a message each way, then a disposable file of at least 10 MB each way. | One copy of each message. Files open and have the same size and checksum. |
+| Idle | Leave both apps open for 10 minutes, then send a message. | It arrives without a new exchange. |
+| Loss | Turn off the network on B during a file transfer. | A reports the loss within a minute and does not switch to another path. |
+| Resume | Restore the network, exchange new texts and approve the file again if asked. | The transfer continues from the saved part and the inbox has one complete file. |
+
+A failure with a mobile operator is a valid result. Record the time to connect, both address kinds, the transfer size and speed shown in the footer, and whether STUN was on. A LAN run does not count.
+
+Before stopping the attempt, open “Podgląd raportu” in the direct dialog. The preview stays local. Use “Kopiuj raport” only if you want to replace the clipboard. The timer includes manual exchange time and stops on the first authenticated ping or failure. File sizes describe the last completed transfer in each direction. Verify checksums separately. A source build shows “source”, so record its commit manually. Starting a new attempt or restoring ordinary paths clears the previous report.
+
 ## Result template
 
 Record only OS versions, Peerweft commit, test names, pass/fail/skipped, and a short description of the first unexpected result. Omit IP addresses, device names, pairing codes, keys, profiles, chat logs and screenshots of personal files. Leave hardware results unchecked until actually observed.

@@ -30,6 +30,9 @@ class Portable:
     def pw_control(self, kind, src, size, dst, capacity):
         return self._render("pw_control", (kind,), src, size, dst, capacity)
 
+    def pw_invitation(self, local, src, size, dst, capacity):
+        return self._render("pw_invitation", (local,), src, size, dst, capacity)
+
     def pw_scene(self, src, size, dst, capacity):
         return self._render("pw_scene", (), src, size, dst, capacity)
 
@@ -50,7 +53,7 @@ class Portable:
         with self.lock:
             self.mem.write(self.s, bytes(left), self.ptr)
             args = [self.ptr, size]
-            if name not in ("pw_step", "pw_probe", "pw_session"):
+            if name not in ("pw_step", "pw_probe", "pw_session", "pw_trial", "pw_flow"):
                 if right:
                     self.mem.write(self.s, right, self.ptr + 65536)
                 args.extend((self.ptr + 65536, len(right)))
@@ -62,6 +65,20 @@ class Portable:
     def pw_session(self, record, n, *args):
         return self._buffers("pw_session", record, n, b"", *args)
 
+    def pw_trial(self, record, n, *args):
+        return self._buffers("pw_trial", record, n, b"", *args)
+
+    def pw_flow(self, record, n, *args):
+        return self._buffers("pw_flow", record, n, b"", *args)
+
+    def pw_candidate(self, local, line, n):
+        # The generic call below expects the buffer first.
+        if len(line) != n or not 0 < n <= 1024:
+            return 0
+        with self.lock:
+            self.mem.write(self.s, line, self.ptr)
+            return self.f["pw_candidate"](self.s, local, self.ptr, n)
+
     def pw_probe(self, record, n, *args):
         return self._buffers("pw_probe", record, n, b"", *args)
 
@@ -72,6 +89,11 @@ class Portable:
         if len(payload) != m:
             return 0
         return self._buffers("pw_reply", operation, n, payload)
+
+    def pw_glare(self, own, n, remote, m):
+        if len(remote) != m:
+            return 0
+        return self._buffers("pw_glare", own, n, remote)
 
     def pw_select(self, ips, n, nets, m):
         if len(nets) != m:

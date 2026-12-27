@@ -27,11 +27,16 @@ extern uint8_t pw_alias(const uint8_t *name_ptr, size_t name_len);
 extern uint8_t pw_allowed(uint8_t phase, uint8_t kind);
 extern uint64_t pw_backoff(uint64_t attempt);
 extern uint8_t pw_battery(const uint8_t *sample_ptr, size_t sample_len);
+extern uint8_t pw_candidate(uint8_t local, const uint8_t *line_ptr, size_t line_len);
 extern uint64_t pw_chunk(uint64_t total, uint64_t offset);
 extern uint64_t pw_control(uint8_t kind, const uint8_t *src_ptr, size_t src_len, uint8_t *dst_ptr, size_t dst_len);
 extern uint8_t pw_copy(uint64_t size, uint64_t stamp, uint64_t last_size, uint64_t last_stamp, uint8_t known, uint64_t age_ms);
 extern uint64_t pw_event(uint8_t *ring_ptr, size_t ring_len, const uint8_t *id_ptr, size_t id_len, uint64_t hops, uint8_t subscribed);
+extern uint64_t pw_flow(uint8_t *state_ptr, size_t state_len, uint8_t op, uint64_t n);
 extern uint64_t pw_frame(uint8_t kind, uint64_t size, uint8_t *out_ptr, size_t out_len);
+extern uint8_t pw_fresh(uint64_t now, uint64_t issued, uint64_t expires);
+extern uint8_t pw_glare(const uint8_t *own_ptr, size_t own_len, const uint8_t *remote_ptr, size_t remote_len);
+extern uint64_t pw_invitation(uint8_t local, const uint8_t *src_ptr, size_t src_len, uint8_t *dst_ptr, size_t dst_len);
 extern uint64_t pw_invite(const uint8_t *data_ptr, size_t data_len);
 extern uint64_t pw_layout(uint64_t count, uint64_t index);
 extern uint64_t pw_motion(uint64_t tick, uint8_t inbound, uint8_t active);
@@ -49,6 +54,7 @@ extern uint64_t pw_size(const uint8_t *h_ptr, size_t h_len);
 extern uint8_t pw_state(uint64_t age);
 extern uint64_t pw_step(uint8_t *session_ptr, size_t session_len, uint8_t event, uint64_t a, uint64_t b, uint8_t trusted);
 extern uint8_t pw_topic(const uint8_t *src_ptr, size_t src_len);
+extern uint64_t pw_trial(uint8_t *state_ptr, size_t state_len, uint8_t op, uint64_t now, uint64_t value);
 extern uint8_t pw_validity(uint64_t now, uint64_t start, uint64_t end);
 
 /* Embedding runtime: a foreign thread registers its exit hook (its arena is adopted

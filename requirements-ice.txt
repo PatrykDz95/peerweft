@@ -1,0 +1,5 @@
+# Optional: direct connections without a VPS, with every declared dependency.
+# requirements-ice-small.txt gives the same feature in about 1 MB.
+# direct.py relies on these exact versions.
+aiortc==1.18.0
+aioice==0.15.1
