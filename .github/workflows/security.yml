@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6
         with:
           python-version: "3.12"
-      - run: 'python -m pip install --only-binary=:all: uv==0.13.15'
+      - run: 'python -m pip install --only-binary=:all: -r requirements-ci.txt'
       - name: Rebuild the lock files
         run: |
           sh lock.sh
