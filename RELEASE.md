@@ -23,7 +23,7 @@ These are declarations from a Python 3.12 test environment. Check the CI summary
 | bleak 3.1.0, dbus-fast 5.2.0, ifaddr 0.2.0 | MIT |
 | cffi 2.1.1 | MIT-0 |
 | pycparser 3.12 | BSD-3-Clause |
-| dnspython 2.8.0 | ISC |
+| dnspython 2.9.2 | ISC |
 
 ## Private desktop previews
 

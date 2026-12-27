@@ -38,7 +38,9 @@ async def serve(route):
     if path not in files:
         return await route.abort()
     mime, body = files[path]
-    await route.fulfill(content_type=mime, body=body)
+    headers = dict(line.strip().split(": ", 1) for line in
+                   (ROOT / "web/_headers").read_text().splitlines()[1:])
+    await route.fulfill(content_type=mime, body=body, headers=headers)
 
 
 async def exercise(page):
@@ -66,7 +68,7 @@ async def exercise(page):
         await pc.setLocalDescription(offer);
         return ticket.offer(offer.sdp);
     }""", [vectors(), guest.fragment()])
-    offer = guest.approve(token, confirmed=True)
+    offer = guest.approve(token, confirmed=lambda code: True)
     print("108 frame vectors match desktop", flush=True)
     hosts = ["127.0.0.1"]
     if os.getenv("PW_SAME_HOST") == "1":
@@ -112,7 +114,9 @@ async def client(page):
     assert "#" not in page.url
     await page.click("#create", timeout=5000)
     await page.wait_for_selector("#offer", timeout=5000)
-    offer = guest.approve(await page.input_value("#offer"), confirmed=True)
+    shown = await page.text_content("#code")
+    assert len(shown.split()) == 4
+    offer = guest.approve(await page.input_value("#offer"), confirmed=lambda code: code == shown)
     task = asyncio.create_task(link.run(aiortc, offer, lambda: not done.is_set()))
     try:
         kind, token = await asyncio.wait_for(events.get(), 10)

@@ -1,5 +1,7 @@
 # Peerweft roadmap
 
+**Active handoff:** [Guest security and next steps](WEB_SECURITY.md).
+
 **Current priority: [Peerweft Web](#peerweft-web).** Desktop direct connections are on main. Keep the two-desktop [N7 field trial](NAT_TRAVERSAL.md) open independently. A browser session does not close N7.
 
 ## Peerweft Web

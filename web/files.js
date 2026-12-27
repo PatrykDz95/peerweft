@@ -5,6 +5,7 @@ const hash = async data => Array.from(new Uint8Array(await crypto.subtle.digest(
   b => b.toString(16).padStart(2,"0")).join("");
 
 export function transfers(engine, channel, abort) {
+  let offers = 0, total = 0;
   let state = "idle", data, flow, size, pos, boundary, digest, name, url;
   function send(tag, payload = new Uint8Array()) {
     const packet = new Uint8Array(9+payload.length);
@@ -14,6 +15,7 @@ export function transfers(engine, channel, abort) {
     channel.send(packet);
   }
   function begin() {
+    if (++offers > 20 || (total += size) > 5*limit) throw Error("Session quota");
     flow = engine.transfer(size);
     boundary = flow.chunk;
     pos = 0;

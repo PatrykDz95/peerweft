@@ -1,0 +1,63 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from web.build import build, verify
+
+
+class StaticAssets(unittest.TestCase):
+    def test_isolated_staging(self):
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d) / "web"
+            hashes = build(target)
+            self.assertEqual(len(hashes), 8)
+            self.assertEqual(list(verify(target)), hashes)
+            with self.assertRaises(FileExistsError):
+                build(target)
+            surprise = target / "profile.json"
+            surprise.touch()
+            with self.assertRaises(ValueError):
+                list(verify(target))
+            surprise.unlink()
+            (target / "app.js").write_text("different")
+            with self.assertRaises(ValueError):
+                list(verify(target))
+
+    def test_policy(self):
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d) / "web"
+            build(target)
+            headers = (target / "_headers").read_text()
+            for rule in ("frame-ancestors 'none'", "default-src 'none'", "connect-src 'self'",
+                         "nosniff", "no-referrer", "camera=()", "microphone=()", "no-store"):
+                self.assertIn(rule, headers)
+            self.assertNotIn("'unsafe-inline'", headers)
+            self.assertNotIn("'unsafe-eval'", headers)
+
+    def test_offline_response_verification(self):
+        from web.verify import TYPES, check
+
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d) / "web"
+            build(target)
+            policy = (target / "_headers").read_text().split("\n", 1)[1]
+            (target / "_headers").unlink()
+            for asset in list(target.iterdir()):
+                mime = sorted(TYPES[asset.suffix])[0]
+                (target / (asset.name + ".headers")).write_text(
+                    f"HTTP/2 200\nContent-Type: {mime}\n" + policy)
+            check(target)
+            head = target / "index.html.headers"
+            original = head.read_text()
+            for bad in (original.replace("200", "302", 1),
+                        original.replace("frame-ancestors 'none'", ""),
+                        original.replace("text/html", "text/plain"),
+                        original + "Referrer-Policy: unsafe-url\n"):
+                head.write_text(bad)
+                with self.assertRaises(ValueError):
+                    check(target)
+            head.write_text(original)
+            js = target / "app.js"
+            js.write_bytes(b"x" + js.read_bytes()[1:])
+            with self.assertRaises(ValueError):
+                check(target)

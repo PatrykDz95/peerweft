@@ -21,3 +21,4 @@ footer{text-align:center;margin-top:22px;font-size:13px}
 #history .mine{margin-left:24px;background:#144441;color:white}
 [hidden]{display:none}
 a{color:#6be0c3}a,#progress{overflow-wrap:anywhere}input{max-width:100%}
+#code{display:block;color:#6be0c3;font:700 clamp(15px,4vw,21px) monospace;text-align:center;padding:12px 0}

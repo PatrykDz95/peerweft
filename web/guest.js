@@ -9,6 +9,12 @@ function decode(s) {
 }
 const header = encode(utf8.encode('{"alg":"HS256","typ":"peerweft-guest-v1"}'));
 
+export async function comparison(token) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", utf8.encode(token)));
+  return Array.from(digest.subarray(0,8), n => n.toString(16).padStart(2,"0"))
+    .join("").toUpperCase().match(/.{4}/g).join(" ");
+}
+
 export async function invitation(fragment) {
   if (!/^\d{10}\.[\w-]{43}$/.test(fragment)) throw Error("Invalid invitation");
   const [stamp, secret] = fragment.split(".");

@@ -19,9 +19,9 @@ class OneTime(unittest.TestCase):
     def test_one_round_only(self):
         with self.assertRaises(ValueError):
             self.pc.answer(SDP)
-        self.assertEqual(self.pc.approve(self.offer, confirmed=True), SDP)
+        self.assertEqual(self.pc.approve(self.offer, confirmed=lambda code: True), SDP)
         with self.assertRaises(ValueError):
-            self.pc.approve(self.offer, confirmed=True)
+            self.pc.approve(self.offer, confirmed=lambda code: True)
         self.pc.answer(SDP)
         with self.assertRaises(ValueError):
             self.pc.answer(SDP)
@@ -39,17 +39,36 @@ class OneTime(unittest.TestCase):
             bad.append(pack(self.key, fields))
         for token in bad:
             with self.assertRaises(ValueError):
-                self.pc.approve(token, confirmed=True)
-        self.assertEqual(self.pc.approve(self.offer, confirmed=True), SDP)
+                self.pc.approve(token, confirmed=lambda code: True)
+        self.assertEqual(self.pc.approve(self.offer, confirmed=lambda code: True), SDP)
 
-    def test_declined(self):
+    def test_comparison_rejected_and_expired(self):
         with self.assertRaises(ValueError):
-            self.pc.approve(self.offer, confirmed=False)
+            self.pc.approve(self.offer, confirmed=lambda code: False)
+        with self.assertRaises(ValueError):
+            self.pc.approve(self.offer, confirmed=lambda code: True)
+        self.setUp()
+
+        def late(code):
+            self.assertRegex(code, r"^[A-F0-9]{4}( [A-F0-9]{4}){3}$")
+            self.pc.deadline = 0
+            return True
+
+        with self.assertRaises(ValueError):
+            self.pc.approve(self.offer, confirmed=late)
+
+    def test_approval_requires_comparison(self):
         with self.assertRaises(ValueError):
             self.pc.approve(self.offer, confirmed=True)
 
+    def test_declined(self):
+        with self.assertRaises(ValueError):
+            self.pc.approve(self.offer, confirmed=lambda code: False)
+        with self.assertRaises(ValueError):
+            self.pc.approve(self.offer, confirmed=lambda code: True)
+
     def test_expired_after_approval(self):
-        self.pc.approve(self.offer, confirmed=True)
+        self.pc.approve(self.offer, confirmed=lambda code: True)
         with patch("web_guest.time.monotonic", return_value=self.pc.deadline):
             with self.assertRaises(ValueError):
                 self.pc.answer(SDP)
@@ -57,4 +76,4 @@ class OneTime(unittest.TestCase):
     def test_expired_before_approval(self):
         with patch("web_guest.time.time", return_value=self.pc.expires):
             with self.assertRaises(ValueError):
-                self.pc.approve(self.offer, confirmed=True)
+                self.pc.approve(self.offer, confirmed=lambda code: True)

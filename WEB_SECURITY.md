@@ -1,0 +1,70 @@
+# Guest hardening and handoff
+
+Starting revision [c435654](https://github.com/PatrykDz95/peerweft/commit/c43565488c9c259a3a936213cb0abf03c41bf265).
+Scope is the foreground browser guest. Keep desktop peer mTLS separate.
+No deployment, DNS change or public release in this milestone.
+
+## Work order
+
+- [x] S1 · Bind the comparison displayed on both screens to the authenticated
+  browser offer. In guest_dialog.py require an explicit match before starting
+  WebRTC. Reject mismatch, expiry and cancellation. Compare browser and PC
+  output in web/loopback.py and test decline in gui_test.py.
+- [x] S2 · Bound guest sessions, traffic and file counts. Retain the 10 MiB
+  per-file limit. Exercise exact boundaries, expiration and invalid input.
+- [x] S3 · Require a dedicated HTTPS origin. Stage response header policy,
+  prevent framing and check the staged file list and hashes. Keep CI read-only.
+- [x] S4 · Audit dependency pins, record coverage and gate any later rollout
+  on hosting verification and a physical trial.
+
+## Release gates and next action
+
+No site has been published. Keep the guest feature off unless a trusted
+dedicated domain is configured. A URL validator can enforce a root URL,
+but cannot verify exclusive control of the origin. Do not reuse a shared
+project path. Anyone able to change the served app could read its secrets
+or files. The on-screen comparison and local checksums do not remove this risk.
+
+1. Check the latest main runs of Browser interoperability and Portable desktop.
+   Reproduce a failure first. Run the tests below from the repo root.
+2. Before any authorized hosting, choose a dedicated origin supporting
+   response headers. Review maintainers, MFA and branch protection. Require
+   reviewed revisions, isolated build and deploy jobs, environment approval,
+   least-privilege deploy tokens and a rollback drill. Current CI only tests.
+3. Next action after selecting a host: from a clean reviewed checkout run
+   `python web/verify.py /path/to/capture`. Supply each of the seven public
+   assets as decoded bytes plus its final HTTP response headers and status
+   in NAME.headers (for example app.js.headers). Do not include redirects,
+   credentials or QR links. The check is deliberately strict. Review any
+   mismatch manually. It cannot certify the origin or future responses.
+   Never commit captures.
+4. After authorization and verification, follow web/PROTOCOL.md with disposable
+   data on iPhone and Windows. Record pause, decline, sleep and duplicate save
+   outcomes. Keep W3/W4 physical checks open until observed.
+
+## Evidence · 2026-12-27
+
+- Pre-change pip-audit 2.10.1 reported CVE-2026-114605 and CVE-2026-128089
+  for dnspython 2.8.0. Upgraded to 2.9.2. pip check passed. The local Linux
+  Python 3.12 freeze of 23 distributions returned no known vulnerabilities
+  with pip-audit --disable-pip --no-deps -r FREEZE -s pypi. Repeat with
+  the actual target inventory. Native libraries, other OS wheels, browser
+  runtimes, workflow code and future advisories are outside that result.
+- Qt decline and pause passed in offscreen mode. JS frame and invitation
+  tests passed. Check the hosted browser matrix for real browser comparisons.
+- CI is read-only and actions are pinned by commit. Staging copies eight
+  allowlisted assets and prints sha256sum format. Verify outside the web root.
+  Header files only apply on hosts configured to interpret them.
+
+### Reproduce
+
+```sh
+node --test web/*.test.mjs
+PW_LOOP=1 PW_WASM=1 python -m unittest
+PW_LOOP=1 PW_WASM=1 python gui_test.py
+python web/build.py > checksums.txt
+(cd build/web && sha256sum -c ../../checksums.txt)
+git diff --check
+```
+
+Use a clean checkout for staging. The existing output directory is protected.

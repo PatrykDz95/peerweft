@@ -170,6 +170,19 @@ def direct_trial(w, peer, folder):
 def guest_trial(w, folder):
     from guest_dialog import GuestDialog
 
+    from PySide6.QtWidgets import QMessageBox
+    from PySide6.QtCore import QTimer
+    for url in ("http://example.org/", "https://example.org/shared/", "https://a@b.test/"):
+        try:
+            GuestDialog(w, url)
+        except ValueError:
+            continue
+        raise AssertionError("Unexpected web origin")
+    declined = GuestDialog(w, "https://example.org/")
+    declined.show()
+    QTimer.singleShot(0, lambda: declined.findChild(QMessageBox).defaultButton().click())
+    assert not declined.confirm_code("AAAA BBBB CCCC DDDD")
+    assert declined.cancel.is_set()
     d = GuestDialog(w, "https://example.org/")
     d.show()
     assert not d.image.pixmap().isNull()

@@ -7,11 +7,14 @@ from wire import Transfer, filename
 
 LIMIT = 10 * 1024 * 1024
 PART = 16384
+MAX_OFFERS = 20
+MAX_TOTAL = 5 * LIMIT
 
 
 class Files:
     def __init__(self, send, emit, active):
         self.send, self.emit, self.active = send, emit, active
+        self.offers = self.total = 0
         self.reset()
 
     def reset(self):
@@ -25,7 +28,11 @@ class Files:
                 or type(name) is not str or type(digest) is not str
                 or not re.fullmatch("[0-9a-f]{64}", digest)):
             raise ValueError
+        if self.offers >= MAX_OFFERS or self.total + size > MAX_TOTAL:
+            raise ValueError("Guest session quota reached")
         self.name, self.size, self.digest = filename(name), size, digest
+        self.offers += 1
+        self.total += size
         self.flow = Transfer(size, 0, self.active)
         self.boundary = self.flow.remaining_chunk
 

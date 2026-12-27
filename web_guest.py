@@ -41,6 +41,11 @@ def description(sdp, offer):
     return sdp
 
 
+def comparison(token):
+    raw = hashlib.sha256(token.encode("ascii")).hexdigest()[:16].upper()
+    return " ".join(raw[i:i+4] for i in range(0, 16, 4))
+
+
 class Guest:
     """One owner on the signaling loop. No network activity before approval."""
     def __init__(self):
@@ -63,7 +68,7 @@ class Guest:
 
     def approve(self, token, *, confirmed):
         self._active()
-        if not confirmed:
+        if not callable(confirmed):
             self.close()
             raise ValueError("Declined")
         if (self._offer or not isinstance(token, str) or len(token) > 32768
@@ -82,6 +87,12 @@ class Guest:
             sdp = description(fields[3], True)
         except (ValueError, RecursionError):
             raise ValueError("Invalid offer") from None
+        # A modal prompt can outlive the invitation or be dismissed by pause.
+        accepted = confirmed(comparison(token))
+        self._active()
+        if accepted is not True:
+            self.close()
+            raise ValueError("Declined")
         self._offer = encode(hashlib.sha256(token.encode()).digest())
         return sdp
 
@@ -104,6 +115,7 @@ class BrowserLink:
         self.guest, self.engine, self.emit = guest, engine, emit
         self.channel = None
         self.live = False
+        self.until = None
         self.outbox = queue.Queue(maxsize=16)
 
     def packet(self, text):
@@ -121,6 +133,7 @@ class BrowserLink:
         pc = rtc.RTCPeerConnection(rtc.RTCConfiguration(iceServers=[]))
         closed = asyncio.Event()
         recent = []
+        window, count = time.monotonic(), 0
 
         @pc.on("connectionstatechange")
         def changed():
@@ -138,10 +151,15 @@ class BrowserLink:
 
             @ch.on("message")
             def message(data):
+                nonlocal window, count
                 now = time.monotonic()
+                if now - window >= 1:
+                    window, count = now, 0
+                count += 1
                 recent[:] = [t for t in recent if t > now - 1]
-                if (closed.is_set() or not active()
-                        or not isinstance(data, bytes) or len(data) < 9 or data[3] not in (3, 4)
+                if (closed.is_set() or not active() or count > 2048
+                        or (self.until is not None and now >= self.until)
+                        or not isinstance(data, bytes) or not 9 <= len(data) <= 16393 or data[3] not in (3, 4)
                         or self.engine.pw_size(data[:8], 8) != len(data)-8):
                     closed.set()
                     return
@@ -166,6 +184,7 @@ class BrowserLink:
                     self.emit("chat", text)
                 elif text == "ping" and now < self.guest.deadline and time.time() < self.guest.expires:
                     ch.send(self.packet("pong"))
+                    self.until = now + 900
                     self.live = True
                     self.emit("connected", "")
                 else:
@@ -182,6 +201,8 @@ class BrowserLink:
                 if not self.live:
                     if time.monotonic() >= self.guest.deadline or time.time() >= self.guest.expires:
                         break
+                elif time.monotonic() >= self.until:
+                    break
                 elif self.channel.bufferedAmount < 65536:
                     try:
                         item = self.outbox.get_nowait()

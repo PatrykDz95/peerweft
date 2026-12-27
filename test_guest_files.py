@@ -42,6 +42,23 @@ class GuestFiles(unittest.TestCase):
         self.assertFalse(self.pending)
         self.assertEqual(self.a.state, "idle")
 
+    def test_declines_still_count_toward_session_limit(self):
+        for i in range(20):
+            self.a.offer("empty", b"")
+            self.deliver(self.b)
+            self.b.accept(False)
+            self.deliver(self.a)
+        with self.assertRaises(ValueError):
+            self.a.offer("empty", b"")
+
+    def test_total_size_limit(self):
+        offer = b"O"+json.dumps(["demo", LIMIT, "a"*64]).encode()
+        for i in range(5):
+            self.b.receive(offer)
+            self.b.accept(False)
+        with self.assertRaises(ValueError):
+            self.b.receive(offer)
+
     def test_bad_digest(self):
         self.a.offer("demo", b"hello")
         self.deliver(self.b)

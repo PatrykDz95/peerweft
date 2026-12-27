@@ -1,15 +1,16 @@
 """Experimental, foreground browser session for a trusted HTTPS client."""
 import asyncio
 import queue
+import re
 from pathlib import Path
 import threading
 import time
-from urllib.parse import urlsplit
+
 
 import qrcode
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QPixmap
-from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QLabel, QLineEdit, QPlainTextEdit,
+from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QMessageBox, QLabel, QLineEdit, QPlainTextEdit,
                                QPushButton, QVBoxLayout)
 
 from direct import library
@@ -34,10 +35,10 @@ class GuestDialog(QDialog):
 
     def __init__(self, parent, url):
         super().__init__(parent)
-        parts = urlsplit(url)
-        if (parts.scheme != "https" or not parts.hostname or parts.username or parts.password
-                or parts.fragment or parts.query or len(url) > 400):
-            raise ValueError("Wymagany jest zaufany adres HTTPS bez parametrów")
+
+        label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+        if len(url) > 262 or not re.fullmatch(rf"https://(?:{label}\.)+[a-z]{{2,63}}/", url):
+            raise ValueError("Użyj osobnej domeny HTTPS bez ścieżki, np. https://web.example.org/")
         self.setWindowTitle("Połącz telefon · eksperyment")
         self.setMinimumWidth(420)
         self.node = parent.n
@@ -74,7 +75,7 @@ class GuestDialog(QDialog):
             layout.addWidget(widget)
         for widget in (self.copy, self.transcript, self.entry, self.send_button, self.file):
             widget.hide()
-        self.status.setText("Zeskanuj kod telefonem. Nie udostępniaj go innym. "
+        self.status.setText(f"{url}\nZeskanuj kod telefonem. Nie udostępniaj go innym. "
                             "Skopiuj ofertę z telefonu na komputer. Masz 2 minuty.")
         self.finished.connect(self.stop)
         self.timer = QTimer(self)
@@ -130,9 +131,25 @@ class GuestDialog(QDialog):
         except (ValueError, OSError, queue.Full):
             self.status.setText("Sprawdź plik, jego nazwę i rozmiar (maks. 10 MiB).")
 
+    def confirm_code(self, code):
+        prompt = QMessageBox(self)
+        prompt.setWindowTitle("Sprawdź kod na telefonie")
+        prompt.setTextFormat(Qt.PlainText)
+        prompt.setText(f"{code}\n\nCzy wszystkie cztery grupy są takie same na telefonie?")
+        match = prompt.addButton("Kody są zgodne", QMessageBox.AcceptRole)
+        reject = prompt.addButton("Anuluj", QMessageBox.RejectRole)
+        prompt.setDefaultButton(reject)
+        self.finished.connect(prompt.reject)
+        prompt.exec()
+        result = prompt.clickedButton() is match and self.active()
+        prompt.deleteLater()
+        if not result:
+            self.reject()
+        return result
+
     def accept_offer(self):
         try:
-            sdp = self.guest.approve(QApplication.clipboard().text().strip(), confirmed=True)
+            sdp = self.guest.approve(QApplication.clipboard().text().strip(), confirmed=self.confirm_code)
         except ValueError:
             self.status.setText("Oferta jest nieprawidłowa lub wygasła. Sprawdź schowek.")
             return

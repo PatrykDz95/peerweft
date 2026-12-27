@@ -1,10 +1,10 @@
 import {transfers} from "./files.js";
 import {createEngine} from "./engine.js";
-import {invitation} from "./guest.js";
+import {invitation, comparison} from "./guest.js";
 
 const el = id => document.getElementById(id);
 const show = text => { el("status").textContent = text; };
-const fragment = location.hash.slice(1);
+let fragment = location.hash.slice(1);
 history.replaceState(null, "", location.pathname);
 let files, pc, channel, ticket, engine, timer, ended = false, verified = false;
 
@@ -12,6 +12,8 @@ function end(reason) {
   if (ended) return;
   ended = true;
   clearTimeout(timer);
+  fragment = "";
+  el("code").textContent = "";
   ticket?.close();
   files?.close();
   pc?.close();
@@ -42,6 +44,8 @@ function send(text) {
 }
 function receive(event) {
   try {
+    if (ended) return;
+    if (!(event.data instanceof ArrayBuffer) || event.data.byteLength > 16393) throw Error();
     const data = new Uint8Array(event.data);
     if (data.length < 9 || engine.size(data.subarray(0,8)) !== data.length-8) throw Error();
     if (verified && data[3] === 4) {
@@ -55,6 +59,7 @@ function receive(event) {
     files = transfers(engine,channel,() => end("Przerwano transfer."));
     verified = true;
     clearTimeout(timer);
+    timer = setTimeout(() => end("Sesja wygasła po 15 minutach."), 900000);
     el("live").hidden = false;
     show("Połączono bezpośrednio · WebRTC");
   } catch { end("Nieprawidłowe dane. Sesja zamknięta."); }
@@ -83,6 +88,8 @@ el("create").onclick = async () => {
     await pc.setLocalDescription(offer);
     const token = await ticket.offer(offer.sdp);
     if (ended) return;
+    el("code").textContent = await comparison(token);
+    if (ended) return;
     el("offer").value = token;
     el("start").hidden = true;
     el("exchange").hidden = false;
@@ -110,8 +117,10 @@ el("connect").onclick = async () => {
 async function start() {
   if (!fragment) return show("Potrzebny kod QR z komputera");
   try {
+    if (window.self !== window.top || location.protocol !== "https:") throw Error();
     ticket = await invitation(fragment);
     timer = setTimeout(() => end("Zaproszenie wygasło."), Number(fragment.split(".")[0])*1000-Date.now());
+    fragment = "";
     engine = await createEngine(await (await fetch("./peerweft.wasm")).arrayBuffer());
     if (ended || !window.RTCPeerConnection) throw Error();
     el("intro").textContent = "Utwórz ofertę tylko dla komputera, którego kod skanujesz. Oba urządzenia powinny być w tej samej sieci Wi-Fi.";
