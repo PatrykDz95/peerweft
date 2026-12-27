@@ -13,4 +13,4 @@ cd "$work"
 blood check
 blood test --engine vm
 blood build peerweft.main -o client
-PW_WASM=1 python "$root/experiments/tls/interop.py" "$work/client"
+PW_LOOP=1 PW_WASM=1 python "$root/experiments/tls/interop.py" "$work/client"

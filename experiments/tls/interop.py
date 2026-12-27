@@ -5,6 +5,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -44,6 +45,8 @@ def exercise(binary, mode, expected):
         pin = stranger if mode == "wrong-pin" else server
         (local / "pin").write_bytes(hashlib.sha256(ssl.PEM_cert_to_DER_cert(pin)).digest())
         ctx = wire.context(peer, True, stranger if mode == "revoked" else client)
+        # No resumption in this test. Avoid writing tickets after a client rejects a pin.
+        ctx.num_tickets = 0
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
         listener.settimeout(5)
@@ -76,16 +79,61 @@ def exercise(binary, mode, expected):
                                 wire.send(conn, 6, {"ok": True})
                             else:
                                 wire.send(conn, 6, {"system": "Linux", "services": ["Pliki"]})
-                except ssl.SSLError:
-                    if mode not in ("revoked", "untrusted"):
+                except (ssl.SSLError, ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+                    if mode not in ("revoked", "untrusted", "wrong-pin"):
                         raise
             code = proc.wait(timeout=5)
             assert code in expected, (mode, code)
-            print(mode, "OK")
+            print(mode, "OK", flush=True)
         finally:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
+
+
+def desktop(binary):
+    """Reuse a disposable paired identity against the shipping inbox implementation."""
+    from node import Node
+
+    with tempfile.TemporaryDirectory() as tmp:
+        local = Path(tmp) / "local"
+        peer = Node(Path(tmp) / "peer", "Receiver", lambda _: True, "127.0.0.1", False)
+        try:
+            sender = Node(local, "Sender", lambda _: True, "127.0.0.1", False)
+            try:
+                peer.toggle_invitation()
+                assert sender.pair("127.0.0.1", peer.pairport) == peer.uid
+                for _ in range(100):
+                    if sender.uid in peer.peers:
+                        break
+                    time.sleep(.02)
+                assert sender.uid in peer.peers
+                (local / "peer.pem").write_text(sender.peers[peer.uid]["pem"])
+                (local / "pin").write_bytes(bytes.fromhex(peer.uid))
+            finally:
+                sender.close()
+            command = [binary, str(peer.port)]
+
+            def run():
+                return subprocess.run(command, cwd=local, timeout=10).returncode
+
+            assert run() == 0
+            data = bytes(range(256)) * 2201
+            (local / "fixture.bin").write_bytes(data)
+            partial = peer.path / (sender.uid + hashlib.sha256(data).hexdigest() + ".part")
+            partial.write_bytes(data[:12345])
+            command.append("--fixture")
+            assert run() == 0 and not partial.exists()
+            dest = peer.inbox / "fixture.bin"
+            assert dest.read_bytes() == data
+            assert run() == 0 and list(peer.inbox.iterdir()) == [dest]
+            peer.forget(sender.uid)
+            (local / "fixture.bin").write_bytes(b"revoked")
+            assert run() in (6, 8)
+            assert dest.read_bytes() == data and list(peer.inbox.iterdir()) == [dest]
+            print("Desktop ping, resume, duplicate and revocation OK")
+        finally:
+            peer.close()
 
 
 if __name__ == "__main__":
@@ -95,3 +143,4 @@ if __name__ == "__main__":
                            ("file-full", (0,)), ("file-resume", (0,)),
                            ("file-invalid", (8,)), ("file-deny", (8,)), ("file-nack", (8,))):
         exercise(Path(sys.argv[1]).resolve(), mode, expected)
+    desktop(Path(sys.argv[1]).resolve())

@@ -30,6 +30,7 @@ try {
     blood build peerweft.main -o client.exe
     if ($LASTEXITCODE) { throw 'TLS build failed' }
     $env:PW_WASM = '1'
+    $env:PW_LOOP = '1'
     python "$PSScriptRoot/interop.py" "$work/client.exe"
     if ($LASTEXITCODE) { throw 'TLS interoperability failed' }
 } finally {

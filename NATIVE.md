@@ -36,3 +36,5 @@ Use the OpenSSL connection BIO to avoid casting SOCKET to int. Match C long thro
 ### Transfer probe
 
 Before exposing any file picker, send a bounded disposable fixture through the authenticated native client. Check the existing offer, reply, offset, chunk and final receipt contracts from protocol.blood and engine.blood. Compare bytes on a reference wire.py peer for empty, multi-chunk and resumed transfers. Reject refusals, past-end offsets and negative receipts.
+
+Test the full Node listener as well. Pair two temporary reference nodes, close the sender and use its disposable credentials from the native client. Check the actual inbox after resume, repeated delivery and revocation. No real user profile is read.
