@@ -12,7 +12,7 @@ void start(void){
  const W suffix[]=L"runtime\\pythonw.exe";
  for(unsigned i=0;i<sizeof(suffix)/sizeof(W);i++)path[n+i]=suffix[i];
  for(unsigned i=0;i<n+7;i++)cwd[i]=path[i];
- if(ShellExecuteW(0,L"open",path,L"-B launch.py",cwd,1)<=32){
+ if(ShellExecuteW(0,L"open",path,L"-EsB launch.py",cwd,1)<=32){
     MessageBoxW(0,L"Cannot start runtime. Extract the complete ZIP first.",L"Peerweft",16);
     ExitProcess(1);
  }
