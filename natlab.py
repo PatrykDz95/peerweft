@@ -98,7 +98,7 @@ def inside(name, *args):
 
 
 @contextlib.contextmanager
-def topology(symmetric=(), blocked=(), idle=15):
+def topology(symmetric=(), blocked=(), idle=15, dual=False):
     """A behind router RA and B behind RB. Only the routers and STUN share a network."""
     names = ("wan", "ra", "rb", "a", "b")
     try:
@@ -134,6 +134,28 @@ def topology(symmetric=(), blocked=(), idle=15):
                 sh(*inside(router, *table, "-A", chain, "-i", "wan0", "-m", "conntrack",
                            "--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT"))
                 sh(*inside(router, *table, "-A", chain, "-i", "wan0", "-j", "DROP"))
+            if dual:
+                # The only possible UDP path is routed IPv6. Keep IPv4 for
+                # normal application startup, but block it between the LANs.
+                sh(*inside(router, *table, "-I", "FORWARD", "-p", "udp", "-j", "DROP"))
+                for machine, device, address in (
+                    (router, "wan0", f"2001:db8:0::{i}"),
+                    (router, "lan0", f"2001:db8:{i}::1"),
+                    (host, "eth", f"2001:db8:{i}::2"),
+                ):
+                    sh(*inside(machine, "ip", "-6", "addr", "add", address + "/64",
+                               "dev", device, "nodad"))
+                sh(*inside(host, "ip", "-6", "route", "add", "default",
+                           "via", f"2001:db8:{i}::1"))
+                sh(*inside(router, "ip", "-6", "route", "add", f"2001:db8:{3-i}::/64",
+                           "via", f"2001:db8:0::{3-i}"))
+                sh(*inside(router, "sh", "-c", "echo 1 > /proc/sys/net/ipv6/conf/all/forwarding"))
+                rule = ("ip6tables", "-w", "-A", "FORWARD")
+                if router in blocked:
+                    sh(*inside(router, *rule, "-p", "udp", "-j", "DROP"))
+                sh(*inside(router, *rule, "-i", "wan0", "-m", "conntrack",
+                           "--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT"))
+                sh(*inside(router, *rule, "-i", "wan0", "-j", "DROP"))
         yield
     finally:
         for name in names:
@@ -331,16 +353,41 @@ def udp_blocked():
         b("stop")
 
 
+def ipv6_lab():
+    for blocked in ((), ("ra",)):
+        with computers(dual=True, blocked=blocked) as (a, b, root):
+            exchange(a, b)
+            if blocked:
+                state, = finish(a)
+                check(state[0] == "no_route" and not state[2], state)
+                check("error" in a.ask("ping"), "unexpected fallback")
+                b("stop")
+                continue
+            for state in finish(a, b):
+                check(state[:3] == ["authenticated", ["host", "host"], "ice"], state)
+            path = root / "ipv6.bin"
+            path.write_bytes(os.urandom(600001))
+            for sender, receiver in ((a, b), (b, a)):
+                sender("push", str(path))
+                check(receiver("inbox")[path.name] == hashlib.sha256(path.read_bytes()).hexdigest(),
+                      "IPv6 payload differs")
+    print("OK  IPv6 host-only delivery and blocked UDP", flush=True)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--required", action="store_true", help="fail if prerequisites are missing")
+    parser.add_argument("--ipv6", action="store_true", help="run the dual-stack cases only")
     parser.add_argument("delay", type=int, nargs="?", default=40)
     args = parser.parse_args(argv)
-    if sys.platform != "linux" or os.geteuid() or not all(map(shutil.which, ("ip", "iptables"))):
+    tools = ["ip", "iptables"] + (["ip6tables"] if args.ipv6 else [])
+    if sys.platform != "linux" or os.geteuid() or not all(map(shutil.which, tools)):
         if args.required:
             parser.error("required NAT lab needs root, iproute2 and iptables on Linux")
         print("SKIPPED: needs root, iproute2 and iptables on Linux")
         return
+    if args.ipv6:
+        return ipv6_lab()
     delay = args.delay
     for name, run in (("host addresses only", no_mapping),
                       ("STUN on offerer only", lambda: no_mapping("a")),

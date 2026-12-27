@@ -613,6 +613,7 @@ class Node(Discovery):
                     if dest.exists():
                         dest = self.inbox / (secrets.token_hex(4) + "-" + name)
                     tmp.rename(dest)
+            self.direct.record_file(k, p, size, sent=False)
             self.log(p["name"], "↓ " + dest.name)
             return dict(ok=True)
         finally:
@@ -675,6 +676,7 @@ class Node(Discovery):
                     self.jobs[job] = ("↑ " + path.name, pos, size, k)
                 recv(s, 4, "receipt")
                 flow.finish(True)
+                self.direct.record_file(k, p, size, sent=True)
                 self.log(self.peers[k]["name"], "↑ " + path.name)
         except ValueError:
             self.hashes.pop(path, None)

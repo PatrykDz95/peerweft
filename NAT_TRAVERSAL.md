@@ -5,9 +5,9 @@
 ## Handoff as of 2026-12-27
 
 - Product goal: two previously paired computers on different networks exchange a message and a file without a VPS, port forwarding or a third Peerweft node. The desktop user should need no terminal.
-- **Next coding task: P1 below.** Start by adding a failing persistence test next to `test_server_setting` in [test_direct.py](test_direct.py). Continue on the current PR head while it remains open. Check for newer commits before editing. The reviewed implementation is [ce5bdac](https://github.com/PatrykDz95/peerweft/commit/ce5bdac68a6633048ac6fd8cc63d1e0ade0093be). Main was still at 5297c86 during review.
+- **Next coding task:** check the latest PR #1 jobs for the private previews and routed IPv6. Reproduce any failure first. If green, add a sleep/wake regression in `test_direct.py` using a fresh exchange and verify resumed file bytes. Keep automatic retries and relay disabled during an explicit direct trial.
 - **Next hardware task: N7.** Use [TRIAL.md](TRIAL.md#direct-connection-between-two-networks) as soon as two computers and separate networks are available. Run it independently of packaging if using source builds. Leave N7 open until actual observations are recorded.
-- Worth testing: two networks with global IPv6 addresses may need no STUN at all, because stateful firewalls let replies through. The development container had no IPv6, so nothing is known yet.
+- The new dual-stack lab uses routed IPv6 with IPv4 UDP blocked. Keep its result separate from the real two-network trial.
 - Keep repository prose, tests, identifiers and commit messages in English. Match existing Polish desktop labels.
 
 ## Next five working days
@@ -16,27 +16,27 @@ These are proposed work units, not scheduled runs. Keep direct connections optio
 
 ### Day 1 · P1 · Make STUN settings survive failed saves consistently
 
-- [ ] Reproduce the observed mismatch in `Links.use_stun` in [direct.py](direct.py). Save a test operator, force the temporary write to fail, then attempt to clear it. The isolated method currently reports an error but clears the in-memory choice while the old operator returns on restart. The reverse transition can activate a new operator after a failed save.
-- [ ] Parse into a local variable, persist using a temporary file next to the destination and atomically replace it before publishing the new setting. Clean up the temporary file on failure. Preserve the prior setting and show the user which setting remains active. Existing attempts use their original selection.
-- [ ] Cover failed write and failed replace for enable, change and disable. Check in-memory state, a newly constructed `Links`, and the operator passed to the next mocked attempt. Include successful retry and invalid input. No external traffic. Run `PW_LOOP=1 PW_WASM=1 python -m unittest -v test_direct` with the optional dependencies installed.
+- [x] Reproduce the observed mismatch in `Links.use_stun` in [direct.py](direct.py). Save a test operator, force the temporary write to fail, then attempt to clear it. The isolated method currently reports an error but clears the in-memory choice while the old operator returns on restart. The reverse transition can activate a new operator after a failed save.
+- [x] Parse into a local variable, persist using a temporary file next to the destination and atomically replace it before publishing the new setting. Clean up the temporary file on failure. Preserve the prior setting and show the user which setting remains active. Existing attempts use their original selection.
+- [x] Cover failed write and failed replace for enable, change and disable. Check in-memory state, a newly constructed `Links`, and the operator passed to the next mocked attempt. Include successful retry and invalid input. No external traffic. Run `PW_LOOP=1 PW_WASM=1 python -m unittest -v test_direct` with the optional dependencies installed.
 
 ### Day 2 · P2 · Make network test evidence reliable
 
-- [ ] In [natlab.py](natlab.py), distinguish an optional local skip from a required CI run. Today missing prerequisites print SKIPPED and return success. Add a required mode and use it in [portable.yml](.github/workflows/portable.yml). A simulated missing tool must fail the required invocation. Keep the unprivileged developer path usable.
-- [ ] Keep the existing five scenarios. Automate the previously measured one-sided STUN cases in both directions. Require a bounded failure in this topology and no authenticated route or fallback. Keep the 40-second delay in normal CI and provide a separate slow run for 300 seconds. Use only the lab STUN endpoint.
-- [ ] In [desktop.py](desktop.py), distinguish “no usable mapped address” from “server did not reply”. `Direct._local` observes a retained srflx candidate. Its absence alone cannot establish the cause. Test the Polish warning in [gui_test.py](gui_test.py) with STUN on and off.
+- [x] In [natlab.py](natlab.py), distinguish an optional local skip from a required CI run. Only optional local runs may skip missing prerequisites. Add a required mode and use it in [portable.yml](.github/workflows/portable.yml). A simulated missing tool must fail the required invocation. Keep the unprivileged developer path usable.
+- [x] Keep the existing five scenarios. Automate the previously measured one-sided STUN cases in both directions. Require a bounded failure in this topology and no authenticated route or fallback. Keep the 40-second delay in normal CI and provide a separate slow run for 300 seconds. Use only the lab STUN endpoint.
+- [x] In [desktop.py](desktop.py), distinguish “no usable mapped address” from “server did not reply”. `Direct._local` observes a retained srflx candidate. Its absence alone cannot establish the cause. Test the Polish warning in [gui_test.py](gui_test.py) with STUN on and off.
 
 ### Days 3–4 · P3 · Make desktop test builds usable without a terminal
 
-- [ ] Start with Windows x64, then macOS arm64. Inspect the launchers and [RELEASE.md](RELEASE.md). Add a repeatable, clean staging step for the runtime, application modules, WASM and the seven pinned optional wheels. Building a launcher alone does not stage these files. Keep the base-only configuration working.
-- [ ] Install the base dependencies first. Verify them before installing [requirements-ice-small.txt](requirements-ice-small.txt) with `--no-deps --only-binary=:all:`. Preserve distribution metadata for `direct.unavailable()`. Check the dependency inventory and allow only the documented missing PyAV dependency in the small build. No global suppression of dependency failures.
+- [x] Start with Windows x64, then macOS arm64. Inspect the launchers and [RELEASE.md](RELEASE.md). Add a repeatable, clean staging step for the runtime, application modules, WASM and the seven pinned optional wheels. Building a launcher alone does not stage these files. Keep the base-only configuration working.
+- [x] Install the base dependencies first. Verify them before installing [requirements-ice-small.txt](requirements-ice-small.txt) with `--no-deps --only-binary=:all:`. Preserve distribution metadata for `direct.unavailable()`. Check the dependency inventory and allow only the documented missing PyAV dependency in the small build. No global suppression of dependency failures.
 - [ ] Test from an extracted artifact outside the checkout with no developer environment. Launch via the desktop entrypoint, pair disposable profiles, exchange invitations in Qt, check authenticated ICE, transfer a file, compare bytes and quit cleanly. Also exercise a missing add-on and wrong version. Save commit, target architecture, inventory and checksums. Keep artifacts internal until the distribution and signing checks are complete.
 
 ### Day 5 · P4 · Collect a usable N7 report and decide what follows
 
-- [ ] Offer an optional, locally previewed test summary in the direct dialog. Include build ID, OS, STUN enabled flag, selected candidate kinds if known, elapsed time, verified ping, transfer size and outcome. Use an allowlist. Exclude addresses, peer identifiers, filenames, descriptions, credentials and chat contents. Test the output with synthetic sensitive values. No automatic uploads.
+- [x] Offer an optional, locally previewed test summary in the direct dialog. Include build ID, OS, STUN enabled flag, selected candidate kinds if known, elapsed time, verified ping, transfer size and outcome. Use an allowlist. Exclude addresses, peer identifiers, filenames, descriptions, credentials and chat contents. Test the output with synthetic sensitive values. No automatic uploads.
 - [ ] Run the physical checklist with two independent broadband networks if possible, then a hotspot as a separate case. A phone hotspot alone is a poor control. Check ordinary paths before the exchange, then require authenticated ICE on both sides. Test the 5-minute answer, 10-minute idle, loss during a transfer and resume. Record each result independently, including failure or inconclusive evidence.
-- [ ] If no hardware is available, add an isolated dual-stack lab case with routed IPv6 and stateful filtering. Check host-only delivery and blocked UDP. Report it separately from N7. Do not mark the field trial complete.
+- [x] If no hardware is available, add an isolated dual-stack lab case with routed IPv6 and stateful filtering. Check host-only delivery and blocked UDP. Report it separately from N7. Do not mark the field trial complete.
 - [ ] If the baseline succeeds, prioritize recovery after sleep or network changes using a fresh exchange and verify resumed files. If it fails, reproduce the observed stage in the lab before changing transport policy. Keep relay opt-in and defer any VPS decision until field evidence is available.
 
 **Handoff rule:** after each unit record the implementation SHA, tests actually run, skipped platforms, first remaining failure and next file to edit. Run the verification commands below for code changes. Keep PR review, physical validation and release approval separate.
@@ -99,8 +99,9 @@ python -m pip install --only-binary=:all: -r requirements.txt
 python -m pip install --no-deps --only-binary=:all: -r requirements-ice-small.txt
 PW_LOOP=1 python -m unittest -v test_nat test_invitation test_ice test_direct
 PW_LOOP=1 python gui_test.py
-sudo .venv/bin/python natlab.py       # Linux only, about 4 minutes
-sudo .venv/bin/python natlab.py 300   # with a five-minute answer
+sudo .venv/bin/python natlab.py --required       # Linux only, allow several minutes
+sudo .venv/bin/python natlab.py --required 300   # with a five-minute answer
+sudo .venv/bin/python natlab.py --required --ipv6  # routed host-only and blocked UDP
 ```
 
 - Without the optional packages `test_ice` and `test_direct` skip, and `gui_test.py` checks only that the dialog explains what is missing.
@@ -203,6 +204,7 @@ Before stopping, update the checkboxes, the next task at the top and the log bel
 | 2026-12-26 | N4–N6. See the results above. Linux only, on both engines. Late answers up to 540 s connected within 0.2 s on loopback. 112 rounds of 24 parallel requests with a file transfer passed after fixing channel numbers. 5,000 requests over one connection did not grow memory. Also fixed bugs in the queue, discovery, folder copies and the listener, each with a regression test. | No physical trial. Windows and macOS not run. Optional packages (1.1 MB) are not bundled. IPv6 not tested. | N7: field trial with two networks and a STUN operator chosen by the user. |
 | 2026-12-27 | First hosted runs of N4–N6. Two Windows bugs found and fixed: a lost farewell and a sender that hung after a loss (problems 4 and 5 above). fa56e03 passed on Windows, Linux, the Blood job and the two-router lab. macOS passed on 9264c5d; its jobs for fa56e03 got no hosted runner. | No physical trial. | N7: field trial with two networks and a STUN operator chosen by the user. |
 | 2026-12-27 | Reviewed ce5bdac. [All eight hosted jobs](https://github.com/PatrykDz95/peerweft/actions/runs/52090350882) passed, including both desktop matrices, Blood and the Linux ICE lab. Reproduced a failed STUN save in isolation. | No physical result or verified packaged build. | P1 in test_direct.py, then P2–P4. N7 can run in parallel. |
+| 2026-12-27 | [P1–P2](https://github.com/PatrykDz95/peerweft/commit/6aacb7e902c452e2a37fa07bfba6a60c60024f60) and P3–P4 in [PR #1](https://github.com/PatrykDz95/peerweft/pull/1). Six failing STUN cases passed after the fix. Linux base and direct archives passed extracted launcher and GUI checks. Report privacy and disconnect tests passed on WASM. | Physical N7 and signing remain open. | Check both preview jobs and the mandatory lab before release review. |
 
 For a field report use the commit, OS versions, anonymous network types, host-only or STUN mode, selected pair type, elapsed seconds, transfer size, digest match, reconnect outcome and failure category. Omit IPs, real names, IDs, codes and raw logs.
 

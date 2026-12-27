@@ -303,7 +303,8 @@ class DirectDialog(QDialog):
         self.copy = button("Kopiuj jako tekst", self.export_text)
         row(base, self.save, self.copy)
         self.end = button("Anuluj próbę", self.stop)
-        row(base, self.end, None, button("Zamknij", self.close))
+        self.report = button("Podgląd raportu", self.preview_report)
+        row(base, self.end, self.report, None, button("Zamknij", self.close))
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self.timer.start(300)
@@ -319,6 +320,7 @@ class DirectDialog(QDialog):
             code = "gathering"
         if code not in ("waiting", "answered"):
             self.text = ""
+        self.report.setVisible(self.k in n.direct.reports)
         blocked = self.k in n.mesh.trials
         live = code == "authenticated"
         idle = code not in ("gathering", "waiting", "answered", "checking", "authenticated")
@@ -438,6 +440,36 @@ class DirectDialog(QDialog):
         except OSError as error:
             self.error = "Nie udało się zapisać pliku: " + (error.strerror or "błąd")
         self.refresh()
+
+    def preview_report(self):
+        report = self.ui.n.direct.summary(self.k)
+        if not report:
+            return
+
+        def size(value):
+            return "—" if value is None else f"{value} B"
+
+        elapsed = report["elapsed_ms"]
+        duration = "w toku" if elapsed is None else f"{elapsed} ms"
+        text = "\n".join((
+            f"Peerweft {report['build']} · {report['os']}",
+            self.STATES[report["outcome"]],
+            "STUN " + ("włączony" if report["stun"] else "wyłączony"),
+            f"Trasa lokalna / zdalna   {report['local']} / {report['remote']}",
+            f"Czas próby z wymianą zaproszeń   {duration}",
+            "Ping mTLS   " + ("potwierdzony" if report["ping"] else "brak potwierdzenia"),
+            f"Ostatni wysłany plik   {size(report['sent_bytes'])}",
+            f"Ostatni odebrany plik   {size(report['received_bytes'])}",
+        ))
+        box = QMessageBox(self)
+        box.setWindowTitle("Raport lokalny")
+        box.setText(text)
+        box.setInformativeText("Raport pozostaje na tym komputerze.")
+        copy = box.addButton("Kopiuj raport", QMessageBox.ActionRole)
+        box.addButton("Zamknij", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is copy:
+            QApplication.clipboard().setText(text)
 
     def export_text(self):
         QApplication.clipboard().setText(self.text)

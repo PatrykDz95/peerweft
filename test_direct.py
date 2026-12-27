@@ -413,6 +413,11 @@ class Transport(Loopback):
         t.thread.join(5)
         self.assertFalse(t.thread.is_alive())
 
+    def test_unreviewed_transport_versions_are_rejected(self):
+        for versions in (("9.0", "0.15.1"), ("1.18.0", "9.0")):
+            with patch.object(direct.metadata, "version", side_effect=versions):
+                self.assertIn("Nieobsługiwana", direct.unavailable.__wrapped__())
+
     def test_incomplete_installation_is_reported(self):
         with patch.object(direct, "library", side_effect=ImportError(name="OpenSSL")):
             with self.assertRaisesRegex(RuntimeError, "OpenSSL"):
@@ -667,6 +672,28 @@ class Traffic(Loopback):
         self.assertEqual(self.a.direct.status(self.b.uid), "waiting")
         self.a.direct.accept(self.b.uid, self.b.direct.answer(self.a.uid, offer))
         wait(lambda: self.both("authenticated"))
+
+    def test_report_contains_only_attempt_facts(self):
+        self.link()
+        links, key = self.a.direct, self.b.uid
+        self.a.push(key, self.file("private-name.txt", 4321))
+        self.assertEqual(self.b.direct.summary(self.a.uid)["received_bytes"], 4321)
+        links.reports[key].pair = ("host", "198.51.100.11")
+        links.stun = ("secret.example", 3478)
+        row = links.summary(key)
+        self.assertEqual(set(row), {"build", "os", "stun", "ping", "local", "remote",
+                                    "elapsed_ms", "sent_bytes", "received_bytes", "outcome"})
+        self.assertEqual(row["remote"], "?")
+        self.assertFalse(row["stun"])
+        self.assertTrue(row["ping"])
+        self.assertEqual(row["sent_bytes"], 4321)
+        for value in (key, "private-name", "198.51.100", "secret.example"):
+            self.assertNotIn(value, str(row))
+        self.b.direct.stop(self.a.uid)
+        wait(lambda: links.status(key) == "disconnected")
+        self.assertEqual(links.summary(key)["elapsed_ms"], row["elapsed_ms"])
+        self.a.forget(key)
+        self.assertIsNone(links.summary(key))
 
     def test_server_save_failure(self):
         links = self.a.direct

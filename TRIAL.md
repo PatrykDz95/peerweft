@@ -30,6 +30,8 @@ This is step N7 of [NAT_TRAVERSAL.md](NAT_TRAVERSAL.md). It needs two computers,
 
 A failure with a mobile operator is a valid result. Record the time to connect, both address kinds, the transfer size and speed shown in the footer, and whether STUN was on. A LAN run does not count.
 
+Before stopping the attempt, open “Podgląd raportu” in the direct dialog. The preview stays local. Use “Kopiuj raport” only if you want to replace the clipboard. The timer includes manual exchange time and stops on the first authenticated ping or failure. File sizes describe the last completed transfer in each direction. Verify checksums separately. A source build shows “source”, so record its commit manually. Starting a new attempt or restoring ordinary paths clears the previous report.
+
 ## Result template
 
 Record only OS versions, Peerweft commit, test names, pass/fail/skipped, and a short description of the first unexpected result. Omit IP addresses, device names, pairing codes, keys, profiles, chat logs and screenshots of personal files. Leave hardware results unchecked until actually observed.

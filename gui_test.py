@@ -118,6 +118,22 @@ def direct_trial(w, peer, folder):
         w.saybtn.click()
         wait(lambda: any("Bezpośrednio" in row[2] for row in peer.history()))
         assert w.n.mesh.routes[peer.uid].kind == "ice"
+        payload = folder / "direct-test.bin"
+        payload.write_bytes(os.urandom(600001))
+        w.files(peer.uid, [payload])
+        received = peer.inbox / payload.name
+        wait(lambda: received.is_file() and not w.n.jobs)
+        assert received.read_bytes() == payload.read_bytes()
+        assert w.n.mesh.routes[peer.uid].kind == "ice"
+        assert a.report.isVisible()
+        with patch("desktop.QMessageBox") as box:
+            box.return_value.clickedButton.return_value = None
+            previous = QApplication.clipboard().text()
+            a.report.click()
+            preview = box.return_value.setText.call_args.args[0]
+            assert "600001 B" in preview and "host / host" in preview
+            assert payload.name not in preview and peer.uid not in preview
+            assert QApplication.clipboard().text() == previous
         # Loss is visible and never hidden by the working LAN path.
         b.end.click()
         status(a, "disconnected")
@@ -126,7 +142,7 @@ def direct_trial(w, peer, folder):
         assert a.STATES["disconnected"] in w.details.text()
         a.end.click()
         status(a, "")
-        assert not a.end.isVisible()
+        assert not a.end.isVisible() and not a.report.isVisible()
     w.n.ping(peer.uid)
     assert w.n.mesh.routes[peer.uid].kind == "tcp"
     # A STUN operator is used only after the user names one and agrees.

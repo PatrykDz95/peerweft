@@ -24,6 +24,8 @@ import time
 import weakref
 from collections import deque
 from importlib import metadata
+from pathlib import Path
+from dataclasses import dataclass
 
 from mesh import endpoint
 from wire import core
@@ -464,6 +466,36 @@ class Direct:
         return None
 
 
+@dataclass
+class TrialReport:
+    """Only store facts for the current attempt, never raw network data."""
+    started: float
+    stun: bool
+    elapsed: int | None = None
+    verified: bool = False
+    pair: tuple = ()
+    sent: int | None = None
+    received: int | None = None
+
+    def finish(self):
+        if self.elapsed is None:
+            self.elapsed = round((time.monotonic() - self.started) * 1000)
+
+    def preview(self, state):
+        build = "source"
+        with contextlib.suppress(OSError, UnicodeError):
+            commit = Path(__file__).with_name("BUILD_ID").read_text().strip()
+            if re.fullmatch("[0-9a-f]{40}", commit):
+                build = commit[:12]
+        kinds = {"host", "srflx", "prflx", "relay"}
+        pair = [k if k in kinds else "?" for k in self.pair]
+        return dict(build=build, os=sys.platform, stun=self.stun, ping=self.verified,
+                    local=pair[0] if len(pair) == 2 else "?",
+                    remote=pair[1] if len(pair) == 2 else "?",
+                    elapsed_ms=self.elapsed, sent_bytes=self.sent,
+                    received_bytes=self.received, outcome=state)
+
+
 class Links:
     """Direct attempts of one node, from invitation files to a live route.
 
@@ -478,6 +510,7 @@ class Links:
     def __init__(self, node):
         self.node = node
         self.transports, self.stages, self.outcomes, self.paths = {}, {}, {}, {}
+        self.reports = {}
         self.running = weakref.WeakSet()
         self.config = node.path / "direct.json"
         self.stun = None
@@ -501,13 +534,16 @@ class Links:
         self.stun = selected
 
     def _start(self, key, stage, exchange):
-        transport = Direct(self._accept, lambda t, state: self._changed(key, t, state), self.stun)
+        operator = self.stun
+        report = TrialReport(time.monotonic(), operator is not None)
+        transport = Direct(self._accept, lambda t, state: self._changed(key, t, state), operator)
         self.running.add(transport)
         text = exchange(transport)
         with self.node.lock:
             if transport.closed.is_set():
                 raise ConnectionAbortedError("Anulowano próbę połączenia")
             self.transports[key] = transport
+            self.reports[key] = report
             self.stages[key] = stage
             self.outcomes.pop(key, None)
         return text
@@ -529,7 +565,7 @@ class Links:
         n = self.node
         with n.lock:
             transport = self.transports.pop(key, None)
-            for known in (self.stages, self.outcomes, self.paths):
+            for known in (self.stages, self.outcomes, self.paths, self.reports):
                 known.pop(key, None)
             n.invitations.cancel(key)
             n.mesh.end_trial(key)
@@ -542,6 +578,23 @@ class Links:
         for transport in list(self.running):
             transport.close()
             transport.thread.join(max(0, end - time.monotonic()))
+
+    def record_file(self, key, peer, size, *, sent):
+        n = self.node
+        with n.lock:
+            if (n.peers.get(key) is peer and self.stages.get(key) == "live"
+                    and n.mesh.trials.get(key) is self.transports.get(key)):
+                report = self.reports[key]
+                if sent:
+                    report.sent = size
+                else:
+                    report.received = size
+
+    def summary(self, key):
+        with self.node.lock:
+            state = self.status(key)
+            report = self.reports.get(key)
+            return report.preview(state) if report else None
 
     def unmapped(self, key):
         """True if the chosen STUN server gave this attempt no public address."""
@@ -583,6 +636,7 @@ class Links:
         with n.lock:
             if self.transports.get(key) is not transport:
                 return
+            self.reports[key].finish()
             del self.transports[key]
             stage = self.stages.pop(key)
             self.paths.pop(key, None)
@@ -622,6 +676,10 @@ class Links:
                     return "no_route"
                 self.stages[key] = "live"
                 self.paths[key] = path
+                report = self.reports[key]
+                report.finish()
+                report.verified = True
+                report.pair = path or ()
                 name = n.peers[key]["name"]
             n.log(name, "Połączono bezpośrednio")
             return None

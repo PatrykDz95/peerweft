@@ -25,7 +25,13 @@ These are declarations from a Python 3.12 test environment. Check the CI summary
 | pycparser 3.12 | BSD-3-Clause |
 | dnspython 2.8.0 | ISC |
 
-Direct connections are not in the bundles yet. To include them, install `requirements-ice-small.txt` with `--no-deps` into the bundled runtime: seven wheels, 1.1 MB for Windows x64 and for macOS 14 arm64. Declared licenses: aiortc, aioice and pylibsrtp BSD-3-Clause, pyOpenSSL and google-crc32c Apache-2.0, pyee MIT, typing-extensions PSF-2.0. Leave PyAV out. It adds over 100 MB of FFmpeg libraries with their own licenses, and `direct.py` works without it. Without these packages the desktop explains what is missing and everything else works.
+## Private desktop previews
+
+On Windows x64 (Git Bash and LLVM on PATH) or Apple Silicon macOS, use Python 3.12 and uv 0.13.15. Run `python stage_desktop.py` from a clean checkout, then `python stage_desktop.py --base` for the build without direct connections. Linux supports the same staging smoke test. Builds use a separate CPython 3.12.16 runtime and an explicit application file list. The launcher test runs on a disposable extraction, followed by offscreen GUI tests. A desktop window on a physical machine still needs manual verification.
+
+Only successful previews go into `build/` with a SHA-256 sidecar and an internal inventory. Verify the digest before extraction. On Windows extract the whole ZIP and start Peerweft.exe. On macOS unpack the tar.gz preserving the application structure. Do not bypass platform protections. CI tests disposable copies and publishes no bundle. The archives are unsigned and need distribution review, including the bundled CPython runtime and native libraries.
+
+The default preview installs `requirements-ice-small.txt` with `--no-deps` into the bundled runtime. The check allows only aiortc's missing PyAV dependency. Declared licenses: aiortc, aioice and pylibsrtp BSD-3-Clause, pyOpenSSL and google-crc32c Apache-2.0, pyee MIT, typing-extensions PSF-2.0. Leave PyAV out. It adds over 100 MB of FFmpeg libraries with their own licenses, and `direct.py` works without it. Without these packages the desktop explains what is missing and everything else works.
 
 ## Permission checks
 
