@@ -60,7 +60,12 @@ def stage(root, scratch, base):
             raise RuntimeError("Missing windowed runtime")
         for name in ("build-launcher.sh", "win.c"):
             shutil.copy2(ROOT / name, scratch)
-        run("bash", "build-launcher.sh", cwd=scratch,
+        # A bare bash.exe can select the WSL launcher on Windows.
+        git = shutil.which("git.exe")
+        bash = Path(git).resolve().parents[1] / "bin/bash.exe" if git else None
+        if not bash or not bash.is_file():
+            raise RuntimeError("Install Git for Windows and add its cmd directory to PATH")
+        run(bash, "build-launcher.sh", cwd=scratch,
             env={**os.environ, "MSYS2_ARG_CONV_EXCL": "*"})
         shutil.copy2(scratch / "build/Peerweft.exe", launcher)
     elif MAC:
