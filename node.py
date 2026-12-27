@@ -11,6 +11,7 @@ import sqlite3
 import ssl
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 
 from zeroconf import IPVersion, ServiceBrowser, ServiceInfo, Zeroconf
@@ -18,7 +19,9 @@ from zeroconf import IPVersion, ServiceBrowser, ServiceInfo, Zeroconf
 import pairing
 from direct import Links
 from invitation import Invitations
+from keystore import replace
 from mesh import Mesh
+from origin import mark
 from private_dns import PrivateDNS
 from wire import (
     Transfer,
@@ -38,6 +41,17 @@ from wire import (
 SERVICE = "_peerweft._tcp.local."
 BUSY = "Transfer już trwa"
 ANNOUNCE = 5
+# Connections that have not proved a paired identity: per address, and together
+# for all addresses that never proved one.
+PER_ADDRESS, UNKNOWN = 8, 16
+# Sessions of paired devices, together and for one of them.
+SESSIONS, PER_PEER = 32, 12
+# Messages of one paired device: a burst, then one per second.
+BURST, INTERVAL = 60, 1000
+HISTORY = 5000
+NEARBY = 256
+# Free space that stays when a person approves a file, or nobody is asked.
+RESERVE, RESERVE_AUTO = 64 << 20, 2 << 30
 
 
 def bg(fn, *args):
@@ -96,7 +110,8 @@ class Discovery:
         if not pair:
             return
         key = raw_id.decode("ascii")
-        if key == self.uid:
+        # Anyone in the network can invent devices.
+        if key == self.uid or len(self.near) >= NEARBY and key not in self.near:
             return
         target = choose_ip(a, interfaces())
         if not target:
@@ -181,9 +196,15 @@ class Node(Discovery):
         self.uid = fingerprint(ssl.PEM_cert_to_DER_cert(self.pem))
         self.lock = threading.RLock()
         self.closed = threading.Event()
-        self.gate = threading.BoundedSemaphore(16)
+        self.gate = threading.BoundedSemaphore(SESSIONS)
+        self.sessions = {}
         # Connections per address that have not proved a paired identity yet.
         self.strangers = {}
+        # Addresses from which a paired device has connected.
+        self.familiar = OrderedDict()
+        self.budgets = {}
+        self.questions = {}
+        self.expected = {}
         self.onepair = threading.Lock()
         self.near, self.up, self.jobs, self.busy, self.feeds = {}, {}, {}, set(), {}
         self._session = ctypes.create_string_buffer(17)
@@ -192,9 +213,14 @@ class Node(Discovery):
         self.advertising = threading.Lock()
         self.hashes = {}
         self.db = sqlite3.connect(self.path / "activity.db", check_same_thread=False)
+        # Deleted messages are overwritten, not only marked as free space.
+        self.db.execute("pragma secure_delete=on")
         self.db.execute("create table if not exists log(t,who,what)")
+        self.trim()
         self.config = self.path / "peers.json"
         self.peers = json.loads(self.config.read_text()) if self.config.exists() else {}
+        for peer in self.peers.values():
+            self.recognize(peer["ip"])
         self.mesh = Mesh(self)
         self.invitations = Invitations(self)
         self.direct = Links(self)
@@ -290,18 +316,30 @@ class Node(Discovery):
 
     def save(self):
         with self.lock:
-            tmp = self.config.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.peers, indent=2))
-            tmp.replace(self.config)
+            replace(self.config, json.dumps(self.peers, indent=2).encode())
 
     def log(self, who, what):
         with self.lock:
             if self.closed.is_set():
                 return
             with self.db:
-                self.db.execute(
+                row = self.db.execute(
                     "insert into log values(?,?,?)", (time.time(), who, str(what)[:4096])
-                )
+                ).lastrowid
+            if row % 100 == 0:
+                self.trim()
+
+    def trim(self):
+        """Keep the latest entries, so that nobody can fill the disk with text."""
+        with self.db:
+            self.db.execute(
+                "delete from log where rowid <= (select max(rowid) from log) - ?", (HISTORY,))
+
+    def clear_history(self):
+        with self.lock:
+            with self.db:
+                self.db.execute("delete from log")
+            self.db.execute("vacuum")
 
     def history(self):
         with self.lock:
@@ -318,6 +356,8 @@ class Node(Discovery):
             self.peers.pop(k, None)
             self.up.pop(k, None)
             self.probes.pop(k, None)
+            self.budgets.pop(k, None)
+            self.questions.pop(k, None)
             self.mesh.routes.clear()
             self.discard_parts(k)
             with self.db:
@@ -345,17 +385,18 @@ class Node(Discovery):
             ):
                 raw.close()
                 continue
-            if not self.gate.acquire(False):
-                self.settle(addr[0])
-                raw.close()
-                continue
             bg(self.handle, raw, addr[0], pairing, generation, None, None, True)
 
     def greet(self, ip):
-        """One address may hold at most half of the workers before it signs in."""
+        """Admit a connection that has not signed in yet.
+
+        Unknown addresses share a limit. An address of a paired device does not
+        count there, so strangers cannot keep paired devices out.
+        """
         with self.lock:
             count = self.strangers.get(ip, 0)
-            if count >= 8:
+            unknown = sum(n for x, n in self.strangers.items() if x not in self.familiar)
+            if count >= PER_ADDRESS or ip not in self.familiar and unknown >= UNKNOWN:
                 return False
             self.strangers[ip] = count + 1
             return True
@@ -366,7 +407,59 @@ class Node(Discovery):
             if count:
                 self.strangers[ip] = count
 
+    def recognize(self, ip):
+        with self.lock:
+            self.familiar[ip] = None
+            self.familiar.move_to_end(ip)
+            while len(self.familiar) > 256:
+                self.familiar.popitem(last=False)
+
+    def enter(self, key):
+        """One paired device may not hold the sessions of all others."""
+        with self.lock:
+            count = self.sessions.get(key, 0)
+            if count >= PER_PEER:
+                return False
+            self.sessions[key] = count + 1
+            return True
+
+    def leave(self, key):
+        with self.lock:
+            count = self.sessions.pop(key) - 1
+            if count:
+                self.sessions[key] = count
+
+    def affordable(self, key):
+        """Spend one message from the budget of a paired device."""
+        with self.lock:
+            record = self.budgets.setdefault(key, ctypes.create_string_buffer(8))
+            return bool(core.pw_budget(record, 8, time.monotonic_ns() // 1000000, INTERVAL, BURST))
+
+    def question(self, key, text):
+        """Ask the user on behalf of a paired device. None means not now.
+
+        One question at a time per device. After three refusals in a row each
+        further one doubles a pause, so that nobody clicks "yes" to get rid of it.
+        """
+        with self.lock:
+            state = self.questions.setdefault(key, dict(open=False, refused=0, quiet=0))
+            if state["open"] or time.monotonic() < state["quiet"]:
+                return None
+            state["open"] = True
+        answer = False
+        try:
+            answer = bool(self.ask(text))
+            return answer
+        finally:
+            with self.lock:
+                state["open"] = False
+                state["refused"] = 0 if answer else state["refused"] + 1
+                if state["refused"] >= 3:
+                    state["quiet"] = time.monotonic() + min(300, 2 ** (state["refused"] - 1))
+
     def handle(self, raw, ip, pairing, generation, origin=None, trial=None, greeted=False):
+        # Connections from the listener get a session only after they sign in.
+        held, entered = not greeted, None
         try:
             with raw:
                 raw.settimeout(8)
@@ -387,6 +480,11 @@ class Node(Discovery):
                     if greeted:
                         self.settle(ip)
                         greeted = False
+                        self.recognize(ip)
+                        held = self.gate.acquire(False)
+                    if not held or not self.enter(key):
+                        return
+                    entered = key
                     msg = recv(s, 1)
                     with self.lock:
                         if key in self.mesh.trials:
@@ -407,7 +505,10 @@ class Node(Discovery):
         finally:
             if greeted:
                 self.settle(ip)
-            self.gate.release()
+            if entered:
+                self.leave(entered)
+            if held:
+                self.gate.release()
 
     def pair(self, ip, port):
         if ip.lower().rstrip(".").endswith(".peerweft.home.arpa"):
@@ -464,6 +565,7 @@ class Node(Discovery):
                 self.direct.stop(uid)
                 self.mesh.cancel(uid)
                 self.peers[uid] = dict(name=name, ip=ip, port=port, pem=pem, auto=False)
+                self.recognize(ip)
                 self.save()
             self.log(name, "Sparowano")
             return uid
@@ -552,6 +654,8 @@ class Node(Discovery):
         op = m["op"]
         if op == "topics":
             return dict(names=sorted(self.topics))
+        if op in ("event", "text", "clip") and not self.affordable(k):
+            return dict(error="Zbyt wiele wiadomości. Spróbuj za chwilę")
         if op == "event":
             self.publish(m["topic"], m["text"], k, m["eid"], m["hops"])
             return dict(ok=True)
@@ -565,7 +669,7 @@ class Node(Discovery):
         if op == "text":
             self.log(p["name"], "↓ " + m["value"][:4000])
         elif op == "clip":
-            if not self.ask(f"{p['name']} wysyła tekst. Skopiować do schowka?"):
+            if not self.question(k, f"{p['name']} wysyła tekst. Skopiować do schowka?"):
                 return dict(error="Odmowa")
             if not hasattr(self, "clip"):
                 return dict(error="Brak schowka")
@@ -595,24 +699,28 @@ class Node(Discovery):
                 return dict(error=BUSY)
             self.busy.add(token)
         try:
-            granted = p["auto"] or self.ask(
-                f"{p['name']} wysyła {name} ({size:,} B).\nPrzyjąć do folderu Odebrane?"
-            )
+            tmp = self.path / (k + token + ".part")
+            missing = size - min(size, tmp.stat().st_size if tmp.exists() else 0)
+            granted = p["auto"] and missing <= self.room(RESERVE_AUTO)
+            if not granted:
+                low = "\nNa dysku zostało mało miejsca." if p["auto"] else ""
+                granted = self.question(
+                    k, f"{p['name']} wysyła {name} ({size:,} B).{low}\nPrzyjąć do folderu Odebrane?"
+                )
+            if granted is None:
+                return dict(error=BUSY)
             if not granted or not self.active(generation) or self.peers.get(k) is not p:
                 return dict(error="Odmowa")
-            tmp = self.path / (k + token + ".part")
             pos = tmp.stat().st_size if tmp.exists() else 0
             if pos > size:
                 tmp.unlink()
                 pos = 0
-            if not core.pw_admit(
-                size,
-                pos,
-                shutil.disk_usage(self.inbox).free,
-                int(k in self.peers),
-                int(granted),
-            ):
-                return dict(error="Brak miejsca lub uprawnień")
+            with self.lock:
+                if not core.pw_admit(
+                    size, pos, self.room(RESERVE), int(k in self.peers), int(granted)
+                ):
+                    return dict(error="Brak miejsca lub uprawnień")
+                self.expected[token] = size - pos
             flow = Transfer(size, pos, lambda: self.active(generation) and self.peers.get(k) is p)
             send(s, 6, dict(offset=pos))
             with tmp.open("ab") as out:
@@ -623,6 +731,7 @@ class Node(Discovery):
                     flow.accepted(len(chunk))
                     out.write(chunk)
                     pos += len(chunk)
+                    self.expected[token] = size - pos
                     self.jobs[token] = ("↓ " + name, pos, size, k)
             verified = digest(tmp) == token
             if not verified:
@@ -631,6 +740,7 @@ class Node(Discovery):
             dest = self.inbox / name
             # Hash before taking the lock. The whole node waits for it.
             same = dest.is_file() and digest(dest) == token
+            mark(tmp)
             with self.lock:
                 flow.finish(verified)
                 if same and dest.is_file():
@@ -646,8 +756,15 @@ class Node(Discovery):
             self.jobs.pop(token, None)
             with self.lock:
                 self.busy.remove(token)
+                self.expected.pop(token, None)
                 if k not in self.peers:
                     self.discard_parts(k)
+
+    def room(self, reserve):
+        """Free space after the reserve and the rest of files on their way."""
+        with self.lock:
+            free = shutil.disk_usage(self.inbox).free
+            return max(0, free - reserve - sum(self.expected.values()))
 
     def file_hash(self, path):
         """Hash once per file version. An offline peer means many attempts."""
@@ -716,7 +833,7 @@ class Node(Discovery):
             if topic not in self.topics and not core.pw_topic(raw, len(raw)):
                 raise ValueError("Nieprawidłowa nazwa kanału (1–48 znaków)")
             self.topics.symmetric_difference_update([topic])
-            self.topic_file.write_text(json.dumps(sorted(self.topics)))
+            replace(self.topic_file, json.dumps(sorted(self.topics)).encode())
 
     def publish(self, topic, text, via=None, eid=None, hops=5):
         if via is None:

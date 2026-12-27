@@ -8,10 +8,10 @@ A module is finished only when its security tests pass. Use maintained libraries
 | --- | --- | --- |
 | S1 | [Threat model](THREAT_MODEL.md) for the whole architecture | Done |
 | S2 | Private keys in the system key store | Done |
-| S3 | Profile isolation and local data | Open: F8, one lock for the Qt and native desktops |
-| S4 | Audit of mTLS and trust | Open: F4, F9 |
+| S3 | Profile isolation and local data | Done for the Qt desktop: F8, F12. The native desktop still needs the same lock, see [NATIVE.md](NATIVE.md). |
+| S4 | Audit of mTLS and trust | Done: F4, F14. Open: F9 |
 | S5 | Pairing | Done: commit and reveal, F1 |
-| S6 | File transfers | Open: F2, F3, F5 |
+| S6 | File transfers | Done: F2, F3, F5, F13, F15 |
 | S7 | Fuzzing and automatic security tests | Open: F6 and the list below |
 | S8 | Continue networking and the native interface | Waiting |
 | S9 | WebRTC, DNS and mesh | Open: F10, F11 |
@@ -51,3 +51,11 @@ The owner moved this step ahead of S3 because of F1.
 3. `Node.exchange`: reveal only after a valid `Hello`, one fixed order, no fallback.
 4. `test_pairing.py`: changed nonce, reflected commitment, skipped or repeated steps, old version, an attacker with its own identity in the middle.
 5. `compatibility.py` checks computers that are already paired. New and old versions cannot pair with each other.
+
+## S3, S4 and S6 plan
+
+1. `profiles.py`, `keystore.py`: private folder, one atomic and durable way to replace settings.
+2. `wire.py`: a timeout for whole messages. `node.py`: places for strangers, sessions per device, budgets, one question at a time, reserve of disk space, bounded history.
+3. `policy.blood`: the budget. `main.blood`: deceptive names. `origin.py`: marks on received files.
+4. `desktop.py`: plain text in every dialog, erase the history, a lock that does not age.
+5. `test_hardening.py`: each attack must fail while other devices keep working.

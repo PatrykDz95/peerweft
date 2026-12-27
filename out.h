@@ -27,6 +27,7 @@ extern uint8_t pw_alias(const uint8_t *name_ptr, size_t name_len);
 extern uint8_t pw_allowed(uint8_t phase, uint8_t kind);
 extern uint64_t pw_backoff(uint64_t attempt);
 extern uint8_t pw_battery(const uint8_t *sample_ptr, size_t sample_len);
+extern uint8_t pw_budget(uint8_t *state_ptr, size_t state_len, uint64_t now, uint64_t interval, uint64_t burst);
 extern uint8_t pw_candidate(uint8_t local, const uint8_t *line_ptr, size_t line_len);
 extern uint64_t pw_chunk(uint64_t total, uint64_t offset);
 extern uint64_t pw_control(uint8_t kind, const uint8_t *src_ptr, size_t src_len, uint8_t *dst_ptr, size_t dst_len);

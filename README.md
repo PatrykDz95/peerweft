@@ -52,6 +52,7 @@ See the [standalone Blood GTK experiment](experiments/gtk/README.md) for a Linux
 | [web_guest.py](web_guest.py), [guest_files.py](guest_files.py) and [guest_page.py](guest_page.py) | One foreground phone session, its files and the page that the computer serves. The browser side is in [web](web/PROTOCOL.md) and uses the same Blood module |
 | [hash.blood](hash.blood) | SHA-256 for browsers without a secure context |
 | [keystore.py](keystore.py) | Encrypted identity key with its password in the system key store |
+| [origin.py](origin.py) | Marks received files as foreign for Windows and macOS |
 | [pairing.py](pairing.py) | Commitment and code that two people compare while pairing |
 | [node.py](node.py) | IPv4 sockets, discovery, pairing, messaging and file I/O |
 | [desktop.py](desktop.py), [guest_dialog.py](guest_dialog.py) and [extras.py](extras.py) | Qt desktop, the phone window, persistent queue, folder copies and BLE battery readings |

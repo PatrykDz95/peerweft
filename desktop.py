@@ -55,7 +55,7 @@ from extras import Backup, Outbox, battery, nearby
 from invitation import Refused, export, load
 from node import Node, addresses, bg, label
 from wire import core
-from profiles import locate, open_identity, prepare_fresh, selected
+from profiles import locate, open_identity, prepare_fresh, private_folder, selected
 
 STYLE = """
 QWidget{background:#10141d;color:#eef3fc;font:14px 'Inter','Segoe UI','DejaVu Sans'}
@@ -466,6 +466,7 @@ class DirectDialog(QDialog):
         ))
         box = QMessageBox(self)
         box.setWindowTitle("Raport lokalny")
+        box.setTextFormat(Qt.PlainText)
         box.setText(text)
         box.setInformativeText("Raport pozostaje na tym komputerze.")
         copy = box.addButton("Kopiuj raport", QMessageBox.ActionRole)
@@ -951,12 +952,17 @@ class Window(QWidget):
             self.task(lambda: self.n.call(k, "clip", value=data))
 
     def ask_local(self, s):
-        return (
-            QMessageBox.question(
-                self, "Peerweft", s, QMessageBox.Yes | QMessageBox.No, QMessageBox.No
-            )
-            == QMessageBox.Yes
-        )
+        # Never QMessageBox.question(): it reads HTML in the name of a device.
+        box = QMessageBox(self)
+        box.setWindowTitle("Peerweft")
+        box.setIcon(QMessageBox.Question)
+        box.setTextFormat(Qt.PlainText)
+        box.setText(s)
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        box.button(QMessageBox.Yes).setText("Tak")
+        box.button(QMessageBox.No).setText("Nie")
+        box.setDefaultButton(QMessageBox.No)
+        return box.exec() == QMessageBox.Yes
 
     def network_settings(self):
         dns = self.n.dns
@@ -1075,7 +1081,8 @@ class Window(QWidget):
             self.message(str(exc))
 
     def settings(self):
-        actions = ["Zmień nazwę", "Otwórz folder odebranych plików", "Utwórz nowy profil", "Sieć i prywatny DNS"]
+        actions = ["Zmień nazwę", "Otwórz folder odebranych plików", "Utwórz nowy profil", "Sieć i prywatny DNS",
+                   "Wyczyść historię"]
         choice, ok = QInputDialog.getItem(
             self, "Ustawienia", "Profil · " + self.n.uid[:16] + "\n" + key_status(self.n.path),
             actions, 0, False
@@ -1089,6 +1096,12 @@ class Window(QWidget):
             return self.network_settings()
         if choice == actions[2]:
             return self.fresh_profile()
+        if choice == actions[4]:
+            if self.ask_local("Usunąć wszystkie wiadomości i wpisy o transferach z tego "
+                              "komputera? Odebrane pliki pozostaną."):
+                self.n.clear_history()
+                self.message("Wyczyszczono historię")
+            return
         name, ok = QInputDialog.getText(
             self,
             "Ustawienia",
@@ -1261,8 +1274,10 @@ def main():
             QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation),
         )
     )
-    path.mkdir(0o700, parents=True, exist_ok=True)
+    private_folder(path)
     lock = QLockFile(str(path / "active.lock"))
+    # The lock belongs to a running process, however old it is.
+    lock.setStaleLockTime(0)
     if not lock.tryLock(0):
         QMessageBox.information(None, "Peerweft", "Ten profil jest już otwarty.")
         return
