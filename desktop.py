@@ -55,7 +55,14 @@ from extras import Backup, Outbox, battery, nearby
 from invitation import Refused, export, load
 from node import Node, addresses, bg, label
 from wire import core
-from profiles import locate, open_identity, prepare_fresh, private_folder, selected
+from profiles import (
+    claim,
+    locate,
+    open_identity,
+    prepare_fresh,
+    private_folder,
+    selected,
+)
 
 STYLE = """
 QWidget{background:#10141d;color:#eef3fc;font:14px 'Inter','Segoe UI','DejaVu Sans'}
@@ -1292,7 +1299,9 @@ def main():
     lock = QLockFile(str(path / "active.lock"))
     # The lock belongs to a running process, however old it is.
     lock.setStaleLockTime(0)
-    if not lock.tryLock(0):
+    # The second lock is shared with the native desktop.
+    native = claim(path) if lock.tryLock(0) else None
+    if not native:
         QMessageBox.information(None, "Peerweft", "Ten profil jest już otwarty.")
         return
     root = path
@@ -1325,6 +1334,7 @@ def main():
     win.show()
     app.exec()
     win.n.close()
+    native.close()
 
 
 if __name__ == "__main__":

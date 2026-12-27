@@ -1,10 +1,12 @@
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from node import Node
-from profiles import MARKER, prepare_fresh, selected
+from profiles import MARKER, claim, prepare_fresh, selected
 
 
 class Profiles(unittest.TestCase):
@@ -39,6 +41,19 @@ class Profiles(unittest.TestCase):
                 prepare_fresh(self.root, previous, "Laptop")
         self.assertEqual(selected(self.root), previous)
         self.assertFalse(list(self.root.glob(".selector-*")))
+
+    def test_one_process_owns_a_folder(self):
+        first = claim(self.root)
+        self.assertTrue(first)
+        self.assertIsNone(claim(self.root))
+        code = "import sys, profiles; sys.exit(3 if profiles.claim(sys.argv[1]) is None else 0)"
+        command = [sys.executable, "-c", code, str(self.root)]
+        self.assertEqual(subprocess.run(command, cwd=Path(__file__).parent).returncode, 3)
+        first.close()
+        self.assertEqual(subprocess.run(command, cwd=Path(__file__).parent).returncode, 0)
+        again = claim(self.root)
+        self.assertTrue(again)
+        again.close()
 
     def test_reject_invalid_selector_and_missing_keys(self):
         for name in ("../other", "", "profile-" + "0"*32):

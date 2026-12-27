@@ -1,0 +1,56 @@
+namespace peerweft
+
+// Test only. A person answers through another process in the disposable directory.
+// question: canonical JSON, written before anything is accepted.
+// decision: "yes " or "no " and the SHA-256 of that exact question. An answer
+//           prepared for another offer never fits.
+// paused:   the file exists while the network is paused.
+@derive(std.Json) struct Question { device: str, name: str, size: u64, id: str }
+
+fn paused() -> bool needs { std.sys.Fs } { !(missing("paused") ?? false) }
+
+// Trust can end at any time. An unreadable record counts as revoked.
+fn trusted(pin:[u8]) -> bool needs { std.sys.Fs } {
+    let current=std.sys.Fs.read_regular_bounded_nofollow("pin",32) ?? std.bytes.Bytes.new()
+    current.len()==32 && current.view_of().eq(pin)
+}
+
+fn permitted(pin:[u8]) -> bool needs { std.sys.Fs } { !paused() && trusted(pin) }
+
+// 0 no answer yet, 1 yes, 2 no or an answer to another question.
+fn answer(text:str,token:str) -> u8 {
+    if text=="yes ${token}" {return 1}
+    2
+}
+
+fn ask(offer:Offer,pin:[u8],limit_ms:u64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let device=load_label("peer")?
+    if device=="" || !permitted(pin) {return false}
+    let question=std.json.encode(Question {device:device,name:offer.name.clone(),size:offer.size,id:offer.hash.clone()})
+    let token=checksum(question,65536)
+    std.sys.Fs.write_atomic("question",std.bytes.of_str(question))?
+    defer {std.sys.Fs.remove("question") ?? ()}
+    let state=[0u8;17]
+    let start=std.sys.Clock.now()/1000000
+    let ticket=session(mut state,0,start,0)
+    while true {
+        let now=std.sys.Clock.now()/1000000
+        if now-start>=limit_ms {return false}
+        if paused() {session(mut state,1,now,0)}
+        if session(mut state,6,now,ticket)!=1 || !trusted(pin) {return false}
+        if !missing("decision")? {
+            let raw=std.sys.Fs.read_regular_bounded_nofollow("decision",68)?
+            return answer(raw.to_str() ?? "",token)==1
+        }
+        std.time.sleep(std.time.millis(20))
+    }
+    false
+}
+
+test "an answer fits one question" {
+    assert answer("yes abc","abc")==1
+    assert answer("no abc","abc")==2
+    assert answer("yes abd","abc")==2
+    assert answer("yes abc\n","abc")==2
+    assert answer("","abc")==2
+}

@@ -73,6 +73,7 @@ def exercise_profiles(binary):
                         raise RuntimeError("Profile lock probe did not start")
                     time.sleep(.025)
                 check(20)
+                assert profiles.claim(root) is None, "Qt could open a profile in native use"
                 switch(first.name, second.name, 20)
                 transfer = subprocess.run([binary, "1", "--fixture"], cwd=root, timeout=5)
                 assert transfer.returncode == 20
@@ -81,6 +82,12 @@ def exercise_profiles(binary):
                 holder.kill()
                 holder.wait(timeout=5)
                 holder.stdin.close()
+        assert check() == selected
+        owner = profiles.claim(root)
+        assert owner
+        check(20)
+        switch(first.name, second.name, 20)
+        owner.close()
         assert check() == selected
         qt = root / "active.lock"
         qt.touch()

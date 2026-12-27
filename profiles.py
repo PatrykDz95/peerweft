@@ -12,6 +12,44 @@ from wire import context, identity
 MARKER = "active-profile"
 
 
+def claim(root):
+    """Take the lock that the native Blood desktop uses for the same folder.
+
+    Returns None while another process holds it. Keep the result: the system
+    releases the lock when the file closes, also after a crash.
+    """
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    file = os.fdopen(os.open(Path(root) / "native.lock", flags, 0o600), "r+b")
+    try:
+        if os.name == "nt":
+            import ctypes
+            import msvcrt
+            from ctypes import wintypes
+
+            class Overlapped(ctypes.Structure):
+                _fields_ = [("internal", ctypes.c_void_p * 2), ("low", wintypes.DWORD),
+                            ("high", wintypes.DWORD), ("event", wintypes.HANDLE)]
+
+            lock = ctypes.WinDLL("kernel32", use_last_error=True).LockFileEx
+            lock.argtypes = [wintypes.HANDLE, *[wintypes.DWORD] * 4, ctypes.POINTER(Overlapped)]
+            # Blood locks one byte at this offset for "the whole file".
+            place = Overlapped(low=0, high=0x7FFFFFFF)
+            # Exclusive, and fail at once.
+            if not lock(msvcrt.get_osfhandle(file.fileno()), 3, 0, 1, 0, ctypes.byref(place)):
+                raise BlockingIOError
+        else:
+            import fcntl
+
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        file.close()
+        return None
+    except BaseException:
+        file.close()
+        raise
+    return file
+
+
 def private_folder(path):
     """Create the profile folder or take it back from other accounts."""
     path.mkdir(0o700, parents=True, exist_ok=True)

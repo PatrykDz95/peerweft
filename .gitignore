@@ -28,6 +28,7 @@ topics.json
 backup.json
 active-profile
 active.lock
+native.lock
 key-store.json
 .selector-*
 profile-*/
