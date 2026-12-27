@@ -52,6 +52,7 @@ See the [standalone Blood GTK experiment](experiments/gtk/README.md) for a Linux
 | [web_guest.py](web_guest.py), [guest_files.py](guest_files.py) and [guest_page.py](guest_page.py) | One foreground phone session, its files and the page that the computer serves. The browser side is in [web](web/PROTOCOL.md) and uses the same Blood module |
 | [hash.blood](hash.blood) | SHA-256 for browsers without a secure context |
 | [keystore.py](keystore.py) | Encrypted identity key with its password in the system key store |
+| [authorship.py](authorship.py) | Signature of channel messages |
 | [origin.py](origin.py) | Marks received files as foreign for Windows and macOS |
 | [pairing.py](pairing.py) | Commitment and code that two people compare while pairing |
 | [node.py](node.py) | IPv4 sockets, discovery, pairing, messaging and file I/O |
@@ -64,7 +65,7 @@ Each request opens a TLS connection. An eight-byte header carries the PW marker,
 - Discovery advertises an ID and ports via `_peerweft._tcp.local.`, and the name only while an invitation is open. It stops during a pause and can be turned off. Names are self-reported. Compare the entire pairing code on both physical displays during the first TLS exchange. Both computers need the same pairing version. Older builds are refused. Subsequent requests use mutual TLS and certificate fingerprints.
 - Each device generates a self-signed certificate valid for one year. Revocation is local. A warning appears during the final 30 days, on expiry or if the certificate is not yet valid. There is no automatic rotation. Use the [profile change procedure](START.txt) before expiry. Each new identity requires independent verification on both computers.
 - The identity key is encrypted and its password is kept by Windows DPAPI, the macOS keychain or the Linux Secret Service. Without such a store the key has file permissions only, and the app says so. The history is encrypted with the same protection. Received files stay on disk without additional encryption by the app. Never publish your profile or attach it to issues.
-- Channels forward messages through paired subscribers for up to five hops. Intermediaries can read and modify content. Paired peers can see subscription names. Each node remembers the latest 2,048 event IDs in memory. Delivery is best effort.
+- Channels forward messages through paired subscribers for up to five hops. Intermediaries can read them. The author signs each message, so paired devices notice a change. Without a direct pairing the author is shown as unconfirmed. Paired peers can see subscription names. Each node remembers the latest 2,048 event IDs in memory. Delivery is best effort.
 - The map shows paired peers and labels routed sessions. Mesh links can use an operator-provided reachable peer for reverse connections. Private DNS is loopback-only. No system VPN or public rendezvous service is installed.
 
 ## Build and test

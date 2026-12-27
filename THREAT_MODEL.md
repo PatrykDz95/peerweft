@@ -59,10 +59,6 @@ Received files, the names of paired devices and the paths in the queue are reada
 
 They last one year and revocation is local. A lost computer must be removed on every other one by hand.
 
-### F11 · Low · Channel messages have no signed author (S9)
-
-Every subscriber that forwards a message can change it. This is documented in [README.md](README.md).
-
 ## Fixed findings
 
 ### F1 · High · The pairing code could be matched in advance (S5)
@@ -118,6 +114,10 @@ When the identity key is encrypted, senders and texts of the history are too: AE
 ### F10 · Low · Discovery identified the computer (S9)
 
 Everyone in the network could read the chosen name while the app ran, also during a pause. The name is now announced only while an invitation is open. A pause ends the announcement. The settings can turn it off completely. While it is on, the permanent fingerprint stays visible, because paired devices find each other by it.
+
+### F11 · Low · Channel messages had no signed author (S9)
+
+A computer that forwards a message could change it or invent its author. The author now signs topic, text, message ID and time with the identity key, see [authorship.py](authorship.py). A device that is paired with the author drops a changed message without passing it on, and the original still arrives. Other devices show the author as unconfirmed, and so do messages that passed an older version. Every subscriber can read a message and sees the fingerprint of its author.
 
 ## Identity key at rest
 

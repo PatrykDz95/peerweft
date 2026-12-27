@@ -16,6 +16,7 @@ from pathlib import Path
 
 from zeroconf import IPVersion, ServiceBrowser, ServiceInfo, Zeroconf
 
+import authorship
 import keystore
 import pairing
 from direct import Links
@@ -51,6 +52,8 @@ SESSIONS, PER_PEER = 32, 12
 BURST, INTERVAL = 60, 1000
 HISTORY = 5000
 NEARBY = 256
+# Seconds after which a signed channel message is shown as late.
+LATE = 600
 # Free space that stays when a person approves a file, or nobody is asked.
 RESERVE, RESERVE_AUTO = 64 << 20, 2 << 30
 
@@ -730,7 +733,8 @@ class Node(Discovery):
         if op in ("event", "text", "clip") and not self.affordable(k):
             return dict(error="Zbyt wiele wiadomości. Spróbuj za chwilę")
         if op == "event":
-            self.publish(m["topic"], m["text"], k, m["eid"], m["hops"])
+            self.publish(m["topic"], m["text"], k, m["eid"], m["hops"],
+                         m.get("author"), m.get("sent"), m.get("sig"))
             return dict(ok=True)
         if op == "ping":
             return dict(
@@ -908,12 +912,26 @@ class Node(Discovery):
             self.topics.symmetric_difference_update([topic])
             replace(self.topic_file, json.dumps(sorted(self.topics)).encode())
 
-    def publish(self, topic, text, via=None, eid=None, hops=5):
+    def publish(self, topic, text, via=None, eid=None, hops=5, author=None, sent=None, sig=None):
         if via is None:
-            eid = secrets.token_hex(16)
+            eid, author, sent = secrets.token_hex(16), self.uid, int(time.time())
+            sig = authorship.sign(self.path, topic, text, eid, author, sent)
         # Reuse the wire schema before updating the local event ring or history.
         event = dict(op="event", topic=topic, text=text, hops=hops, eid=eid)
+        if author:
+            event.update(author=author, sent=sent, sig=sig)
         canonical(2, json.dumps(event, ensure_ascii=False).encode())
+        who = "Ty"
+        if via is not None:
+            # Check first. A forged copy must not hide the original that follows.
+            known = self.peers.get(author)
+            if author == self.uid or known and not authorship.valid(event, known["pem"]):
+                return
+            who = known["name"] if known else "autor niepotwierdzony"
+            if known and abs(time.time() - sent) > LATE:
+                who += " (stara wiadomość lub zły zegar)"
+            if author != via:
+                who += ", przez " + self.peers[via]["name"]
         with self.lock:
             hops = core.pw_event(
                 self.seen,
@@ -925,10 +943,7 @@ class Node(Discovery):
             )
             if not hops:
                 return
-        self.log(
-            "#" + topic + " · " + ("przez " + self.peers[via]["name"] if via else "Ty"),
-            text,
-        )
+        self.log("#" + topic + " · " + who, text)
         if hops <= 1:
             return
 
@@ -938,14 +953,7 @@ class Node(Discovery):
                     continue
                 try:
                     if topic in self.call(peer, "topics")["names"]:
-                        self.call(
-                            peer,
-                            "event",
-                            topic=topic,
-                            text=text,
-                            eid=eid,
-                            hops=hops - 1,
-                        )
+                        self.call(peer, **dict(event, hops=hops - 1))
                 except (OSError, EOFError, KeyError, ValueError):
                     pass
 
