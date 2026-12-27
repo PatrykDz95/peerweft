@@ -30,3 +30,45 @@ attempt and close all streams. Do not reconnect automatically. Guest access
 does not confer desktop trust or access to existing device lists, filesystem
 paths, clipboard, relay, DNS or BLE. Limit the first probe to synthetic bytes.
 No public deployment until the trust boundary and device behavior are reviewed.
+
+## Foreground guest trial
+
+The binary probe is tested separately from the interactive guest channel.
+The latter requires explicit approval before applying each description.
+The browser creates one ordered, reliable `peerweft-guest-v1` data channel.
+Each message carries exactly one Blood frame. Kind 3 is UTF-8 chat, initially
+the reserved ping/pong exchange. Kind 4 is a guest file event. These meanings
+are scoped to this channel. Nothing is passed to the desktop RPC dispatcher.
+
+Only one file may be active at a time. O announces [name, size, SHA-256 hex]
+as UTF-8 JSON. N declines. A grants credit for exactly one D fragment of up to
+16 KiB, respecting the next Blood chunk boundary. After the final A, E asks
+the receiver to verify the complete file. V confirms verified receipt.
+On the PC a new destination is created exclusively after verification.
+On the browser receipt means the bytes are ready for a separate download.
+A simultaneous offer, invalid sequence, digest mismatch or interrupted
+channel ends the session. Cancel by ending the session. No partial resume.
+Memory is bounded per transfer by a 10 MiB input cap plus working copies.
+
+## Private setup
+
+1. From a clean checkout run `python web/build.py`. Serve only the resulting
+   `build/web/` directory on a dedicated trusted HTTPS origin. Use the
+   application/wasm MIME type. Do not serve the repo, desktop profiles or logs.
+   Configure frame-ancestors 'none' as a CSP response header. The static host
+   serves the app and is trusted with its code. It does not carry file data.
+2. Install the base and optional desktop dependencies from [NETWORK.md](../NETWORK.md).
+   Set `PEERWEFT_WEB_URL` to the exact HTTPS directory URL with a trailing slash,
+   then launch the desktop. Without a configured origin the feature stays hidden.
+3. Choose “Połącz telefon”. Scan the QR privately on the same Wi-Fi. Press
+   “Utwórz ofertę”. Pass the copied offer to the PC, copy it there and approve.
+   Send the copied reply back and press “Zatwierdź i połącz”. Use a separate
+   trusted channel for these texts. Expire after two minutes if not connected.
+4. Send a message and a disposable photo both ways. Download the file before
+   ending the session. Keep the tab visible. If interrupted, start a fresh QR.
+   Test denied saves, duplicate names, sleep, foreground return and cancellation.
+   Record only device class, browser version, build and pass/fail.
+
+No web origin is deployed or preconfigured. No TURN, external STUN, user
+accounts, background transfer, persistent trust or automatic signaling.
+This experiment does not authorize public hosting or claim an audited protocol.

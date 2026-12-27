@@ -167,6 +167,32 @@ def direct_trial(w, peer, folder):
     b.close()
 
 
+def guest_trial(w, folder):
+    from guest_dialog import GuestDialog
+
+    d = GuestDialog(w, "https://example.org/")
+    d.show()
+    assert not d.image.pixmap().isNull()
+    d.update_session("connected", "")
+    path = folder / "test.jpg"
+    with patch.object(QFileDialog, "getSaveFileName", return_value=(str(path), "")):
+        d.update_session("file", ("test.jpg", 4))
+        assert d.link.outbox.get_nowait() == ("accept", True)
+        d.update_session("download", b"test")
+        assert path.read_bytes() == b"test"
+        assert d.link.outbox.get_nowait() == ("saved",)
+        d.update_session("file", ("test.jpg", 4))
+        assert d.link.outbox.get_nowait() == ("accept", False)
+        assert path.read_bytes() == b"test"
+    w.n.paused = True
+    d.tick()
+    assert d.cancel.is_set() and not d.isVisible()
+    w.n.paused = False
+    assert not d.active()
+    d.update_session("chat", "late")
+    assert not d.transcript.toPlainText()
+
+
 def readout():
     first = pace(None, 10.0, 0)
     assert first == (10.0, 0, 0.0)
@@ -234,6 +260,7 @@ with tempfile.TemporaryDirectory() as d:
             w.network_settings()
         assert w.key() == peers[0].uid
         direct_trial(w, peers[2], path)
+        guest_trial(w, path)
         # The file above appears in the inbox a moment before its job ends.
         wait(lambda: not w.n.jobs)
         w.map.snapshot()

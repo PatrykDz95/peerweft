@@ -44,7 +44,7 @@ class GuestDialog(QDialog):
         self.generation = self.node._transition(0)
         self.cancel = threading.Event()
         self.guest = Guest()
-        self.link = BrowserLink(self.guest, core, self.event.emit)
+        self.link = BrowserLink(self.guest, core, self.post)
         self.event.connect(self.update_session)
         layout = QVBoxLayout(self)
         self.status = QLabel()
@@ -80,6 +80,20 @@ class GuestDialog(QDialog):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(250)
+
+    def post(self, kind, value):
+        if not self.cancel.is_set():
+            try:
+                self.event.emit(kind, value)
+            except RuntimeError:
+                # The window may have been destroyed during ICE gathering.
+                self.cancel.set()
+
+    def control(self, command):
+        try:
+            self.link.outbox.put_nowait(command)
+        except queue.Full:
+            self.reject()
 
     def active(self):
         return not self.cancel.is_set() and self.node.active(self.generation)
@@ -130,14 +144,14 @@ class GuestDialog(QDialog):
             try:
                 asyncio.run(self.link.run(library(), sdp, self.active))
             except Exception:
-                self.event.emit("failed", "")
+                self.post("failed", "")
             else:
-                self.event.emit("ended", "")
+                self.post("ended", "")
 
         threading.Thread(target=worker, daemon=True).start()
 
     def update_session(self, kind, value):
-        if self.cancel.is_set():
+        if not self.active():
             return
         if kind == "answer":
             self.reply = value
@@ -157,7 +171,7 @@ class GuestDialog(QDialog):
             if not self.active():
                 return
             self.destination = Path(path) if path and not Path(path).exists() else None
-            self.link.outbox.put_nowait(("accept", self.destination is not None))
+            self.control(("accept", self.destination is not None))
         elif kind == "download":
             if not self.active() or not self.destination:
                 return
@@ -171,7 +185,7 @@ class GuestDialog(QDialog):
                         self.destination.unlink(missing_ok=True)
                         raise
                 self.destination = None
-                self.link.outbox.put_nowait(("saved",))
+                self.control(("saved",))
             except OSError:
                 self.stop()
                 self.status.setText("Nie udało się zapisać pliku. Zakończono sesję.")
