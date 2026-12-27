@@ -177,6 +177,47 @@ class Protection(Profile):
         self.assertFalse(Memory.passwords)
 
 
+class History(Profile):
+    def node(self):
+        node = Node(self.root, "Laptop", host="127.0.0.1", discover=False)
+        self.addCleanup(node.close)
+        return node
+
+    def disk(self):
+        return b"".join(p.read_bytes() for p in self.root.glob("activity.db*"))
+
+    def test_messages_are_not_readable_on_disk(self):
+        node = self.node()
+        node.log("Anna", "stara wiadomość tajne-1")
+        self.assertIn(b"tajne-1", self.disk())
+        node.close()
+        open_identity(self.root, memory)
+        restart()
+        node = self.node()
+        self.assertEqual(node.history()[0][1:], ("Anna", "stara wiadomość tajne-1"))
+        node.log("Bartek", "nowa tajne-2")
+        self.assertEqual(node.history()[0][1:], ("Bartek", "nowa tajne-2"))
+        node.close()
+        data = self.disk()
+        for text in (b"tajne", b"Anna", b"Bartek"):
+            self.assertNotIn(text, data)
+
+    def test_changed_or_moved_entry_is_reported(self):
+        open_identity(self.root, memory)
+        node = self.node()
+        for text in ("pierwsza", "druga"):
+            node.log("Anna", text)
+        first, second = (row[0] for row in node.db.execute("select what from log order by rowid"))
+        with node.db:
+            node.db.execute("update log set what=? where rowid=1", (second,))
+            node.db.execute("update log set what=? where rowid=2", (second[:-1] + b"x",))
+        for entry in node.history():
+            self.assertEqual(entry[1:], ("Peerweft", "Nie można odczytać wpisu"))
+        with node.db:
+            node.db.execute("update log set what=? where rowid=1", (first,))
+        self.assertEqual(node.history()[1][2], "pierwsza")
+
+
 class Lockout(Profile):
     def setUp(self):
         super().setUp()

@@ -19,7 +19,11 @@ import sys
 from pathlib import Path
 
 from cryptography import x509
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import serialization as ser
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 KEY, CERTIFICATE, RECORD = "private.pem", "public.pem", "key-store.json"
 ENCRYPTED = b"-----BEGIN ENCRYPTED PRIVATE KEY-----"
@@ -364,3 +368,30 @@ def load(folder):
 def protection(folder):
     """The store that guards the key, or None for file permissions only."""
     return _record(Path(folder))["store"] if password(folder) else None
+
+
+class Box:
+    """AES-256-GCM for text next to the key. Its key comes from the password."""
+
+    VERSION = b"\x01"
+
+    def __init__(self, secret, purpose):
+        self.cipher = AESGCM(HKDF(SHA256(), 32, None, purpose).derive(secret))
+
+    def seal(self, data, context):
+        nonce = os.urandom(12)
+        return self.VERSION + nonce + self.cipher.encrypt(nonce, data, context)
+
+    def open(self, data, context):
+        if data[:1] != self.VERSION or len(data) < 29:
+            raise ValueError("Unknown format")
+        try:
+            return self.cipher.decrypt(data[1:13], data[13:], context)
+        except InvalidTag:
+            raise ValueError("Damaged entry") from None
+
+
+def box(folder):
+    """None when the key itself is not encrypted. Hiding text next to it is no use."""
+    secret = password(folder)
+    return Box(secret, b"peerweft history v1") if secret else None

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from zeroconf import IPVersion, ServiceBrowser, ServiceInfo, Zeroconf
 
+import keystore
 import pairing
 from direct import Links
 from invitation import Invitations
@@ -118,7 +119,8 @@ class Discovery:
             return
         self.invites[key] = pair
         self.near[key] = (
-            label((props.get(b"name") or b"").decode(errors="replace")),
+            # Empty while the other computer does not invite anyone.
+            props.get(b"name") and label(props[b"name"].decode(errors="replace")) or "",
             target,
             info.port,
         )
@@ -131,26 +133,50 @@ class Discovery:
                 self.near.pop(k, None)
 
     def announce(self):
-        """Advertise now and again whenever the local addresses change."""
-        current = problem = None
+        """Follow the local addresses and what the user wants others to see.
+
+        Nothing is sent while paused. A hidden computer still finds others.
+        """
+        network = shown = problem = None
         while not self.closed.is_set():
-            local = addresses()
-            if local != current:
+            self.beacon.clear()
+            local = None if self.paused else addresses()
+            wanted = None if self.hidden else bool(self.invitation_seconds())
+            if local != network or wanted != shown:
                 try:
                     with self.advertising:
-                        self.withdraw()
+                        if local != network or not self.z:
+                            self.withdraw()
+                            network = shown = None
+                            if self.closed.is_set():
+                                return
+                            if local:
+                                self.browse(local)
+                            network = local
                         if self.closed.is_set():
                             return
-                        self.advertise(local)
-                    current, problem = local, None
+                        if self.z and wanted != shown:
+                            self.advertise(local, wanted)
+                        shown = wanted
+                    problem = None
                 except Exception as e:
+                    network = shown = None
                     if str(e) != problem:
                         problem = str(e)
                         self.log("mDNS", problem)
-            self.closed.wait(ANNOUNCE)
+            self.beacon.wait(ANNOUNCE)
 
-    def advertise(self, local):
+    def browse(self, local):
         self.z = Zeroconf(interfaces=local, ip_version=IPVersion.V4Only)
+        self.browser = ServiceBrowser(self.z, SERVICE, self)
+
+    def advertise(self, local, inviting):
+        """Paired devices need the ID. The name is only for choosing a new one."""
+        if inviting is None:
+            if self.info:
+                self.z.unregister_service(self.info)
+                self.info = None
+            return
         info = ServiceInfo(
             SERVICE,
             self.uid[:40] + "." + SERVICE,
@@ -158,14 +184,25 @@ class Discovery:
             parsed_addresses=local,
             properties={
                 "pair": str(self.pairport),
-                "name": self.name,
+                "name": self.name if inviting else "",
                 "id": self.uid,
             },
             server="pw-" + self.uid[:16] + ".local.",
         )
-        self.browser = ServiceBrowser(self.z, SERVICE, self)
-        self.z.register_service(info)
+        if self.info:
+            self.z.update_service(info)
+        else:
+            self.z.register_service(info)
         self.info = info
+
+    def show(self, visible):
+        """Stay in the local network without being announced there."""
+        if visible:
+            self.hidden_file.unlink(missing_ok=True)
+        else:
+            replace(self.hidden_file, b"")
+        self.hidden = not visible
+        self.beacon.set()
 
     def withdraw(self):
         z, info = self.z, self.info
@@ -211,11 +248,16 @@ class Node(Discovery):
         self.invites = {}
         self.z = self.info = None
         self.advertising = threading.Lock()
+        self.beacon = threading.Event()
+        self.hidden_file = self.path / "hidden"
+        self.hidden = self.hidden_file.exists()
         self.hashes = {}
         self.db = sqlite3.connect(self.path / "activity.db", check_same_thread=False)
         # Deleted messages are overwritten, not only marked as free space.
         self.db.execute("pragma secure_delete=on")
         self.db.execute("create table if not exists log(t,who,what)")
+        self.box = keystore.box(self.path)
+        self.seal_history()
         self.trim()
         self.config = self.path / "peers.json"
         self.peers = json.loads(self.config.read_text()) if self.config.exists() else {}
@@ -279,9 +321,12 @@ class Node(Discovery):
             self.invitations.cancel()
             self.mesh.cancel()
             self.mesh.routes.clear()
+        self.beacon.set()
 
     def toggle_invitation(self):
-        return self._transition(3)
+        seconds = self._transition(3)
+        self.beacon.set()
+        return seconds
 
     def invitation_seconds(self):
         return self._transition(4)
@@ -295,6 +340,7 @@ class Node(Discovery):
                 return
             self.paused = True
             self.closed.set()
+            self.beacon.set()
             self.db.close()
             self.dns.close()
         self.direct.close()
@@ -324,10 +370,36 @@ class Node(Discovery):
                 return
             with self.db:
                 row = self.db.execute(
-                    "insert into log values(?,?,?)", (time.time(), who, str(what)[:4096])
+                    "insert into log values(?,?,?)", self.sealed(time.time(), who, str(what)[:4096])
                 ).lastrowid
             if row % 100 == 0:
                 self.trim()
+
+    def sealed(self, t, who, what):
+        """Encrypt the text of one entry when the profile has an encrypted key."""
+        if not self.box:
+            return t, who, what
+        return t, None, self.box.seal(json.dumps([who, what]).encode(), repr(t).encode())
+
+    def entry(self, t, who, what):
+        if not isinstance(what, bytes):
+            return t, who, what
+        try:
+            return (t, *json.loads(self.box.open(what, repr(t).encode())))
+        except (AttributeError, ValueError):
+            return t, "Peerweft", "Nie można odczytać wpisu"
+
+    def seal_history(self):
+        """Encrypt entries from before the key was protected."""
+        if not self.box:
+            return
+        rows = self.db.execute("select rowid,* from log where typeof(what)!='blob'").fetchall()
+        with self.db:
+            for row, *entry in rows:
+                self.db.execute("update log set t=?,who=?,what=? where rowid=?",
+                                (*self.sealed(*entry), row))
+        if rows:
+            self.db.execute("vacuum")
 
     def trim(self):
         """Keep the latest entries, so that nobody can fill the disk with text."""
@@ -345,9 +417,10 @@ class Node(Discovery):
         with self.lock:
             if self.closed.is_set():
                 return []
-            return self.db.execute(
+            rows = self.db.execute(
                 "select * from log order by rowid desc limit 120"
             ).fetchall()
+        return [self.entry(*row) for row in rows]
 
     def forget(self, k):
         with self.lock:

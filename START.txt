@@ -30,12 +30,14 @@ Using the desktop
   versions get a prefix. Deletions do not propagate.
 - “Ustawienia” → “Wyczyść historię” erases messages and transfer entries on
   this computer. Received files stay.
+- “Ustawienia” → “Sieć i prywatny DNS” → “Ukryj ten komputer w sieci lokalnej”
+  stops the announcement completely. Others then pair by typing the address.
 - “Kanały” joins a named channel. Click again to send a message. Other
   subscribers can read and relay the content. Use test messages only.
   Clipboard sharing sends text manually.
 - “Bluetooth” shares a battery snapshot with paired computers. Click the BLE
   percentage button to stop sharing. This requires a BLE device with the Battery Service.
-- “Wstrzymaj” pauses activity while mDNS advertising continues.
+- “Wstrzymaj” pauses activity and stops announcing this computer.
   This closes pairing and cancels pending approvals. After resuming, open
   a fresh invitation to pair. If a system
   tray is available, closing the window leaves Peerweft running. Quit from

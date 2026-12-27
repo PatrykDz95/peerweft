@@ -824,7 +824,7 @@ class Window(QWidget):
         nodes = [
             f"{name}  •  {ip}:{self.n.invites[k]}"
             for k, (name, ip, _) in self.n.near.copy().items()
-            if k in self.n.invites
+            if k in self.n.invites and name
         ]
         value, ok = QInputDialog.getItem(
             self,
@@ -968,7 +968,9 @@ class Window(QWidget):
         dns = self.n.dns
         status = f"127.0.0.1:{dns.port}" if dns.port else (dns.error or "wyłączony")
         actions = ["Wyłącz DNS" if dns.port else "Włącz DNS", "Znajdź po nazwie DNS",
-                   "Serwer STUN do połączeń bezpośrednich"]
+                   "Serwer STUN do połączeń bezpośrednich",
+                   "Pokaż ten komputer w sieci lokalnej" if self.n.hidden else
+                   "Ukryj ten komputer w sieci lokalnej"]
         choice, ok = QInputDialog.getItem(
             self, "Sieć Peerweft",
             f"Port danych mTLS: {self.n.port}  •  DNS: {status}\n"
@@ -979,6 +981,18 @@ class Window(QWidget):
             return
         if choice == actions[2]:
             return self.stun_settings()
+        if choice == actions[3]:
+            if self.n.hidden:
+                self.n.show(True)
+                return self.message("Sparowane komputery znów wykryją zmianę adresu")
+            if self.ask_local(
+                "Nie ogłaszać tego komputera w sieci lokalnej? Ten komputer nadal wykryje "
+                "inne. Nowe urządzenie trzeba będzie połączyć przez wpisanie adresu, a po "
+                "zmianie adresu połączenie musi zacząć ten komputer."
+            ):
+                self.n.show(False)
+                self.message("Ten komputer nie ogłasza się w sieci lokalnej")
+            return
         if choice == actions[1]:
             name, ok = QInputDialog.getText(self, "Prywatny DNS", "Pełna nazwa urządzenia")
             if ok:

@@ -558,3 +558,49 @@ class Local(unittest.TestCase):
             finally:
                 n.close()
             self.assertFalse(made[-1].open)
+
+    def test_announces_no_more_than_needed(self):
+        class Network:
+            sent, open = [], True
+
+            def __init__(self, **_):
+                self.info = None
+
+            def register_service(self, info):
+                self.info = info
+                self.sent.append(info.properties[b"name"])
+
+            update_service = register_service
+
+            def unregister_service(self, info):
+                self.info = None
+
+            def close(self):
+                self.open = False
+
+        with patch("node.Zeroconf", Network), patch("node.ServiceBrowser"), \
+                patch("node.interfaces", lambda: [("127.0.0.1", 8)]):
+            n = Node(self.path / "d", "Laptop Anny", host="127.0.0.1")
+            try:
+                self.wait(lambda: n.z and n.z.info)
+                self.assertEqual(Network.sent, [b""])
+                n.toggle_invitation()
+                self.wait(lambda: Network.sent[-1] == b"Laptop Anny")
+                n.toggle_invitation()
+                self.wait(lambda: Network.sent[-1] == b"")
+                before = n.z
+                n.paused = True
+                self.wait(lambda: n.z is None)
+                self.assertFalse(before.open)
+                n.show(False)
+                n.paused = False
+                self.wait(lambda: n.z)
+                time.sleep(.1)
+                self.assertIsNone(n.z.info)
+            finally:
+                n.close()
+            again = Node(self.path / "d", "Laptop Anny", host="127.0.0.1", discover=False)
+            self.assertTrue(again.hidden)
+            again.show(True)
+            self.assertFalse(again.hidden or again.hidden_file.exists())
+            again.close()
