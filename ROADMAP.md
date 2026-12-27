@@ -10,6 +10,14 @@ Planning baseline [f58263d](https://github.com/PatrykDz95/peerweft/commit/f58263
 
 **First usable result:** on the same Wi-Fi, a Windows user opens “Połącz telefon”, approves one foreground browser session and receives a photo from an iPhone. The phone receives a file back. No account, app install, terminal or user-operated VPS. Keep a manual signaling option. Use Polish UI and English repository prose.
 
+### Phone session lifecycle · 2026-12-27
+
+Base [395b027](https://github.com/PatrykDz95/peerweft/commit/395b027) in PR #2.
+
+1. In web/app.js prevent delayed startup and WebRTC callbacks from reopening a closed session.
+2. Release screen wake locks on exit and renew on foreground return only during a live session. Keep verified downloads after Stop.
+3. Exercise delayed startup, foreground return, stop and page exit in web/loopback.py. Run Node, WASM desktop and Qt checks. Keep hardware results separate.
+
 ### One-scan guest · plan of 2026-12-27
 
 Starting revision [0bb9871](https://github.com/PatrykDz95/peerweft/commit/0bb9871). The first guest version needs a dedicated HTTPS domain and two long texts carried by hand between the phone and the computer. A measured prototype removes both: the QR code carries the computer's ICE credentials, certificate fingerprint and address, so the phone can connect at once and nothing has to travel back. The computer only answers checks that prove knowledge of the QR code. It serves the page itself on the local network. This replaces the manual exchange, which reaches exactly the same networks, because the computer never dialed the guest there either.

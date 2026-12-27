@@ -10,6 +10,35 @@ history.replaceState(null, "", location.pathname);
 let code, engine, pc, channel, files, timer;
 let phase = "start";
 
+// A hidden tab may lose its lock. A request can also finish after Stop.
+let wake = null, requesting = false;
+async function syncScreen() {
+  if (phase !== "live" || document.hidden) {
+    const old = wake;
+    wake = null;
+    await old?.release().catch(() => {});
+    return;
+  }
+  if (requesting || wake || !navigator.wakeLock) return;
+  requesting = true;
+  try {
+    const lock = await navigator.wakeLock.request("screen");
+    if (phase !== "live" || document.hidden) {
+      await lock.release();
+    } else if (!lock.released) {
+      wake = lock;
+      lock.addEventListener("release", () => {
+        if (wake === lock) wake = null;
+      }, { once: true });
+    }
+  } catch {
+    // The browser may deny a wake lock, for example in battery saver mode.
+  } finally {
+    requesting = false;
+  }
+}
+document.addEventListener("visibilitychange", syncScreen);
+
 function screen(name) {
   for (const id of ["start", "check", "live"]) el(id).hidden = id !== name;
 }
@@ -18,6 +47,8 @@ function end(reason) {
   // Received files stay available. Everything else goes away.
   const saved = el("files").querySelector("a[href]");
   phase = "ended";
+  fragment = "";
+  syncScreen();
   clearTimeout(timer);
   code = null;
   files?.close();
@@ -26,7 +57,7 @@ function end(reason) {
   el("code").textContent = el("message").value = "";
   el("history").replaceChildren();
   screen(saved ? "live" : "");
-  for (const id of ["choose", "chat", "stop"]) el(id).hidden = true;
+  for (const id of ["choose", "chat", "stop", "connect"]) el(id).hidden = true;
   for (const row of el("files").querySelectorAll("li")) {
     if (!row.querySelector("a[href]")) row.remove();
   }
@@ -157,7 +188,7 @@ function receive({ data }) {
     screen("live");
     show("Połączono bezpośrednio");
     // Only pages over HTTPS may keep the screen on.
-    navigator.wakeLock?.request("screen").catch(() => {});
+    syncScreen();
   } catch {
     end("Nieprawidłowe dane. Sesja zamknięta.");
   }
@@ -177,6 +208,7 @@ el("connect").onclick = async () => {
     channel.onmessage = receive;
     channel.onclose = () => end("Połączenie zakończone.");
     channel.onopen = () => {
+      if (phase !== "connecting") return;
       send(3, encoder.encode(code.secret));
       clearTimeout(timer);
       timer = setTimeout(() => end("Komputer nie zatwierdził połączenia."), 40000);
@@ -190,8 +222,10 @@ el("connect").onclick = async () => {
       }
     };
     const offer = await pc.createOffer();
+    if (phase !== "connecting") return;
     el("code").textContent = comparison(offer.sdp);
     await pc.setLocalDescription(offer);
+    if (phase !== "connecting") return;
     await pc.setRemoteDescription({ type: "answer", sdp: answer(code, offer.sdp) });
   } catch {
     end("Ta przeglądarka nie obsługuje połączenia. Użyj Safari, Chrome albo Firefoksa.");
@@ -206,6 +240,7 @@ async function start() {
     if (window.self !== window.top || !trusted(code, location)) throw Error("Untrusted page");
     if (!window.RTCPeerConnection) throw Error("No WebRTC");
     engine = await createEngine(await (await fetch("./peerweft.wasm")).arrayBuffer());
+    if (phase !== "start") return;
     phase = "ready";
     el("intro").textContent = "Połącz się tylko z komputerem, którego kod właśnie zeskanowano.";
     el("connect").hidden = el("stop").hidden = false;

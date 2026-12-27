@@ -92,8 +92,57 @@ async def parity(page, computer):
     assert await page.text_content("#status") == "Potrzebny kod QR z komputera"
 
 
+async def interrupted_start(browser, computer):
+    """Simulate navigating away while the Blood engine is loading."""
+    page = await browser.new_page()
+    errors = []
+    page.on("pageerror", errors.append)
+    await page.add_init_script("""{
+        const instantiate = WebAssembly.instantiate;
+        window.checked = new Promise(resolve => {
+            WebAssembly.instantiate = async (...args) => {
+                const result = await instantiate(...args);
+                dispatchEvent(new Event("pagehide"));
+                setTimeout(() => resolve(true), 0);
+                return result;
+            };
+        });
+    }""")
+    await page.goto(computer.url)
+    assert await page.evaluate("window.checked")
+    assert await page.text_content("#status") == "Zeskanuj nowy kod QR."
+    assert await page.locator("#connect").is_hidden()
+    assert await page.locator("#stop").is_hidden()
+    assert not errors, errors
+    await page.close()
+
+
 async def conversation(page, computer):
+    await page.goto("about:blank")
+    # Simulate the optional HTTPS wake lock on the HTTP test page.
+    await page.add_init_script("""{
+        window.locks = 0;
+        window.setHidden = hidden => {
+            Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+            document.dispatchEvent(new Event("visibilitychange"));
+        };
+        setHidden(false);
+        Object.defineProperty(navigator, "wakeLock", { value: {
+            async request() {
+                window.locks++;
+                const lock = new EventTarget();
+                lock.release = async () => {
+                    window.locks--;
+                    lock.dispatchEvent(new Event("release"));
+                };
+                return lock;
+            }
+        }});
+    }""")
     await computer.approve(page)
+    assert await page.evaluate("locks") == 1
+    assert await page.evaluate("setHidden(true), locks") == 0
+    assert await page.evaluate("setHidden(false), setHidden(false), locks") == 1
     await page.click("summary")
     await page.fill("#message", "Zażółć 📱")
     await page.press("#message", "Enter")
@@ -158,6 +207,9 @@ async def files(page, computer, folder):
 async def leaving(page, computer):
     await page.click("#stop")
     await asyncio.wait_for(asyncio.shield(computer.task), 6)
+    assert await page.evaluate("setHidden(false), locks") == 0
+    assert await page.text_content("#history") == ""
+    assert await page.text_content("#code") == ""
     assert await page.locator("#message").is_hidden()
     assert await page.locator("li.keep a").first.is_visible(), "Received files must remain"
 
@@ -206,6 +258,7 @@ async def main():
                         page.on("pageerror", errors.append)
                         async with computer:
                             await parity(page, computer)
+                            await interrupted_start(browser, computer)
                             await conversation(page, computer)
                             await files(page, computer, folder)
                             await leaving(page, computer)
