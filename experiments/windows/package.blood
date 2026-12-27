@@ -1,0 +1,9 @@
+Package {
+    name: "peerweft"
+    version: "0.1.0"
+    entry: "peerweft.main"
+    ffi: Ffi {
+        symbols: ["pw_*","CreateWindowExA","DestroyWindow","GetTickCount64","PeekMessageA","TranslateMessage","DispatchMessageA","IsWindow","SendMessageA","EnableWindow","SetWindowTextA","Sleep"]
+        windows: Link { libs: ["user32","kernel32"] }
+    }
+}

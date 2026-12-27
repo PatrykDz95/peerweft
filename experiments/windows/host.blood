@@ -1,0 +1,85 @@
+namespace peerweft
+
+// Win64 only. HWND, WPARAM, LPARAM and LRESULT have pointer width.
+extern service Win {
+    fn create(ex:u32, cls:std.ffi.CStr, title:std.ffi.CStr, style:u32, x:i32, y:i32, w:i32, h:i32, parent:u64, menu:u64, instance:u64, data:u64) -> u64 = "CreateWindowExA"
+    fn close(hwnd:u64) -> i32 = "DestroyWindow"
+    fn alive(hwnd:u64) -> i32 = "IsWindow"
+    fn peek(@ptr mut msg:[u64], hwnd:u64, low:u32, high:u32, remove:u32) -> i32 = "PeekMessageA"
+    fn translate(@ptr msg:[u64]) -> i32 = "TranslateMessage"
+    fn dispatch(@ptr msg:[u64]) -> u64 = "DispatchMessageA"
+    fn send(hwnd:u64, msg:u32, w:u64, l:u64) -> u64 = "SendMessageA"
+    fn enable(hwnd:u64, enabled:i32) -> i32 = "EnableWindow"
+    fn title(hwnd:u64, text:std.ffi.CStr) -> i32 = "SetWindowTextA"
+    fn now() -> u64 = "GetTickCount64"
+    fn sleep(ms:u32) = "Sleep"
+}
+
+pub fn main() -> u8 needs { std.sys.Env } {
+    let args=std.os.args()
+    let smoke=args.len()>0 && args[0]=="--smoke"
+    provide { Win } {
+        // Built-in classes keep the window procedure inside user32.
+        let win=Win.create(0,c"STATIC",c"Peerweft | Blood",0x10ca0000,120,120,480,250,0,0,0,0)
+        if win==0 {return 1}
+        let info=Win.create(0,c"STATIC",c"Test lokalny | Bez sieci",0x50000000,24,20,400,28,win,0,0,0)
+        let invite=Win.create(0,c"BUTTON",c"Zaproszenie na 120 sekund",0x50010003,24,60,360,32,win,1,0,0)
+        let pause=Win.create(0,c"BUTTON",c"Pauza",0x50010003,24,100,360,32,win,2,0,0)
+        let label=Win.create(0,c"STATIC",c"Zaproszenie nieaktywne",0x50000000,24,155,400,30,win,0,0,0)
+        if info==0 || invite==0 || pause==0 || label==0 {return 2}
+        let state=[0u8;17]
+        let msg=[0u64;6]
+        let step=0u64
+        let paused=false
+        let opened=false
+        while Win.alive(win)!=0 {
+            while Win.peek(mut msg,0,0,0,1)!=0 {
+                Win.translate(msg)
+                Win.dispatch(msg)
+            }
+            if Win.alive(win)==0 {break}
+            if smoke {
+                if step==0 || step==3 {Win.send(invite,0xf5,0,0)}
+                if step==1 || step==2 {Win.send(pause,0xf5,0,0)}
+            }
+            let now=if smoke {step*120000} else {Win.now()}
+            let stop=Win.send(pause,0xf0,0,0)==1
+            if stop!=paused {
+                if stop {
+                    session(mut state,1,now,0)
+                    Win.send(invite,0xf1,0,0)
+                    Win.enable(invite,0)
+                    Win.title(label,c"Wstrzymano")
+                } else {
+                    session(mut state,2,now,0)
+                    Win.enable(invite,1)
+                    Win.title(label,c"Zaproszenie nieaktywne")
+                }
+                paused=stop
+                opened=false
+            }
+            if !paused {
+                if (Win.send(invite,0xf0,0,0)==1)!=opened {session(mut state,3,now,0)}
+                let active=session(mut state,4,now,0)>0
+                if active!=opened {
+                    if active {Win.title(label,c"Zaproszenie aktywne")}
+                    else {
+                        Win.send(invite,0xf1,0,0)
+                        Win.title(label,c"Zaproszenie nieaktywne")
+                    }
+                    opened=active
+                }
+            }
+            if smoke {
+                if opened!=(step==0 || step==3) || paused!=(step==1) {return 3}
+                if step==4 {
+                    if Win.send(invite,0xf0,0,0)!=0 || Win.close(win)==0 {return 4}
+                    break
+                }
+                step+=1
+            } else {Win.sleep(16)}
+        }
+        if smoke && step!=4 {return 5}
+    }
+    0
+}

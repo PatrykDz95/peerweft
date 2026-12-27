@@ -1,4 +1,6 @@
 # Peerweft roadmap
+**Active desktop work:** [Native migration and handoff](NATIVE.md). Keep the phone trial independent.
+
 
 **Active handoff:** [Guest security and next steps](WEB_SECURITY.md).
 

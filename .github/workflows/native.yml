@@ -1,0 +1,30 @@
+name: Native Blood desktop
+on:
+  push:
+    branches: [main]
+    paths: ['*.blood', 'experiments/windows/**', '.github/workflows/native.yml']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build and exercise native Win32 controls
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP/blood.zip"
+          Invoke-WebRequest https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-windows-x86_64.zip -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc') { throw 'Compiler checksum mismatch' }
+          Expand-Archive $zip "$env:RUNNER_TEMP/blood"
+          $bin = (Get-ChildItem "$env:RUNNER_TEMP/blood" -Recurse -Filter blood.exe | Select-Object -First 1).DirectoryName
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          $env:PATH = "$bin;$env:ProgramFiles\LLVM\bin;$env:PATH"
+          blood --version
+          ./experiments/windows/build.ps1
