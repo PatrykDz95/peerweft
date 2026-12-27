@@ -8,11 +8,12 @@ try {
     Copy-Item "$PSScriptRoot/client.blood","$PSScriptRoot/sink.blood","$PSScriptRoot/consent.blood" .
     Copy-Item "$PSScriptRoot/profile.blood","$root/experiments/windows/storage.blood" .
     Copy-Item "$PSScriptRoot/combined.blood.in" entry.blood
+    Copy-Item "$PSScriptRoot/approval.blood.in" approval.blood
     foreach ($module in 'host','worker') { Copy-Item "$root/experiments/windows/$module.blood" . }
     $win = Get-Content -Raw "$root/experiments/windows/package.blood"
     $symbols = [regex]::Match($win, 'symbols: \[(.*)\]').Groups[1].Value
     $manifest = Get-Content -Raw "$PSScriptRoot/package.blood"
-    $manifest.Replace('"pw_*"', $symbols).Replace('"libssl"', '"user32","kernel32","libssl"') |
+    $manifest.Replace('"pw_*"', $symbols + ',"CreateWindowExW","SetWindowTextW","GetWindowTextW"').Replace('"libssl"', '"user32","kernel32","libssl"') |
         Set-Content -Encoding utf8NoBOM package.blood
     foreach ($module in 'engine','main','map','policy','protocol','hash') {
         $src = Get-Content -Raw -Encoding utf8 "$root/$module.blood"
