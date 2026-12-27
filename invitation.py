@@ -85,9 +85,10 @@ def decode(text):
 HEADER = encode(b'{"alg":"ES256","typ":"peerweft-invitation-v1"}')
 
 
-def sign(folder, body):
+def sign(folder, body, header=HEADER):
+    """The header separates uses of the same key. A signature fits one of them."""
     key = keystore.load(folder)
-    signed = HEADER + "." + encode(body)
+    signed = header + "." + encode(body)
     r, s = utils.decode_dss_signature(key.sign(signed.encode("ascii"), ec.ECDSA(SHA256())))
     return signed + "." + encode(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
 
@@ -104,14 +105,14 @@ def canonical(body):
     return out[:size] if size else None
 
 
-def verify(text, key, pem):
+def verify(text, key, pem, header=HEADER, limit=LIMIT):
     """Return the signed bytes. The pinned certificate is the only trust root."""
-    if len(text) > LIMIT:
+    if len(text) > limit:
         raise Refused("size")
     if not re.fullmatch(r"[\w-]+\.[\w-]+\.[\w-]{86}", text, re.ASCII):
         raise Refused("format")
     head, body, tail = text.split(".")
-    if head != HEADER:
+    if head != header:
         raise Refused("version")
     data, raw = decode(body), decode(tail)
     signature = utils.encode_dss_signature(

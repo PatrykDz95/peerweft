@@ -16,6 +16,8 @@ from pathlib import Path
 
 from zeroconf import IPVersion, ServiceBrowser, ServiceInfo, Zeroconf
 
+import authorship
+import keystore
 import pairing
 from direct import Links
 from invitation import Invitations
@@ -50,6 +52,8 @@ SESSIONS, PER_PEER = 32, 12
 BURST, INTERVAL = 60, 1000
 HISTORY = 5000
 NEARBY = 256
+# Seconds after which a signed channel message is shown as late.
+LATE = 600
 # Free space that stays when a person approves a file, or nobody is asked.
 RESERVE, RESERVE_AUTO = 64 << 20, 2 << 30
 
@@ -62,6 +66,18 @@ def bg(fn, *args):
 
 def label(x):
     return "".join(c for c in str(x) if c.isprintable())[:45].strip() or "Peer"
+
+
+def preview(text, limit=300):
+    """What a person agrees to paste. Control characters become visible.
+
+    A pasted line break can start a command in a terminal.
+    """
+    shown = "".join(c if c.isprintable() else "␤" if c == "\n" else "·" for c in text[:limit])
+    hidden = len(text) - limit
+    lines = text.count("\n") + 1
+    return (f"„{shown}{'…' if hidden > 0 else ''}”\n\nZnaków: {len(text)}, wierszy: {lines}"
+            + (f". Nie pokazano {hidden} znaków" if hidden > 0 else ""))
 
 
 def interfaces():
@@ -118,7 +134,8 @@ class Discovery:
             return
         self.invites[key] = pair
         self.near[key] = (
-            label((props.get(b"name") or b"").decode(errors="replace")),
+            # Empty while the other computer does not invite anyone.
+            props.get(b"name") and label(props[b"name"].decode(errors="replace")) or "",
             target,
             info.port,
         )
@@ -131,26 +148,50 @@ class Discovery:
                 self.near.pop(k, None)
 
     def announce(self):
-        """Advertise now and again whenever the local addresses change."""
-        current = problem = None
+        """Follow the local addresses and what the user wants others to see.
+
+        Nothing is sent while paused. A hidden computer still finds others.
+        """
+        network = shown = problem = None
         while not self.closed.is_set():
-            local = addresses()
-            if local != current:
+            self.beacon.clear()
+            local = None if self.paused else addresses()
+            wanted = None if self.hidden else bool(self.invitation_seconds())
+            if local != network or wanted != shown:
                 try:
                     with self.advertising:
-                        self.withdraw()
+                        if local != network or not self.z:
+                            self.withdraw()
+                            network = shown = None
+                            if self.closed.is_set():
+                                return
+                            if local:
+                                self.browse(local)
+                            network = local
                         if self.closed.is_set():
                             return
-                        self.advertise(local)
-                    current, problem = local, None
+                        if self.z and wanted != shown:
+                            self.advertise(local, wanted)
+                        shown = wanted
+                    problem = None
                 except Exception as e:
+                    network = shown = None
                     if str(e) != problem:
                         problem = str(e)
                         self.log("mDNS", problem)
-            self.closed.wait(ANNOUNCE)
+            self.beacon.wait(ANNOUNCE)
 
-    def advertise(self, local):
+    def browse(self, local):
         self.z = Zeroconf(interfaces=local, ip_version=IPVersion.V4Only)
+        self.browser = ServiceBrowser(self.z, SERVICE, self)
+
+    def advertise(self, local, inviting):
+        """Paired devices need the ID. The name is only for choosing a new one."""
+        if inviting is None:
+            if self.info:
+                self.z.unregister_service(self.info)
+                self.info = None
+            return
         info = ServiceInfo(
             SERVICE,
             self.uid[:40] + "." + SERVICE,
@@ -158,14 +199,25 @@ class Discovery:
             parsed_addresses=local,
             properties={
                 "pair": str(self.pairport),
-                "name": self.name,
+                "name": self.name if inviting else "",
                 "id": self.uid,
             },
             server="pw-" + self.uid[:16] + ".local.",
         )
-        self.browser = ServiceBrowser(self.z, SERVICE, self)
-        self.z.register_service(info)
+        if self.info:
+            self.z.update_service(info)
+        else:
+            self.z.register_service(info)
         self.info = info
+
+    def show(self, visible):
+        """Stay in the local network without being announced there."""
+        if visible:
+            self.hidden_file.unlink(missing_ok=True)
+        else:
+            replace(self.hidden_file, b"")
+        self.hidden = not visible
+        self.beacon.set()
 
     def withdraw(self):
         z, info = self.z, self.info
@@ -211,11 +263,16 @@ class Node(Discovery):
         self.invites = {}
         self.z = self.info = None
         self.advertising = threading.Lock()
+        self.beacon = threading.Event()
+        self.hidden_file = self.path / "hidden"
+        self.hidden = self.hidden_file.exists()
         self.hashes = {}
         self.db = sqlite3.connect(self.path / "activity.db", check_same_thread=False)
         # Deleted messages are overwritten, not only marked as free space.
         self.db.execute("pragma secure_delete=on")
         self.db.execute("create table if not exists log(t,who,what)")
+        self.box = keystore.box(self.path)
+        self.seal_history()
         self.trim()
         self.config = self.path / "peers.json"
         self.peers = json.loads(self.config.read_text()) if self.config.exists() else {}
@@ -279,9 +336,12 @@ class Node(Discovery):
             self.invitations.cancel()
             self.mesh.cancel()
             self.mesh.routes.clear()
+        self.beacon.set()
 
     def toggle_invitation(self):
-        return self._transition(3)
+        seconds = self._transition(3)
+        self.beacon.set()
+        return seconds
 
     def invitation_seconds(self):
         return self._transition(4)
@@ -295,6 +355,7 @@ class Node(Discovery):
                 return
             self.paused = True
             self.closed.set()
+            self.beacon.set()
             self.db.close()
             self.dns.close()
         self.direct.close()
@@ -324,10 +385,36 @@ class Node(Discovery):
                 return
             with self.db:
                 row = self.db.execute(
-                    "insert into log values(?,?,?)", (time.time(), who, str(what)[:4096])
+                    "insert into log values(?,?,?)", self.sealed(time.time(), who, str(what)[:4096])
                 ).lastrowid
             if row % 100 == 0:
                 self.trim()
+
+    def sealed(self, t, who, what):
+        """Encrypt the text of one entry when the profile has an encrypted key."""
+        if not self.box:
+            return t, who, what
+        return t, None, self.box.seal(json.dumps([who, what]).encode(), repr(t).encode())
+
+    def entry(self, t, who, what):
+        if not isinstance(what, bytes):
+            return t, who, what
+        try:
+            return (t, *json.loads(self.box.open(what, repr(t).encode())))
+        except (AttributeError, ValueError):
+            return t, "Peerweft", "Nie można odczytać wpisu"
+
+    def seal_history(self):
+        """Encrypt entries from before the key was protected."""
+        if not self.box:
+            return
+        rows = self.db.execute("select rowid,* from log where typeof(what)!='blob'").fetchall()
+        with self.db:
+            for row, *entry in rows:
+                self.db.execute("update log set t=?,who=?,what=? where rowid=?",
+                                (*self.sealed(*entry), row))
+        if rows:
+            self.db.execute("vacuum")
 
     def trim(self):
         """Keep the latest entries, so that nobody can fill the disk with text."""
@@ -345,9 +432,10 @@ class Node(Discovery):
         with self.lock:
             if self.closed.is_set():
                 return []
-            return self.db.execute(
+            rows = self.db.execute(
                 "select * from log order by rowid desc limit 120"
             ).fetchall()
+        return [self.entry(*row) for row in rows]
 
     def forget(self, k):
         with self.lock:
@@ -610,6 +698,9 @@ class Node(Discovery):
         peer = self.peers[k]
         generation = self._transition(0)
         result = self.call(k, "ping")
+        # Shown next to the device. Keep a long answer from filling the window.
+        result = dict(system=label(result["system"]),
+                      services=[label(name) for name in result["services"][:8]])
         with self.lock:
             if self.peers.get(k) is peer and self.active(generation):
                 self.up[k] = (
@@ -657,7 +748,8 @@ class Node(Discovery):
         if op in ("event", "text", "clip") and not self.affordable(k):
             return dict(error="Zbyt wiele wiadomości. Spróbuj za chwilę")
         if op == "event":
-            self.publish(m["topic"], m["text"], k, m["eid"], m["hops"])
+            self.publish(m["topic"], m["text"], k, m["eid"], m["hops"],
+                         m.get("author"), m.get("sent"), m.get("sig"))
             return dict(ok=True)
         if op == "ping":
             return dict(
@@ -669,7 +761,8 @@ class Node(Discovery):
         if op == "text":
             self.log(p["name"], "↓ " + m["value"][:4000])
         elif op == "clip":
-            if not self.question(k, f"{p['name']} wysyła tekst. Skopiować do schowka?"):
+            if not self.question(k, f"{p['name']} wysyła tekst. Skopiować do schowka?\n\n"
+                                 + preview(m["value"])):
                 return dict(error="Odmowa")
             if not hasattr(self, "clip"):
                 return dict(error="Brak schowka")
@@ -835,12 +928,26 @@ class Node(Discovery):
             self.topics.symmetric_difference_update([topic])
             replace(self.topic_file, json.dumps(sorted(self.topics)).encode())
 
-    def publish(self, topic, text, via=None, eid=None, hops=5):
+    def publish(self, topic, text, via=None, eid=None, hops=5, author=None, sent=None, sig=None):
         if via is None:
-            eid = secrets.token_hex(16)
+            eid, author, sent = secrets.token_hex(16), self.uid, int(time.time())
+            sig = authorship.sign(self.path, topic, text, eid, author, sent)
         # Reuse the wire schema before updating the local event ring or history.
         event = dict(op="event", topic=topic, text=text, hops=hops, eid=eid)
+        if author:
+            event.update(author=author, sent=sent, sig=sig)
         canonical(2, json.dumps(event, ensure_ascii=False).encode())
+        who = "Ty"
+        if via is not None:
+            # Check first. A forged copy must not hide the original that follows.
+            known = self.peers.get(author)
+            if author == self.uid or known and not authorship.valid(event, known["pem"]):
+                return
+            who = known["name"] if known else "autor niepotwierdzony"
+            if known and abs(time.time() - sent) > LATE:
+                who += " (stara wiadomość lub zły zegar)"
+            if author != via:
+                who += ", przez " + self.peers[via]["name"]
         with self.lock:
             hops = core.pw_event(
                 self.seen,
@@ -852,10 +959,7 @@ class Node(Discovery):
             )
             if not hops:
                 return
-        self.log(
-            "#" + topic + " · " + ("przez " + self.peers[via]["name"] if via else "Ty"),
-            text,
-        )
+        self.log("#" + topic + " · " + who, text)
         if hops <= 1:
             return
 
@@ -865,14 +969,7 @@ class Node(Discovery):
                     continue
                 try:
                     if topic in self.call(peer, "topics")["names"]:
-                        self.call(
-                            peer,
-                            "event",
-                            topic=topic,
-                            text=text,
-                            eid=eid,
-                            hops=hops - 1,
-                        )
+                        self.call(peer, **dict(event, hops=hops - 1))
                 except (OSError, EOFError, KeyError, ValueError):
                     pass
 

@@ -8,7 +8,8 @@ Reviewed against [bc0bae8](https://github.com/PatrykDz95/peerweft/commit/bc0bae8
 | --- | --- |
 | Identity key. Whoever holds it is this computer to every paired device. | `private.pem`, encrypted. Its password is in the system key store. |
 | Trust decisions | `peers.json` |
-| Messages, history, queue | `activity.db`, unencrypted |
+| Messages and history | `activity.db`, encrypted like the key |
+| Queue | `activity.db`, unencrypted paths |
 | Received files | `Odebrane`, unencrypted. Marked as foreign on Windows and macOS. |
 | Secrets of one session: QR code, invitations, ICE credentials | Memory. An exported invitation is a file that the user deletes. |
 
@@ -19,7 +20,7 @@ Reviewed against [bc0bae8](https://github.com/PatrykDz95/peerweft/commit/bc0bae8
 | Stranger in the network | Read, block and change traffic, answer discovery, connect to open ports | Read content, act as a paired device, write files, stop the app for long |
 | Paired device that turned hostile | Use every operation offered to peers | Write outside the inbox, skip an approval, act as another device, fill the disk |
 | Mesh relay | See fingerprints, time and volume, drop traffic | Read or change the inner TLS stream |
-| Someone with a copy of the profile folder | Read everything except the identity key | Act as this computer |
+| Someone with a copy of the profile folder | Read received files, device names and queued paths | Act as this computer |
 | Supplier of a dependency, action or compiler | Run code in the app or in CI | Do so unnoticed. See F6. |
 
 **Out of scope:** malware running as the same user, an administrator of the computer, a modified operating system. The system key stores do not stop a program that runs in the user's own session. A full-disk encryption of the computer is still recommended.
@@ -50,21 +51,13 @@ Severity assumes the attacker named above and default settings. The step refers 
 
 Encrypting an existing profile replaces the file. Old blocks on a drive, snapshots and backups may still contain the earlier copy. A new profile never writes the plain key, see [START.txt](START.txt).
 
-### F8 · Low · Unencrypted history and files (S3)
+### F8 · Low · Received files are not encrypted (S3)
 
-Someone with a copy of the profile folder can read the history and received files. Use full-disk encryption.
+Received files, the names of paired devices and the paths in the queue are readable for someone with a copy of the profile folder. Use full-disk encryption.
 
 ### F9 · Low · Certificates do not rotate (S4)
 
 They last one year and revocation is local. A lost computer must be removed on every other one by hand.
-
-### F10 · Low · Discovery identifies the computer (S9)
-
-The chosen name and the permanent fingerprint are visible to everyone in the network while the app runs.
-
-### F11 · Low · Channel messages have no signed author (S9)
-
-Every subscriber that forwards a message can change it. This is documented in [README.md](README.md).
 
 ## Fixed findings
 
@@ -113,6 +106,26 @@ Timeouts applied to each piece of a message. One byte every few seconds held a w
 ### F15 · Low · Endless questions (S6)
 
 A paired device could open many questions at once until the user agreed. Each device now has one open question. After three refusals in a row the next ones are postponed, up to five minutes.
+
+### F8 · Low · Unencrypted history (S3, second part)
+
+When the identity key is encrypted, senders and texts of the history are too: AES-256-GCM with a key derived from the same password. Each entry is bound to its time, so entries cannot be exchanged unnoticed. Older entries are encrypted at the next start. A system without a key store keeps them as they were.
+
+### F10 · Low · Discovery identified the computer (S9)
+
+Everyone in the network could read the chosen name while the app ran, also during a pause. The name is now announced only while an invitation is open. A pause ends the announcement. The settings can turn it off completely. While it is on, the permanent fingerprint stays visible, because paired devices find each other by it.
+
+### F11 · Low · Channel messages had no signed author (S9)
+
+A computer that forwards a message could change it or invent its author. The author now signs topic, text, message ID and time with the identity key, see [authorship.py](authorship.py). A device that is paired with the author drops a changed message without passing it on, and the original still arrives. Other devices show the author as unconfirmed, and so do messages that passed an older version. Every subscriber can read a message and sees the fingerprint of its author.
+
+### F16 · Medium · Clipboard text was accepted unseen (S6)
+
+The question did not show what would be copied. A paired device could place a command there that a terminal runs after pasting. The question now shows the beginning, makes line breaks and hidden characters visible and gives the length.
+
+### F17 · Low · Long answers could fill the window (S9)
+
+Service names and error texts of a paired device are cut and cleaned before they are shown.
 
 ## Identity key at rest
 

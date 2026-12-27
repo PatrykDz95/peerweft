@@ -225,6 +225,28 @@ class Paired(unittest.TestCase):
                 s.close()
         self.wait(lambda: not self.b.strangers)
 
+    def test_clipboard_question_shows_the_text(self):
+        asked, copied = [], []
+        self.b.ask = lambda text: not asked.append(text)
+        self.b.clip = copied.append
+        value = "ls\nrm -rf ~\u202e" + "x" * 400
+        self.a.call(self.b.uid, "clip", value=value)
+        self.assertIn("ls␤rm -rf ~·x", asked[0])
+        self.assertIn("wierszy: 2. Nie pokazano 112 znaków", asked[0])
+        self.assertEqual(copied, [value])
+
+    def test_answers_are_cut_before_they_are_shown(self):
+        with patch.object(self.b, "dispatch", lambda *_: dict(
+                system="x" * 9000, services=["<b>\u202e" + "y" * 1000] * 40)):
+            answer = self.a.ping(self.b.uid)
+        self.assertEqual((len(answer["system"]), len(answer["services"])), (45, 8))
+        self.assertTrue(answer["services"][0].startswith("<b>yyy"))
+        with patch.object(self.b, "dispatch", lambda *_: dict(error="a\nb" + "x" * 9000)):
+            with self.assertRaises(ValueError) as caught:
+                self.a.call(self.b.uid, "text", value="x")
+        self.assertEqual(len(str(caught.exception)), 200)
+        self.assertTrue(str(caught.exception).startswith("a bx"))
+
     def test_received_file_is_marked(self):
         f = self.file("program.exe")
         self.a.push(self.b.uid, f)

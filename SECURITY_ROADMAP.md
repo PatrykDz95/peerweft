@@ -14,7 +14,7 @@ A module is finished only when its security tests pass. Use maintained libraries
 | S6 | File transfers | Done: F2, F3, F5, F13, F15 |
 | S7 | Fuzzing and automatic security tests | Open: F6 and the list below |
 | S8 | Continue networking and the native interface | Waiting |
-| S9 | WebRTC, DNS and mesh | Open: F10, F11 |
+| S9 | WebRTC, DNS and mesh | Done: F10, F11. Open: review of the WebRTC libraries with every new version |
 | S10 | Review before the first public release | Open |
 
 S7 covers fuzzing of the wire protocol, damaged packets, invalid certificates, exhausted memory and workers, races, dependency advisories, leaked secrets in the repository and regressions of earlier fixes.

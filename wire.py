@@ -111,7 +111,8 @@ def recv(s, phase, operation=None):
             raise ValueError("Odpowiedź nie pasuje do żądania")
     result = json.loads(payload)
     if operation is not None and "error" in result:
-        raise ValueError(result["error"])
+        # Shown to the user. The other device chose the text.
+        raise ValueError("".join(c if c.isprintable() else " " for c in result["error"][:200]))
     return result
 
 
