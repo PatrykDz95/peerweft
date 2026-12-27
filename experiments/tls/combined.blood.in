@@ -18,6 +18,17 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.Malformed
     // The deadline is short, because a test waits for it to pass.
     let question_ms=if args.len()==2 && args[1]=="--receive-ask" {2500u64} else {0}
     let receive=question_ms!=0 || args.len()==2 && args[1]=="--receive-test"
+    if args.len()==2 && args[1].starts_with("--ask-") {
+        let scenario=match args[1] {
+            "--ask-window" => 0u8,
+            "--ask-yes" => 1,
+            "--ask-no" => 2,
+            "--ask-close" => 3,
+            _ => 255
+        }
+        if scenario==255 {return 9}
+        provide { Win, Worker, Wide, std.sys.SystemFs } {return approval_window(port,scenario)?}
+    }
     let upload=args.len()==2 && args[1]=="--fixture"
     if args.len()==2 && !upload && !receive {
         let scenario=match args[1] {

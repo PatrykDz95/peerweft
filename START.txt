@@ -1,4 +1,4 @@
-Peerweft 0.3 | First transfer on a trusted LAN
+Peerweft 0.4 | First transfer on a trusted LAN
 
 1. Start Peerweft on two computers and give each a different name. For source
    installs see README.md. For a test bundle extract the entire archive and open
@@ -43,9 +43,13 @@ Using the desktop
   tray is available, closing the window leaves Peerweft running. Quit from
   the tray menu to stop it completely.
 
-Upgrading from 0.2
+Upgrading from 0.2 or 0.3
 
-Quit the old app and extract 0.3 into a separate directory. The profile path
+Update all computers. Paired ones keep working with an older version, but a
+new pairing needs 0.4 on both. If you ever paired in a network that others
+could control, remove the device on both computers and pair again.
+
+Quit the old app and extract 0.4 into a separate directory. The profile path
 is unchanged. Never move private keys between computers. The first start
 encrypts the existing private key. Earlier versions cannot open this profile
 afterwards. Local tests covered 0.2 and 0.3 message and file exchange.

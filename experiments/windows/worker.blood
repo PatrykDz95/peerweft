@@ -11,13 +11,16 @@ extern service Worker {
     fn release(handle:u64) -> i32 = "CloseHandle"
 }
 
-fn launch_transfer(port:u16) -> u64 needs { Worker } {
-    if port==0 {return 0}
+fn launch_transfer(port:u16) -> u64 needs { Worker } { launch_worker(port,"--fixture") }
+
+// The verb is a constant of this program, never input.
+fn launch_worker(port:u16,verb:str) -> u64 needs { Worker } {
+    if port==0 || verb.len()>32 {return 0}
     let path=Vec.filled<u16>(32768,0)
     let n=Worker.path(0,mut path,32768)
     if n==0 || n>=32768 {return 0}
     let cmd=[0u16;64]
-    let line="Peerweft $port --fixture"
+    let line="Peerweft $port $verb"
     for i in 0..line.len() {cmd[i]=line.byte(i).to_u16()}
     // STARTUPINFOW and PROCESS_INFORMATION, x64.
     let startup=[0u64;13]

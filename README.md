@@ -2,7 +2,7 @@
 
 Peerweft is an experimental desktop app for sharing files and messages between paired computers on a LAN or across networks. Pair two computers, select a device on the live map and drop a file on its card. The desktop currently uses Polish labels. The [quick start](START.txt) includes the labels you will see.
 
-**0.3 prototype** · [Roadmap](ROADMAP.md) · [Apache 2.0](LICENSE)
+**0.4 prototype** · [Roadmap](ROADMAP.md) · [Apache 2.0](LICENSE)
 
 Use non-sensitive test data. The project has not undergone a security audit. Read the [threat model](THREAT_MODEL.md) with its open findings. Report problems as described in the [security policy](SECURITY.md). Start on a trusted LAN. See [Internet links, private DNS and mesh routing](NETWORK.md) before enabling any optional networking features.
 

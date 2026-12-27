@@ -208,8 +208,11 @@ def native_inbox(binary, mode):
                 proc.wait()
 
 
-def native_consent(binary, mode):
-    """The native receiver asks first. Only a fresh yes to this offer opens a file."""
+def native_consent(binary, mode, window=None):
+    """The native receiver asks first. Only a fresh yes to this offer opens a file.
+
+    With `window` a real Win32 window reads the question and answers it.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         local, peer = Path(tmp) / "receiver", Path(tmp) / "sender"
         inbox = local / "inbox"
@@ -220,14 +223,14 @@ def native_consent(binary, mode):
         pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(sender)).digest()
         (local / "pin").write_bytes(pin)
         (local / "peer/name").write_text("Laptop Łucji", encoding="utf-8")
-        name, data = "zdjęcie z wakacji.jpg", bytes(range(256)) * 2201
+        name, data = "zdjęcie & wakacje.jpg", bytes(range(256)) * 2201
         token = hashlib.sha256(data).hexdigest()
         if mode == "prepared":
             (local / "decision").write_text("yes " + token)
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))
             addr = reservation.getsockname()
-        proc = subprocess.Popen([binary, str(addr[1]), "--receive-ask"], cwd=local)
+        proc = subprocess.Popen([binary, str(addr[1]), window or "--receive-ask"], cwd=local)
 
         def wait(path):
             until = time.monotonic() + 6
@@ -242,7 +245,7 @@ def native_consent(binary, mode):
             with raw, wire.context(peer, False, server).wrap_socket(raw) as conn:
                 conn.settimeout(5)
                 wire.send(conn, 3, dict(op="file", name=name, size=len(data), hash=token))
-                if mode != "prepared":
+                if mode != "prepared" and not window:
                     wait(local / "question")
                     text = (local / "question").read_bytes()
                     assert json.loads(text) == dict(
@@ -276,12 +279,12 @@ def native_consent(binary, mode):
                     except (ValueError, EOFError, OSError) as error:
                         assert mode == "revoke" or "Odmowa" in str(error), (mode, error)
             code = proc.wait(timeout=6)
-            assert code == (0 if mode == "accept" else 8), (mode, code)
+            assert code == (0 if mode == "accept" or window else 8), (mode, window, code)
             files = list(inbox.iterdir())
             assert [f.name for f in files] == ([name] if mode == "accept" else [])
             assert all(f.read_bytes() == data for f in files)
             assert not (local / "question").exists()
-            print("native consent", mode, "OK", flush=True)
+            print("native consent", window or mode, "OK", flush=True)
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -305,3 +308,6 @@ if __name__ == "__main__":
         native_inbox(Path(sys.argv[1]).resolve(), mode)
     for mode in ("accept", "decline", "expire", "pause", "untrust", "other", "prepared", "revoke"):
         native_consent(Path(sys.argv[1]).resolve(), mode)
+    if sys.platform == "win32":
+        for action, mode in (("yes", "accept"), ("no", "decline"), ("close", "decline")):
+            native_consent(Path(sys.argv[1]).resolve(), mode, "--ask-" + action)
