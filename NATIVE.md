@@ -86,3 +86,11 @@ Then implement single-owner profile locking and read-only identity selection aga
 3. Exercise two processes, restart after termination, switching and rollback. Run the existing transfer suite and Windows checks before handoff.
 
 Local result: root `blood check` and `blood test` passed (31). `sh experiments/tls/check.sh` passed 22 package tests, selector and lock checks, all 13 TLS cases, desktop inbox, five receiver cases and Blood-to-Blood transfer on Linux. Tests use synthetic profiles only. The native lock coordinates participating native processes. Qt does not acquire it. Seeing active.lock prevents native startup, but the reverse startup order is not yet coordinated. Keep real profiles isolated.
+
+### Profile switch plan
+
+Extend experiments/tls/profile.blood with a test-only compare-and-swap operation under the native lock. Require a disposable root marker and the expected previous selection. Validate the candidate label, directory and key pair before replacing active-profile atomically. Use profile_cases.py to check round trips with profiles.selected, stale selection, missing or mismatched keys, competing ownership and rollback. Never copy secrets between identities.
+
+[c2bdae5 Windows CI](https://github.com/PatrykDz95/peerweft/actions/runs/52152868033) passed native profile inspection, contention, crash recovery and interoperability. With the new switch operation, Linux `sh experiments/tls/check.sh` again passed 22 Blood tests and all profile and network scenarios. The root suite passed 31 and the three existing `test_profiles` tests passed with WASM. The only write operation requires a disposable test marker. No production settings migration or key encryption has occurred.
+
+**Next profile action:** Test coordination with the Qt launcher in both startup orders before exposing this to real roots. The current native lock is independent of QLockFile. Validate identity files through stable handles before enabling production writes, since OpenSSL currently reopens checked paths. Keep user-owned keys out of temporary fixtures.

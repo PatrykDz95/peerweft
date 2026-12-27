@@ -28,13 +28,37 @@ def exercise_profiles(binary):
             assert proc.stdout == expected
             return expected
 
+        def switch(previous, target, code):
+            old = marker.read_bytes() if marker.exists() else None
+            result = subprocess.run([binary, "--switch-test", previous, target], cwd=root,
+                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=6)
+            assert result.returncode == code and not result.stdout, (result.returncode, code)
+            if code:
+                assert (marker.read_bytes() if marker.exists() else None) == old
+            else:
+                assert profiles.selected(root).name == target
+
         original = check()
         first = profiles.prepare_fresh(root, root, "Dom")
         selected = check()
         assert selected != original
         second = profiles.prepare_fresh(root, first, "Biuro")
-        assert check() not in (selected, original)
-        marker.write_bytes(first.name.encode())
+        previous = check()
+        assert previous not in (selected, original)
+        switch(second.name, first.name, 21)
+        (root / ".native-fixture").write_bytes(b"profile-test-v1")
+        switch(second.name, first.name, 0)
+        switch(second.name, second.name, 21)
+        switch(first.name, "../", 21)
+        switch(first.name, "profile-" + "0" * 32, 21)
+        key = second / "private.pem"
+        saved = key.read_bytes()
+        key.write_bytes((first / "private.pem").read_bytes())
+        switch(first.name, second.name, 21)
+        key.write_bytes(saved)
+        switch(first.name, second.name, 0)
+        assert check() == previous
+        switch(second.name, first.name, 0)
         assert check() == selected
 
         # A separate instance must fail without modifying the selected root.
@@ -49,6 +73,7 @@ def exercise_profiles(binary):
                         raise RuntimeError("Profile lock probe did not start")
                     time.sleep(.025)
                 check(20)
+                switch(first.name, second.name, 20)
                 transfer = subprocess.run([binary, "1", "--fixture"], cwd=root, timeout=5)
                 assert transfer.returncode == 20
                 assert marker.read_bytes() == first.name.encode()
@@ -59,6 +84,7 @@ def exercise_profiles(binary):
         assert check() == selected
         qt = root / "active.lock"
         qt.touch()
+        switch(first.name, second.name, 21)
         check(21)
         qt.unlink()
         for bad in (b"", b"../", b"profile-" + b"F" * 32, first.name.encode() + b"\n",
@@ -79,6 +105,9 @@ def exercise_profiles(binary):
         assert check() == selected
         marker.unlink()
         assert check() == original
+        switch(".", first.name, 0)
+        assert check() == selected
+        marker.unlink()
         try:
             marker.symlink_to(root / "absent")
         except OSError:

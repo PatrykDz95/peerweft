@@ -36,22 +36,46 @@ fn identity_files(ctx:u64,dir:str) -> bool needs { std.sys.Fs, Tls, std.mem.Aren
         Tls.key(ctx,std.ffi.CStr.from_str(key)?,1)==1 && Tls.check(ctx)==1
 }
 
-fn inspect_profile(hold:bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, Tls, std.mem.Arena } fails { std.sys.IoError, std.Malformed } {
-    let dir=profile_dir()?
-    if dir=="" || load_label(dir)?=="" {return 21}
+fn profile_id(dir:str) -> str needs { std.sys.Fs, Tls, std.mem.Arena } fails { std.sys.IoError, std.Malformed } {
+    if dir!="." && !selector(dir) {return ""}
+    if !(std.sys.Fs.stat(dir)?.kind is std.sys.FileKind.Dir) || load_label(dir)?=="" {return ""}
     let method=Tls.method()
-    if method==0 {return 21}
+    if method==0 {return ""}
     let ctx=Tls.context(method)
-    if ctx==0 {return 21}
+    if ctx==0 {return ""}
     defer Tls.release(ctx)
-    if !identity_files(ctx,dir)? {return 21}
+    if !identity_files(ctx,dir)? {return ""}
     let leaf=Tls.own(ctx)
     let md=Tls.sha256()
     let digest=[0u8;64]
     let size=[0u32;1]
-    if leaf==0 || md==0 || Tls.digest(leaf,md,mut digest,mut size)!=1 || size[0]!=32 {return 21}
+    if leaf==0 || md==0 || Tls.digest(leaf,md,mut digest,mut size)!=1 || size[0]!=32 {return ""}
+    hex_text(digest[..32])
+}
+
+fn switch_profile(expected:str,target:str) -> u8 needs { std.sys.Fs, Tls, std.mem.Arena } fails { std.sys.IoError, std.Malformed } {
+    let permit=std.sys.Fs.read_regular_bounded_nofollow(".native-fixture",16)?
+    if !permit.view_of().eq(b"profile-test-v1") || !selector(target) {return 21}
+    let current=profile_dir()?
+    if current=="" || current!=expected || target==current {return 21}
+    let before=profile_id(current)?
+    let after=profile_id(target)?
+    if before=="" || after=="" || before==after || profile_dir()?!=current {return 21}
+    std.sys.Fs.write_atomic("active-profile",std.bytes.of_str(target))?
+    0
+}
+
+fn switch_probe(expected:str,target:str) -> u8 needs { std.sys.Fs, Tls, std.mem.Arena } {
+    std.sys.Fs.with_lock("native.lock",std.os.FlockMode.ExclusiveNonBlocking,|| -> u8 {
+        switch_profile(expected,target) ?? 21
+    }) ?? 20
+}
+
+fn inspect_profile(hold:bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, Tls, std.mem.Arena } fails { std.sys.IoError, std.Malformed } {
+    let fingerprint=profile_id(profile_dir()?)?
+    if fingerprint=="" {return 21}
     // Return only the public identity fingerprint to the test harness.
-    std.sys.Stdio.write_out(hex_text(digest[..32]))?
+    std.sys.Stdio.write_out(fingerprint)?
     if hold {
         let input=std.bytes.Bytes.new()
         std.sys.Stdio.read_in(mut input)?

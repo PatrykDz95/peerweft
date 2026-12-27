@@ -2,6 +2,11 @@ namespace peerweft
 
 pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.Malformed } {
     let args=std.os.args()
+    if args.len()==3 && args[0]=="--switch-test" {
+        provide { Tls, std.mem.Arena, std.sys.SystemFs } {
+            return switch_probe(args[1],args[2])
+        }
+    }
     if args.len()==1 && (args[0]=="--profile-test" || args[0]=="--profile-hold") {
         provide { Tls, std.mem.Arena, std.sys.SystemFs, std.sys.SystemStdio } {
             return profile_probe(args[0]=="--profile-hold")
