@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createEngine } from "./engine.js";
 
@@ -40,4 +41,10 @@ test("Blood transfer boundaries include zero and 10 MiB", () => {
     assert.throws(() => flow.finish());
   }
   assert.throws(() => engine.transfer(9).finish());
+});
+test("SHA-256 matches Node at block and buffer boundaries", () => {
+  for (const n of [0,1,55,56,63,64,65,119,120,65535,65536,65537,600001,10485760]) {
+    const data = randomBytes(n);
+    assert.equal(engine.sha256(data), createHash("sha256").update(data).digest("hex"));
+  }
 });

@@ -10,6 +10,19 @@ Planning baseline [f58263d](https://github.com/PatrykDz95/peerweft/commit/f58263
 
 **First usable result:** on the same Wi-Fi, a Windows user opens “Połącz telefon”, approves one foreground browser session and receives a photo from an iPhone. The phone receives a file back. No account, app install, terminal or user-operated VPS. Keep a manual signaling option. Use Polish UI and English repository prose.
 
+### One-scan guest · plan of 2026-12-27
+
+Starting revision [0bb9871](https://github.com/PatrykDz95/peerweft/commit/0bb9871). The first guest version needs a dedicated HTTPS domain and two long texts carried by hand between the phone and the computer. A measured prototype removes both: the QR code carries the computer's ICE credentials, certificate fingerprint and address, so the phone can connect at once and nothing has to travel back. The computer only answers checks that prove knowledge of the QR code. It serves the page itself on the local network. This replaces the manual exchange, which reaches exactly the same networks, because the computer never dialed the guest there either.
+
+Order of work, each with tests before the next step:
+
+1. [x] SHA-256 in Blood (`hash.blood`), because browsers hide `crypto.subtle` from pages served over HTTP. Published vectors and comparison with hashlib and Node.
+2. [ ] `web_guest.py`: a UDP responder without outgoing checks, DTLS with the phone's fingerprint recorded, a secret proved inside the encrypted channel, approval after comparing codes. Lifecycle in Blood (`pw_trial`). Tests: wrong credentials, wrong secret, second phone, replayed code, expiry, decline, pause, lost phone.
+3. [ ] `guest_page.py`: static files from an allowlist on the chosen local address, only while a code is shown. Tests: other paths and methods, idle clients, shutdown.
+4. [ ] `web/`: connect from the QR data, one tap, one code, several photos at once.
+5. [ ] `guest_dialog.py`: consent for the unencrypted page, address choice, approval, files into the usual inbox.
+6. [ ] Browser matrix in CI against the real page server and the real Qt dialog. Update WEB_SECURITY.md and web/PROTOCOL.md.
+
 ### Implementation order
 
 - [x] **W1 · Browser to desktop proof.** Start in `web/engine.js` and `web/engine.test.mjs`. Instantiate the tracked [Blood WASM](peerweft.wasm) following [wasmcore.py](wasmcore.py). Compare valid and rejected frame fixtures with the desktop. Then use an isolated loopback harness to exchange synthetic bytes both ways between a real browser data channel and aiortc. Test Chromium, Firefox and WebKit with no external ICE servers. Record differences in SDP, mDNS candidates and channel open/close. Keep the harness separate from real profiles.
