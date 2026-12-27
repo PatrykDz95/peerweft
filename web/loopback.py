@@ -13,6 +13,7 @@ from playwright.async_api import async_playwright
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from wasmcore import Portable
+from web_guest import Guest
 
 
 def vectors():
@@ -28,6 +29,7 @@ def vectors():
 
 async def serve(route):
     files = {"/": ("text/html", b"<title>Peerweft loopback</title>"),
+             "/guest.js": ("text/javascript", (ROOT / "web/guest.js").read_bytes()),
              "/engine.js": ("text/javascript", (ROOT / "web/engine.js").read_bytes()),
              "/peerweft.wasm": ("application/wasm", (ROOT / "peerweft.wasm").read_bytes())}
     path = route.request.url.removeprefix("https://127.0.0.1")
@@ -40,7 +42,10 @@ async def serve(route):
 async def exercise(page):
     await page.route("**/*", serve)
     await page.goto("https://127.0.0.1/")
-    offer = await page.evaluate("""async rows => {
+    guest = Guest()
+    token = await page.evaluate("""async ([rows, fragment]) => {
+        const { invitation } = await import('/guest.js');
+        window.ticket = await invitation(fragment);
         const { createEngine } = await import('/engine.js');
         const api = await createEngine(await (await fetch('/peerweft.wasm')).arrayBuffer());
         for (const [k, n, expected] of rows) {
@@ -57,12 +62,9 @@ async def exercise(page):
         };
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
-        return offer.sdp;
-    }""", vectors())
-    # Pass the initial non-trickle offer only. The browser initiates checks
-    # towards only same-machine host candidates in the answer.
-    offer = "\r\n".join(line for line in offer.split("\r\n")
-                         if not line.startswith(("a=candidate:", "a=end-of-candidates")))
+        return ticket.offer(offer.sdp);
+    }""", [vectors(), guest.fragment()])
+    offer = guest.approve(token, confirmed=True)
     print("108 frame vectors match desktop", flush=True)
     hosts = ["127.0.0.1"]
     if os.getenv("PW_SAME_HOST") == "1":
@@ -81,7 +83,10 @@ async def exercise(page):
         answer = pc.localDescription.sdp
         candidates = [s.split() for s in answer.splitlines() if s.startswith("a=candidate:")]
         assert candidates and all(c[4] in hosts and c[7] == "host" for c in candidates)
-        await page.evaluate("sdp => peer.setRemoteDescription({type:'answer', sdp})", answer)
+        await page.evaluate("""async reply => {
+            const sdp = await ticket.answer(reply, true);
+            await peer.setRemoteDescription({type:'answer', sdp});
+        }""", guest.answer(answer))
         channel, data = await asyncio.wait_for(incoming.get(), 12)
         assert data == bytes([80, 87, 1, 2, 0, 0, 1, 1])
         channel.send(bytes([80, 87, 1, 2, 0, 1, 0, 0]))

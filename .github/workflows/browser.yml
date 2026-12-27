@@ -2,7 +2,7 @@ name: Browser interoperability
 on:
   push:
     branches: [main]
-    paths: ["web/**", "peerweft.wasm", "wasmcore.py", ".github/workflows/browser.yml"]
+    paths: ["web/**", "web_guest.py", "test_web_guest.py", "peerweft.wasm", "wasmcore.py", ".github/workflows/browser.yml"]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -25,7 +25,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
-      - run: node --test web/engine.test.mjs
+      - run: node --test web/*.test.mjs
+      - run: python -m unittest test_web_guest
       - run: python -m pip install -r requirements-ice.txt wasmtime==51.0.0 playwright==1.66.1
       - run: python -m playwright install --with-deps ${{ matrix.engine }}
       - run: python web/loopback.py ${{ matrix.engine }}
