@@ -56,7 +56,7 @@ jobs:
       - run: python gui_test.py
   ice-loopback:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with:
@@ -72,7 +72,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends iproute2 iptables
-          sudo "$(command -v python)" natlab.py
+          sudo "$(command -v python)" natlab.py --required
   direct:
     strategy:
       fail-fast: false

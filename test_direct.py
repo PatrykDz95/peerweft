@@ -668,6 +668,29 @@ class Traffic(Loopback):
         self.a.direct.accept(self.b.uid, self.b.direct.answer(self.a.uid, offer))
         wait(lambda: self.both("authenticated"))
 
+    def test_server_save_failure(self):
+        links = self.a.direct
+        for old, new in (("", "new.example"), ("old.example", "new.example"),
+                         ("old.example", "")):
+            for operation in ("write_text", "replace"):
+                with self.subTest(old=old, new=new, operation=operation):
+                    links.use_stun(old)
+                    before = links.stun
+                    with patch.object(Path, operation, side_effect=OSError("disk")):
+                        with self.assertRaises(OSError):
+                            links.use_stun(new)
+                    self.assertEqual(links.stun, before)
+                    self.assertEqual(direct.Links(self.a).stun, before)
+                    self.assertFalse(links.config.with_suffix(".tmp").exists())
+                    with patch("direct.Direct") as fake:
+                        fake.return_value.closed.is_set.return_value = False
+                        links._start(self.b.uid, "offer", lambda _: "")
+                        self.assertEqual(fake.call_args.args[-1], before)
+                        links.stop(self.b.uid)
+                    links.use_stun(new)
+                    self.assertNotEqual(links.stun, before)
+                    self.assertEqual(direct.Links(self.a).stun, links.stun)
+
     def test_server_setting(self):
         links = self.a.direct
         self.assertIsNone(links.stun)

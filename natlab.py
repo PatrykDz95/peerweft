@@ -6,6 +6,7 @@ Each computer runs a real Peerweft node. This script plays both users and
 carries the invitation text between them.
 """
 
+import argparse
 import contextlib
 import hashlib
 import json
@@ -236,15 +237,21 @@ def check(condition, message):
         raise AssertionError(message)
 
 
-def without_stun():
-    """Local addresses alone cannot cross two routers. The failure is prompt."""
+def no_mapping(operator=None):
+    """In this topology both sides need public mappings."""
     with computers() as (a, b, _):
         check("error" in a.ask("ping"), "the two networks are not separated")
+        if operator:
+            (a if operator == "a" else b)("stun", STUN)
         started = exchange(a, b)
         state, = finish(a)
         check(state[0] == "no_route", state)
         check(time.monotonic() - started < 40, "the attempt did not end in time")
-        check("error" in a.ask("ping"), "unexpected route")
+        for side in (a, b):
+            code, path, route, missing = side("status")
+            check(code != "authenticated" and not path and not route, "unexpected route")
+            check(not missing, "configured lab STUN did not yield a mapping")
+            check("error" in side.ask("ping"), "unexpected fallback")
         b("stop")
 
 
@@ -324,12 +331,20 @@ def udp_blocked():
         b("stop")
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--required", action="store_true", help="fail if prerequisites are missing")
+    parser.add_argument("delay", type=int, nargs="?", default=40)
+    args = parser.parse_args(argv)
     if sys.platform != "linux" or os.geteuid() or not all(map(shutil.which, ("ip", "iptables"))):
+        if args.required:
+            parser.error("required NAT lab needs root, iproute2 and iptables on Linux")
         print("SKIPPED: needs root, iproute2 and iptables on Linux")
         return
-    delay = int(sys.argv[1]) if len(sys.argv) > 1 else 40
-    for name, run in (("host addresses only", without_stun),
+    delay = args.delay
+    for name, run in (("host addresses only", no_mapping),
+                      ("STUN on offerer only", lambda: no_mapping("a")),
+                      ("STUN on answerer only", lambda: no_mapping("b")),
                       (f"STUN, answer after {delay} s", lambda: with_stun(delay)),
                       ("the other computer disappears", disappears),
                       ("symmetric translation", symmetric),

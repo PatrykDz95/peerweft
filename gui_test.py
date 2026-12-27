@@ -75,6 +75,10 @@ def direct_trial(w, peer, folder):
         a.create.click()
         assert not a.create.isEnabled()
         status(a, "waiting")
+        assert "przez STUN" not in a.note.text()
+        with patch.object(w.n.direct, "unmapped", return_value=True):
+            a.refresh()
+            assert "Nie uzyskano użytecznego adresu przez STUN" in a.note.text()
         a.end.click()
         assert not a.text and a.create.isVisible()
         for dialog in (a, b):

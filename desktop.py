@@ -345,7 +345,7 @@ class DirectDialog(QDialog):
         elif self.text:
             note = self.WARNING
             if n.direct.unmapped(self.k):
-                note = ("Serwer STUN nie odpowiedział, więc połączenie przez dwa routery "
+                note = ("Nie uzyskano użytecznego adresu przez STUN. Połączenie przez dwa routery "
                         "może się nie udać. ") + note
         else:
             note = ""
@@ -977,7 +977,8 @@ class Window(QWidget):
             self.n.direct.use_stun(value)
             self.message("Zapisano serwer STUN" if value.strip() else "Serwer STUN wyłączony")
         except (OSError, ValueError) as exc:
-            self.message("STUN: " + str(exc))
+            active = "%s:%d" % current if current else "wyłączony"
+            self.message(f"Nie zapisano zmian. STUN nadal {active}. {exc}")
 
     def peer_network(self, key):
         p = self.n.peers[key]

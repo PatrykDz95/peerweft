@@ -489,10 +489,16 @@ class Links:
         value = value.strip()
         if value and ":" not in value:
             value += ":3478"
-        self.stun = endpoint(value) if value else None
+        selected = endpoint(value) if value else None
         temporary = self.config.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"stun": value}))
-        temporary.replace(self.config)
+        try:
+            temporary.write_text(json.dumps({"stun": value}))
+            temporary.replace(self.config)
+        except OSError:
+            with contextlib.suppress(OSError):
+                temporary.unlink(missing_ok=True)
+            raise
+        self.stun = selected
 
     def _start(self, key, stage, exchange):
         transport = Direct(self._accept, lambda t, state: self._changed(key, t, state), self.stun)
