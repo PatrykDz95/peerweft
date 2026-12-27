@@ -13,8 +13,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 VERSION = "3.12.16"
-FILES = """desktop.py direct.py web_guest.py guest_dialog.py guest_files.py extras.py invitation.py launch.py mesh.py node.py
+FILES = """desktop.py direct.py web_guest.py guest_dialog.py guest_files.py guest_page.py extras.py invitation.py launch.py mesh.py node.py
 private_dns.py profiles.py wasmcore.py wire.py peerweft.wasm LICENSE NETWORK.md START.txt""".split()
+WEB = "_headers app.js engine.js files.js guest.js index.html style.css".split()
 WIN = sys.platform == "win32"
 MAC = sys.platform == "darwin"
 
@@ -55,6 +56,9 @@ def stage(root, scratch, base):
             raise RuntimeError(result.stdout + result.stderr)
     for name in FILES:
         shutil.copy2(ROOT / name, resources)
+    (resources / "web").mkdir()
+    for name in WEB:
+        shutil.copy2(ROOT / "web" / name, resources / "web")
     if WIN:
         if not (runtime / "pythonw.exe").is_file():
             raise RuntimeError("Missing windowed runtime")
@@ -116,7 +120,8 @@ def main():
     else:
         raise RuntimeError("Desktop did not finish")
     desktop.write_bytes(original)
-    shutil.copy2(ROOT / "gui_test.py", resources)
+    for name in ("gui_test.py", "test_web_guest.py"):
+        shutil.copy2(ROOT / name, resources)
     run(python, "-EsB", "-c",
         f"import direct; assert bool(direct.unavailable()) == {base!r}", cwd=resources, env=env)
     run(python, "-EsB", "gui_test.py", cwd=resources, env=env, timeout=150)

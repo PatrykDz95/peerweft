@@ -36,6 +36,7 @@ extern uint64_t pw_flow(uint8_t *state_ptr, size_t state_len, uint8_t op, uint64
 extern uint64_t pw_frame(uint8_t kind, uint64_t size, uint8_t *out_ptr, size_t out_len);
 extern uint8_t pw_fresh(uint64_t now, uint64_t issued, uint64_t expires);
 extern uint8_t pw_glare(const uint8_t *own_ptr, size_t own_len, const uint8_t *remote_ptr, size_t remote_len);
+extern uint8_t pw_hash(uint8_t *state_ptr, size_t state_len, uint8_t op, const uint8_t *data_ptr, size_t data_len);
 extern uint64_t pw_invitation(uint8_t local, const uint8_t *src_ptr, size_t src_len, uint8_t *dst_ptr, size_t dst_len);
 extern uint64_t pw_invite(const uint8_t *data_ptr, size_t data_len);
 extern uint64_t pw_layout(uint64_t count, uint64_t index);

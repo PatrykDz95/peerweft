@@ -8,6 +8,8 @@ Use non-sensitive test data. The project has not undergone a security audit. Sta
 
 **Experimental:** [direct connections without a VPS](NAT_TRAVERSAL.md) between two paired computers behind NAT routers. They work in a simulated network and wait for a trial between real ones. Without them the app needs a reachable endpoint or relay across isolated networks.
 
+**Experimental:** [connect a phone](web/PROTOCOL.md) by scanning one QR code. The phone needs only a browser in the same trusted Wi-Fi. Automated tests cover browser engines. Physical phones are not tested yet.
+
 ## Run from source
 
 Use Python 3.12. The repository includes the compiled Blood engine in `peerweft.wasm`. The app uses Wasmtime when no native library is present. Linux needs a graphical desktop and the system libraries for Qt.
@@ -45,8 +47,10 @@ See the [standalone Blood GTK experiment](experiments/gtk/README.md) for a Linux
 | [mesh.py](mesh.py) and [private_dns.py](private_dns.py) | Authenticated relay sessions, reverse connections and the optional local DNS responder |
 | [direct.py](direct.py) | Optional WebRTC transport and the state of each direct attempt. Works without the video codecs that aiortc normally requires |
 | [invitation.py](invitation.py) and [trial.blood](trial.blood) | Signed [offer and answer files](INVITATIONS.md), attempt lifecycle, address policy and flow control |
+| [web_guest.py](web_guest.py), [guest_files.py](guest_files.py) and [guest_page.py](guest_page.py) | One foreground phone session, its files and the page that the computer serves. The browser side is in [web](web/PROTOCOL.md) and uses the same Blood module |
+| [hash.blood](hash.blood) | SHA-256 for browsers without a secure context |
 | [node.py](node.py) | IPv4 sockets, discovery, pairing, messaging and file I/O |
-| [desktop.py](desktop.py) and [extras.py](extras.py) | Qt desktop, persistent queue, folder copies and BLE battery readings |
+| [desktop.py](desktop.py), [guest_dialog.py](guest_dialog.py) and [extras.py](extras.py) | Qt desktop, the phone window, persistent queue, folder copies and BLE battery readings |
 
 Each request opens a TLS connection. An eight-byte header carries the PW marker, version, kind and big-endian payload length. Control frames contain UTF-8 JSON. Binary chunks are at most 256 KiB. Blood operates on session buffers owned by the host.
 

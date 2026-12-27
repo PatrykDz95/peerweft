@@ -1,11 +1,11 @@
 # Direct connections without a VPS
 
-**Start here for the next implementation session.** N1 to N6 are implemented on `feat/direct-ice`, [PR #1](https://github.com/PatrykDz95/peerweft/pull/1). Two paired computers can exchange messages and files over WebRTC from the desktop, without a VPS or a third node. The feature needs optional packages of about 1 MB and stays idle until a user starts an attempt. **It has not been tried between two real home networks yet.**
+**Start here for the next implementation session.** N1 to N6 are on main since [PR #1](https://github.com/PatrykDz95/peerweft/pull/1). Two paired computers can exchange messages and files over WebRTC from the desktop, without a VPS or a third node. The feature needs optional packages of about 1 MB and stays idle until a user starts an attempt. **It has not been tried between two real home networks yet.**
 
 ## Handoff as of 2026-12-27
 
 - Product goal: two previously paired computers on different networks exchange a message and a file without a VPS, port forwarding or a third Peerweft node. The desktop user should need no terminal.
-- **Next coding task:** check the latest PR #1 jobs for the private previews and routed IPv6. Reproduce any failure first. If green, add a sleep/wake regression in `test_direct.py` using a fresh exchange and verify resumed file bytes. Keep automatic retries and relay disabled during an explicit direct trial.
+- **Next coding task:** none that is needed before N7. The sleep and wake case is part of [natlab.py](natlab.py) since the one-scan guest branch. Reproduce any CI failure first. Keep automatic retries and relay disabled during an explicit direct trial.
 - **Next hardware task: N7.** Use [TRIAL.md](TRIAL.md#direct-connection-between-two-networks) as soon as two computers and separate networks are available. Run it independently of packaging if using source builds. Leave N7 open until actual observations are recorded.
 - The new dual-stack lab uses routed IPv6 with IPv4 UDP blocked. Keep its result separate from the real two-network trial.
 - Keep repository prose, tests, identifiers and commit messages in English. Match existing Polish desktop labels.
@@ -57,6 +57,7 @@ These are proposed work units, not scheduled runs. Keep direct connections optio
 | STUN on one side only, either one | No route. Both computers need it. |
 | Symmetric translation on both routers | No route, reported 30 s after importing the answer |
 | The other computer loses power | Reported as broken after about 35 s. No fallback. |
+| The other computer sleeps during a 32 MiB file | Reported as broken after about 31 s. After waking up the other side needs up to 30 s to notice. A fresh exchange resumes the file and the digest matches. |
 | UDP blocked at one router | Offer ready in under 8 s and marked as having no public address. No route. |
 
 This is Linux address translation, not a consumer router or a mobile operator. Expect more failures in the field, above all on cellular networks with symmetric translation.

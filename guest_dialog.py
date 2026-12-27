@@ -1,231 +1,432 @@
-"""Experimental, foreground browser session for a trusted HTTPS client."""
+"""One phone, one foreground session. The network part runs on its own thread."""
+
 import asyncio
+import contextlib
 import queue
 import re
-from pathlib import Path
 import threading
 import time
 
-
 import qrcode
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QImage, QPixmap
-from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QMessageBox, QLabel, QLineEdit, QPlainTextEdit,
-                               QPushButton, QVBoxLayout)
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QImage, QPixmap
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from direct import library
-from guest_files import LIMIT
-from web_guest import BrowserLink, Guest
+from guest_files import Store
+from guest_page import Page
+from web_guest import SCAN, GuestLink, local_addresses
 from wire import core
+
+LOCAL = (
+    "Telefon otworzy stronę wprost z tego komputera. Nie trzeba niczego instalować.\n\n"
+    "Sama strona przychodzi bez szyfrowania, więc ktoś obcy w tej samej sieci mógłby ją "
+    "podmienić i przejąć tę sesję. Używaj tego w domowej lub innej zaufanej sieci Wi-Fi. "
+    "Wiadomości i pliki są szyfrowane między telefonem a komputerem."
+)
+HOSTED = "Telefon otworzy stronę {}. Telefon i komputer muszą być w tej samej sieci Wi-Fi."
+SCANNING = (
+    "Zeskanuj kod aparatem telefonu i dotknij „Połącz z komputerem”. "
+    "Kto widzi ten kod, może spróbować się połączyć. Zostało {}:{:02}."
+)
+COMPARE = "Czy telefon pokazuje te same cztery grupy? Jeśli nie, ktoś inny użył kodu."
+FAILURES = {
+    "declined": "Odrzucono połączenie.",
+    "protocol": "Telefon przysłał nieprawidłowe dane. Sesja zamknięta.",
+    "silent": "Telefon przestał odpowiadać. Sesja zamknięta.",
+    "idle": "Sesja zakończona po 15 minutach bezczynności.",
+    "expired": "Kod wygasł.",
+    "paused": "Sieć została wstrzymana.",
+    "network": "Nie udało się uruchomić połączenia. Sprawdź sieć i zaporę.",
+}
+NOTES = {
+    "saved": "↓ {} · odebrano",
+    "sent": "↑ {} · wysłano",
+    "declined": "↑ {} · telefon odrzucił",
+    "refused": "↓ {} · odrzucono",
+    "stopped": "{} · przerwano",
+    "failed": "{} · nie udało się przesłać",
+    "full": "↓ {} · za mało miejsca na dysku",
+    "unsuitable": "{} · na telefon można wysłać plik do 200 MB",
+}
 
 
 def qr(url):
-    code = qrcode.QRCode(border=4, box_size=1)
+    code = qrcode.QRCode(border=4, box_size=1, error_correction=qrcode.ERROR_CORRECT_L)
     code.add_data(url)
     code.make()
     matrix = code.get_matrix()
     size = len(matrix)
-    raw = bytes(0 if cell else 255 for row in matrix for cell in row)
+    raw = bytes(0 if cell else 255 for line in matrix for cell in line)
     image = QImage(raw, size, size, size, QImage.Format_Grayscale8)
-    return QPixmap.fromImage(image).scaledToWidth(size * max(2, 280 // size))
+    return QPixmap.fromImage(image).scaledToWidth(size * max(2, 330 // size))
+
+
+def amount(n):
+    for unit in ("B", "kB", "MB"):
+        if n < 1000:
+            break
+        n /= 1000
+    else:
+        unit = "GB"
+    return (f"{n:.0f}" if unit == "B" or n >= 100 else f"{n:.1f}".replace(".", ",")) + " " + unit
+
+
+def hosted(url):
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    if url and (len(url) > 262 or not re.fullmatch(rf"https://(?:{label}\.)+[a-z]{{2,63}}/", url)):
+        raise ValueError("Użyj osobnej domeny HTTPS bez ścieżki, np. https://web.example.org/")
+    return url
+
+
+def text(value="", kind="muted"):
+    w = QLabel(value)
+    w.setObjectName(kind)
+    w.setTextFormat(Qt.PlainText)
+    w.setWordWrap(True)
+    return w
+
+
+def button(value, slot, primary=False):
+    b = QPushButton(value)
+    b.setAutoDefault(False)
+    b.clicked.connect(lambda: slot())
+    if primary:
+        b.setObjectName("primary")
+    return b
 
 
 class GuestDialog(QDialog):
-    event = Signal(str, object)
+    event = Signal(int, str, object)
 
-    def __init__(self, parent, url):
-        super().__init__(parent)
-
-        label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
-        if len(url) > 262 or not re.fullmatch(rf"https://(?:{label}\.)+[a-z]{{2,63}}/", url):
-            raise ValueError("Użyj osobnej domeny HTTPS bez ścieżki, np. https://web.example.org/")
-        self.setWindowTitle("Połącz telefon · eksperyment")
-        self.setMinimumWidth(420)
-        self.node = parent.n
-        self.generation = self.node._transition(0)
-        self.cancel = threading.Event()
-        self.guest = Guest()
-        self.link = BrowserLink(self.guest, core, self.post)
+    def __init__(self, window, url=""):
+        super().__init__(window)
+        self.url = hosted(url)
+        self.node = window.n
+        self.turn, self.link, self.page = 0, None, None
+        self.generation, self.live = 0, False
+        self.setWindowTitle("Połącz telefon")
+        self.setMinimumWidth(480)
+        self.setAcceptDrops(True)
         self.event.connect(self.update_session)
-        layout = QVBoxLayout(self)
-        self.status = QLabel()
-        self.status.setWordWrap(True)
+        base = QVBoxLayout(self)
+        base.setContentsMargins(24, 22, 24, 20)
+        base.setSpacing(14)
+        self.title = text("Połącz telefon", "title")
+        self.status = text("", "status")
+        base.addWidget(self.title)
+        base.addWidget(self.status)
+        self.pages = QStackedWidget()
+        base.addWidget(self.pages, 1)
+
+        intro = self.section()
+        self.intro = text(HOSTED.format(url) if url else LOCAL)
+        intro.addWidget(self.intro)
+        self.address = QComboBox()
+        self.address_note = text("Wybierz adres w sieci, w której jest telefon.")
+        intro.addWidget(self.address_note)
+        intro.addWidget(self.address)
+        intro.addStretch()
+        self.consent = QCheckBox("Ufam tej sieci i zgadzam się na stronę bez szyfrowania.")
+        self.consent.setVisible(not self.url)
+        self.consent.toggled.connect(self.update_start)
+        self.address.currentIndexChanged.connect(lambda _: self.consent.setChecked(False))
+        intro.addWidget(self.consent)
+        self.start_button = button("Pokaż kod QR", self.begin, True)
+        self.line(intro, self.start_button, button("Anuluj", self.close))
+
+        scan = self.section()
         self.image = QLabel()
         self.image.setAlignment(Qt.AlignCenter)
-        self.image.setPixmap(qr(url + "#" + self.guest.fragment()))
+        scan.addWidget(self.image)
+        self.scanning = text()
+        scan.addWidget(self.scanning)
+        scan.addStretch()
+        self.line(scan, button("Anuluj", self.close))
+
+        check = self.section()
+        self.code = QLabel()
+        self.code.setAlignment(Qt.AlignCenter)
+        self.code.setStyleSheet("font:700 27px 'Consolas','Menlo','DejaVu Sans Mono';color:#70e1c4;padding:22px")
+        check.addWidget(self.code)
+        check.addWidget(text(COMPARE))
+        check.addStretch()
+        self.match = button("Kody są zgodne", lambda: self.approve(True), True)
+        self.differ = button("Kody są różne", lambda: self.approve(False))
+        self.line(check, self.match, self.differ)
+
+        talk = self.section()
+        self.request = QWidget()
+        asking = QVBoxLayout(self.request)
+        asking.setContentsMargins(0, 0, 0, 0)
+        self.question = text("", "status")
+        asking.addWidget(self.question)
+        self.line(asking, button("Odbierz", lambda: self.decide(True), True),
+                  button("Odbieraj wszystkie", lambda: self.decide("all")),
+                  button("Odrzuć", lambda: self.decide(False)))
+        self.request.hide()
+        talk.addWidget(self.request)
         self.transcript = QPlainTextEdit()
         self.transcript.setReadOnly(True)
-        self.transcript.setMaximumBlockCount(50)
+        self.transcript.setMaximumBlockCount(300)
+        self.transcript.setMinimumHeight(180)
+        self.transcript.setPlaceholderText("Tu pojawią się wiadomości i pliki. Możesz też upuścić pliki na to okno.")
+        talk.addWidget(self.transcript, 1)
+        self.moving = text()
+        talk.addWidget(self.moving)
         self.entry = QLineEdit()
+        self.entry.setPlaceholderText("Napisz wiadomość…")
         self.entry.setMaxLength(1024)
         self.entry.returnPressed.connect(self.send)
-        self.action = QPushButton("Zatwierdź ofertę ze schowka")
-        self.action.clicked.connect(self.accept_offer)
-        self.copy = QPushButton("Kopiuj odpowiedź")
-        self.copy.clicked.connect(lambda: QApplication.clipboard().setText(self.reply))
-        self.send_button = QPushButton("Wyślij")
-        self.send_button.clicked.connect(self.send)
-        self.file = QPushButton("Wyślij plik do 10 MiB")
-        self.file.clicked.connect(self.send_file)
-        self.destination = None
-        end = QPushButton("Zakończ sesję i przerwij transfer")
-        end.clicked.connect(self.reject)
-        for widget in (self.status, self.image, self.action, self.copy, self.transcript,
-                       self.entry, self.send_button, self.file, end):
-            layout.addWidget(widget)
-        for widget in (self.copy, self.transcript, self.entry, self.send_button, self.file):
-            widget.hide()
-        self.status.setText(f"{url}\nZeskanuj kod telefonem. Nie udostępniaj go innym. "
-                            "Skopiuj ofertę z telefonu na komputer. Masz 2 minuty.")
-        self.finished.connect(self.stop)
+        self.send_button = button("Wyślij", self.send)
+        self.line(talk, self.entry, self.send_button)
+        self.file = button("Wyślij pliki", self.choose, True)
+        self.interrupt = button("Przerwij pliki", lambda: self.tell("stop"))
+        self.line(talk, self.file, self.interrupt, button("Odebrane ↗", self.folder))
+        self.again = button("Nowy kod", self.offer)
+        self.leave = button("Zakończ sesję", self.close)
+        self.line(talk, self.again, self.leave)
+
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
-        self.timer.start(250)
+        self.finished.connect(self.stop)
+        self.offer()
 
-    def post(self, kind, value):
-        if not self.cancel.is_set():
-            try:
-                self.event.emit(kind, value)
-            except RuntimeError:
-                # The window may have been destroyed during ICE gathering.
-                self.cancel.set()
+    def section(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+        self.pages.addWidget(page)
+        return layout
 
-    def control(self, command):
-        try:
-            self.link.outbox.put_nowait(command)
-        except queue.Full:
-            self.reject()
+    @staticmethod
+    def line(parent, *widgets):
+        layout = QHBoxLayout()
+        layout.setSpacing(9)
+        for w in widgets:
+            layout.addWidget(w)
+        parent.addLayout(layout)
 
-    def active(self):
-        return not self.cancel.is_set() and self.node.active(self.generation)
-
-    def tick(self):
-        if not self.active() or (not self.link.live and time.monotonic() >= self.guest.deadline):
-            self.reject()
-
-    def stop(self):
-        self.cancel.set()
-        self.timer.stop()
-        self.image.clear()
-        self.guest.close()
-        self.reply = ""
+    def offer(self):
+        """The first page. Nothing listens yet."""
+        self.stop()
         self.transcript.clear()
-        self.entry.clear()
-        self.file.hide()
-        self.destination = None
+        self.address.clear()
+        self.address.addItems(local_addresses())
+        several = self.address.count() > 1 and not self.url
+        self.address.setVisible(several)
+        self.address_note.setVisible(several)
+        self.pages.setCurrentIndex(0)
+        ready = self.address.count() and not self.node.paused
+        self.consent.setChecked(False)
+        self.update_start()
+        self.status.setText("" if ready else "Wznów sieć, aby połączyć telefon." if self.node.paused
+                            else "Ten komputer nie ma połączenia z siecią lokalną.")
 
-    def send_file(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Wyślij plik")
-        if not path or not self.active():
+    def update_start(self):
+        allowed = bool(self.url) or self.consent.isChecked()
+        self.start_button.setEnabled(allowed and self.address.currentIndex() >= 0
+                                     and not self.node.paused and not self.link)
+
+    def begin(self):
+        self.update_start()
+        if not self.start_button.isEnabled() or self.pages.currentIndex() != 0:
             return
+        self.consent.setChecked(False)
+        self.stop()
+        host = self.address.currentText()
+        # A page from elsewhere may try every address. This computer's own page
+        # already proves that the phone can reach the one that it came from.
+        hosts = local_addresses() if self.url else [host]
+        self.deadline = float("inf")
+        self.generation = self.node._transition(0)
+        if not self.generation:
+            return self.offer()
         try:
-            from wire import filename
-            name = filename(Path(path).name)
-            with open(path, "rb") as stream:
-                data = stream.read(LIMIT+1)
-            if len(data) > LIMIT:
-                raise ValueError
-            self.link.outbox.put_nowait(("offer", name, data))
-            self.file.setEnabled(False)
-            self.status.setText("Oczekiwanie na zgodę telefonu…")
-        except (ValueError, OSError, queue.Full):
-            self.status.setText("Sprawdź plik, jego nazwę i rozmiar (maks. 10 MiB).")
-
-    def confirm_code(self, code):
-        prompt = QMessageBox(self)
-        prompt.setWindowTitle("Sprawdź kod na telefonie")
-        prompt.setTextFormat(Qt.PlainText)
-        prompt.setText(f"{code}\n\nCzy wszystkie cztery grupy są takie same na telefonie?")
-        match = prompt.addButton("Kody są zgodne", QMessageBox.AcceptRole)
-        reject = prompt.addButton("Anuluj", QMessageBox.RejectRole)
-        prompt.setDefaultButton(reject)
-        self.finished.connect(prompt.reject)
-        prompt.exec()
-        result = prompt.clickedButton() is match and self.active()
-        prompt.deleteLater()
-        if not result:
-            self.reject()
-        return result
-
-    def accept_offer(self):
-        try:
-            sdp = self.guest.approve(QApplication.clipboard().text().strip(), confirmed=self.confirm_code)
-        except ValueError:
-            self.status.setText("Oferta jest nieprawidłowa lub wygasła. Sprawdź schowek.")
+            self.page = None if self.url else Page(host)
+        except OSError:
+            self.status.setText(FAILURES["network"])
             return
-        self.image.clear()
-        self.action.hide()
-        self.status.setText("Przygotowuję odpowiedź…")
+        turn, active = self.turn, threading.Event()
+        active.set()
+        link = GuestLink(
+            core, lambda kind, value: self.post(turn, kind, value),
+            lambda: active.is_set() and self.node.active(self.generation), Store(self.node), hosts)
+        self.link, self.running = link, active
+        self.address_used = self.page.url if self.page else self.url
+        self.status.setText("Przygotowuję kod…")
+        self.start_button.setEnabled(False)
 
         def worker():
             try:
-                asyncio.run(self.link.run(library(), sdp, self.active))
+                asyncio.run(link.run(library()))
             except Exception:
-                self.post("failed", "")
-            else:
-                self.post("ended", "")
+                link.failure = link.failure or "network"
+            self.post(turn, "ended", link.failure)
 
-        threading.Thread(target=worker, daemon=True).start()
+        self.worker = threading.Thread(target=worker, daemon=True)
+        self.worker.start()
+        self.timer.start(250)
 
-    def update_session(self, kind, value):
-        if not self.active():
-            return
-        if kind == "answer":
-            self.reply = value
-            self.copy.show()
-            self.status.setText("Przekaż odpowiedź prywatnym kanałem i wklej ją na telefonie.")
-        elif kind == "connected":
-            self.reply = ""
-            self.copy.hide()
-            self.status.setText("Połączono · Sesja gościnna")
-            for widget in (self.transcript, self.entry, self.send_button, self.file):
-                widget.show()
-        elif kind == "file":
-            self.file.setEnabled(False)
-            name, size = value
-            path, _ = QFileDialog.getSaveFileName(
-                self, f"Odbierz {name} ({size} B) · wybierz nową nazwę", name)
-            if not self.active():
-                return
-            self.destination = Path(path) if path and not Path(path).exists() else None
-            self.control(("accept", self.destination is not None))
-        elif kind == "download":
-            if not self.active() or not self.destination:
-                return
+    def post(self, turn, kind, value):
+        # The window may have been destroyed in the meantime.
+        with contextlib.suppress(RuntimeError):
+            self.event.emit(turn, kind, value)
+
+    def stop(self):
+        """End the session, forget its code and ignore everything it still reports."""
+        self.turn += 1
+        self.timer.stop()
+        if self.link:
+            self.running.clear()
+            self.link = None
+        self.close_page()
+        self.live = False
+        self.image.clear()
+        self.code.clear()
+        self.moving.clear()
+        self.entry.clear()
+        self.request.hide()
+
+    def close_page(self):
+        if self.page:
+            # Shutting down waits for the server loop, up to a tenth of a second.
+            threading.Thread(target=self.page.close, daemon=True).start()
+            self.page = None
+
+    def tick(self):
+        if self.link and not self.node.active(self.generation):
+            return self.conclude(FAILURES["paused"])
+        left = max(0, int(self.deadline - time.monotonic())) if self.pages.currentIndex() == 1 else 0
+        self.scanning.setText(SCANNING.format(left // 60, left % 60))
+
+    def tell(self, *command):
+        if self.link:
             try:
-                # Create exclusively. Never overwrite an existing destination.
-                with self.destination.open("xb") as out:
-                    try:
-                        out.write(value)
-                        out.close()
-                    except OSError:
-                        self.destination.unlink(missing_ok=True)
-                        raise
-                self.destination = None
-                self.control(("saved",))
-            except OSError:
-                self.stop()
-                self.status.setText("Nie udało się zapisać pliku. Zakończono sesję.")
-        elif kind == "progress":
-            self.status.setText(f"Transfer · {value}%")
-        elif kind in ("sent", "saved", "refused"):
-            self.file.setEnabled(True)
-            self.status.setText({"sent": "Telefon potwierdził odbiór. Zapisz plik na telefonie.",
-                                 "saved": "Zapisano plik.", "refused": "Odrzucono plik."}[kind])
-        elif kind == "chat":
-            self.transcript.appendPlainText("Telefon · " + value)
-        else:
-            self.stop()
-            self.copy.hide()
-            self.send_button.hide()
-            self.status.setText("Sesja zakończona." if kind == "ended" else "Nie udało się połączyć.")
+                self.link.outbox.put_nowait(command)
+                return True
+            except queue.Full:
+                self.status.setText("Poczekaj chwilę, telefon nie nadąża.")
+        return False
+
+    def approve(self, answer):
+        self.match.setEnabled(False)
+        self.differ.setEnabled(False)
+        self.tell("approve", answer)
+
+    def decide(self, answer):
+        self.request.hide()
+        self.tell("decide", answer)
+
+    def note(self, value):
+        self.transcript.appendPlainText(value)
 
     def send(self):
-        text = self.entry.text()
-        if self.active() and self.link.live and text.strip():
-            try:
-                self.link.outbox.put_nowait(text)
-            except queue.Full:
-                return
-            self.transcript.appendPlainText("Ty · " + text)
+        value = self.entry.text()
+        if self.live and value.strip() and self.tell("chat", value):
+            self.note("Ty · " + value)
             self.entry.clear()
+
+    def choose(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "Wyślij na telefon")
+        self.files(paths)
+
+    def files(self, paths):
+        if self.live and paths:
+            self.tell("files", paths)
+
+    def folder(self):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.node.inbox)))
+
+    def keyPressEvent(self, e):
+        # Escape closes a dialog. That would end a session by accident.
+        if not self.live or e.key() != Qt.Key_Escape:
+            super().keyPressEvent(e)
+
+    def dragEnterEvent(self, e):
+        if self.live and e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        self.files([u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()])
+        e.acceptProposedAction()
+
+    def conclude(self, reason):
+        live = self.live
+        self.stop()
+        if live:
+            # Keep what was said and received on the screen.
+            self.controls(False)
+            self.note(reason)
+        else:
+            self.offer()
+        self.status.setText(reason)
+
+    def controls(self, live):
+        for w in (self.entry, self.send_button, self.file, self.interrupt):
+            w.setEnabled(live)
+        self.again.setVisible(not live)
+        self.leave.setText("Zakończ sesję" if live else "Zamknij")
+
+    def update_session(self, turn, kind, value):
+        if turn != self.turn or not self.link:
+            return
+        if kind == "code":
+            self.deadline = time.monotonic() + SCAN
+            self.image.setPixmap(qr(self.address_used + "#" + value))
+            self.pages.setCurrentIndex(1)
+            self.status.setText(self.address_used)
+            self.tick()
+        elif kind == "compare":
+            # The code is used up. The phone already has the page.
+            self.image.clear()
+            self.close_page()
+            self.code.setText(value)
+            self.match.setEnabled(True)
+            self.differ.setEnabled(True)
+            self.pages.setCurrentIndex(2)
+            self.status.setText("Porównaj kod z telefonem")
+            self.activateWindow()
+        elif kind == "connected":
+            self.live = True
+            self.controls(True)
+            self.pages.setCurrentIndex(3)
+            self.status.setText("Połączono z telefonem")
+            self.entry.setFocus()
+        elif kind == "quiet":
+            self.status.setText("Telefon nie odpowiada. Odblokuj ekran i wróć do karty Peerweft."
+                                if value else "Połączono z telefonem")
+        elif kind == "chat":
+            self.note("Telefon · " + value)
+        elif kind == "file":
+            self.question.setText(f"Telefon wysyła {value[0]} ({amount(value[1])})")
+            self.request.show()
+        elif kind == "progress":
+            name, pos, size = value
+            done = pos >= size
+            self.moving.setText("" if done else f"{name} · {pos * 100 // size}% z {amount(size)}")
+        elif kind in NOTES:
+            self.request.hide()
+            self.moving.clear()
+            self.note(NOTES[kind].format(value))
+        elif kind == "ended":
+            if not self.node.active(self.generation):
+                value = "paused"
+            elif not value and not self.live and time.monotonic() >= self.deadline:
+                value = "expired"
+            self.conclude(FAILURES.get(value, "Telefon zakończył sesję." if self.live
+                                       else "Nie połączono. Pokaż nowy kod."))

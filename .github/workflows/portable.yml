@@ -67,7 +67,7 @@ jobs:
       - run: |
           python -m pip install --only-binary=:all: -r requirements.txt -r requirements-ice.txt
       - run: python -c "import aiortc"
-      - run: python -m unittest -v test_ice test_direct
+      - run: python -m unittest -v test_ice test_direct test_web_guest
       - name: Cross two NAT routers in network namespaces
         run: |
           sudo apt-get update
@@ -96,7 +96,7 @@ jobs:
       - run: |
           python -m pip install --only-binary=:all: -r requirements.txt
           python -m pip install --no-deps --only-binary=:all: -r requirements-ice-small.txt
-      - run: python -m unittest -v test_direct test_invitation
+      - run: python -m unittest -v test_direct test_invitation test_web_guest test_guest_page
       - name: Install Qt runtime libraries
         if: runner.os == 'Linux'
         run: |

@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from web.build import build, verify
+from web.build import FILES, build, verify
 
 
 class StaticAssets(unittest.TestCase):
@@ -22,6 +22,27 @@ class StaticAssets(unittest.TestCase):
             (target / "app.js").write_text("different")
             with self.assertRaises(ValueError):
                 list(verify(target))
+
+    def test_desktop_bundle_has_every_asset_and_module(self):
+        import ast
+
+        import stage_desktop
+
+        self.assertEqual({*stage_desktop.WEB, "peerweft.wasm"}, set(FILES))
+        root = Path(stage_desktop.__file__).parent
+        needed, unread = set(), ["launch"]
+        while unread:
+            name = unread.pop()
+            # Bundles use the WASM engine and never load the native bindings.
+            if name + ".py" in needed or name == "bindings" or not (root / f"{name}.py").is_file():
+                continue
+            needed.add(name + ".py")
+            for node in ast.walk(ast.parse((root / f"{name}.py").read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    unread += [a.name for a in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    unread.append(node.module or "")
+        self.assertEqual(needed, {f for f in stage_desktop.FILES if f.endswith(".py")})
 
     def test_policy(self):
         with tempfile.TemporaryDirectory() as d:

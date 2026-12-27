@@ -206,6 +206,8 @@ class Node(Discovery):
         )
         self.seen = ctypes.create_string_buffer(32784)
         self.discard_parts("", 30 * 86400)
+        # A phone cannot resume a file, so what a crash left is useless.
+        self.discard_parts("guest-")
         self.probes = {}
         self.listeners = []
         for pairing in (False, True):

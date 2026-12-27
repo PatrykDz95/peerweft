@@ -4,14 +4,36 @@ Starting revision [c435654](https://github.com/PatrykDz95/peerweft/commit/c43565
 Scope is the foreground browser guest. Keep desktop peer mTLS separate.
 No deployment, DNS change or public release in this milestone.
 
+## Change of 2026-12-27 · the page may come from the computer
+
+The first gate below required a dedicated HTTPS domain before the feature could
+be used at all. The [one-scan guest](web/PROTOCOL.md) adds a second way: the
+computer serves the page itself over HTTP in the local network, after an explicit
+consent for each code. The trust checkbox starts unchecked and changing the
+selected address resets it. Without consent the desktop cannot start the
+local guest listener. This does not authenticate the page. A person able to
+modify network traffic can still replace the browser app.
+
+| Threat | Local page over HTTP | Dedicated HTTPS origin |
+| --- | --- | --- |
+| Someone listens to the Wi-Fi | Sees the public page. Messages and files are in DTLS. The code is never sent. | The same |
+| Someone changes traffic in the Wi-Fi | Can replace the page and take over the session. The comparison does not show it. | Prevented by TLS |
+| The operator of the page is hostile | There is no operator | Can take over every session |
+| Someone photographs the QR code | Connects first and shows another code. The person declines. | The same |
+| Someone scans ports | Finds the page server only while a code waits. The UDP port never answers without the password. | The UDP port never answers without the password |
+
+Decision for the owner: keep the local page, or require HTTPS again by hiding the
+button without `PEERWEFT_WEB_URL` in desktop.py. Nothing else depends on it. The
+gates for hosting below are unchanged.
+
 ## Work order
 
 - [x] S1 · Bind the comparison displayed on both screens to the authenticated
   browser offer. In guest_dialog.py require an explicit match before starting
   WebRTC. Reject mismatch, expiry and cancellation. Compare browser and PC
   output in web/loopback.py and test decline in gui_test.py.
-- [x] S2 · Bound guest sessions, traffic and file counts. Retain the 10 MiB
-  per-file limit. Exercise exact boundaries, expiration and invalid input.
+- [x] S2 · Bound guest sessions, traffic and file counts. Version 2 streams to
+  disk, so its limits differ. See web/PROTOCOL.md. Exercise exact boundaries, expiration and invalid input.
 - [x] S3 · Require a dedicated HTTPS origin. Stage response header policy,
   prevent framing and check the staged file list and hashes. Keep CI read-only.
 - [x] S4 · Audit dependency pins, record coverage and gate any later rollout
@@ -19,8 +41,8 @@ No deployment, DNS change or public release in this milestone.
 
 ## Release gates and next action
 
-No site has been published. Keep the guest feature off unless a trusted
-dedicated domain is configured. A URL validator can enforce a root URL,
+No site has been published. Without a configured origin only the local page is
+used. A URL validator can enforce a root URL,
 but cannot verify exclusive control of the origin. Do not reuse a shared
 project path. Anyone able to change the served app could read its secrets
 or files. The on-screen comparison and local checksums do not remove this risk.

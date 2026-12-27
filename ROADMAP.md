@@ -10,13 +10,51 @@ Planning baseline [f58263d](https://github.com/PatrykDz95/peerweft/commit/f58263
 
 **First usable result:** on the same Wi-Fi, a Windows user opens “Połącz telefon”, approves one foreground browser session and receives a photo from an iPhone. The phone receives a file back. No account, app install, terminal or user-operated VPS. Keep a manual signaling option. Use Polish UI and English repository prose.
 
+### Phone session lifecycle · 2026-12-27
+
+Base [395b027](https://github.com/PatrykDz95/peerweft/commit/395b027) in PR #2.
+
+1. In web/app.js prevent delayed startup and WebRTC callbacks from reopening a closed session.
+2. Release screen wake locks on exit and renew on foreground return only during a live session. Keep verified downloads after Stop.
+3. Exercise delayed startup, foreground return, stop and page exit in web/loopback.py. Run Node, WASM desktop and Qt checks. Keep hardware results separate.
+4. Require a fresh trusted-network acknowledgement for every local HTTP code in guest_dialog.py. Test direct invocation, retries, expiry and the hosted exception in gui_test.py. Update START.txt and TRIAL.md.
+
+**Handoff for PR #2.** Steps 1–4 implemented. See the [browser run for 5f97130](https://github.com/PatrykDz95/peerweft/actions/runs/52144812434). Its visibility and wake lock transitions are simulated. The subsequent consent change affects Qt and documentation only. Local checks on Linux:
+
+- `PW_LOOP=1 PW_WASM=1 python -m unittest` passed 180 tests before the checkbox change. `node --test web/*.test.mjs` passed 18 tests.
+- After the checkbox change, `PW_LOOP=1 PW_WASM=1 python gui_test.py` printed GUI OK. The same environment passed 11 tests in `python -m unittest test_web_build test_guest_page`. `git diff --check` passed.
+- The local Chromium launcher lacks its executable. Use browser CI for real WebRTC. The Blood CLI is absent locally. The portable workflow runs build.sh including Blood checks. No Blood source or generated output changed in these two follow-ups.
+
+**Next action:** check [PR #2 checks](https://github.com/PatrykDz95/peerweft/pull/2/checks) at its latest head. Resolve the owner's choice of HTTP with consent versus hosted HTTPS and replacement of manual pairing before merging. Then run [the phone trial](TRIAL.md#phone-browser) with disposable files on Windows and iPhone. No phone or public deployment has been tested. Keep N7 separate.
+
+### One-scan guest · plan of 2026-12-27
+
+Starting revision [0bb9871](https://github.com/PatrykDz95/peerweft/commit/0bb9871). The first guest version needs a dedicated HTTPS domain and two long texts carried by hand between the phone and the computer. A measured prototype removes both: the QR code carries the computer's ICE credentials, certificate fingerprint and address, so the phone can connect at once and nothing has to travel back. The computer only answers checks that prove knowledge of the QR code. It serves the page itself on the local network. This replaces the manual exchange, which reaches exactly the same networks, because the computer never dialed the guest there either.
+
+Order of work, each with tests before the next step:
+
+1. [x] SHA-256 in Blood (`hash.blood`), because browsers hide `crypto.subtle` from pages served over HTTP. Published vectors and comparison with hashlib and Node.
+2. [x] `web_guest.py`: a UDP responder without outgoing checks, DTLS with the phone's fingerprint recorded, a secret proved inside the encrypted channel, approval after comparing codes. Lifecycle in Blood (`pw_trial`). Tests: wrong credentials, wrong secret, second phone, replayed code, expiry, decline, pause, lost phone.
+3. [x] `guest_page.py`: static files from an allowlist on the chosen local address, only while a code is shown. Tests: other paths and methods, idle clients, shutdown.
+4. [x] `web/`: connect from the QR data, one tap, one code, several photos at once.
+5. [x] `guest_dialog.py`: consent for the unencrypted page, address choice, approval, files into the usual inbox.
+6. [x] Browser matrix in CI against the real page server and guest link. The Qt dialog is driven by a second WebRTC stack on every desktop system. Update WEB_SECURITY.md and web/PROTOCOL.md.
+
+#### Handoff of 2026-12-27
+
+- Shipped on `feat/one-scan-guest`, [PR #2](https://github.com/PatrykDz95/peerweft/pull/2). [web/PROTOCOL.md](web/PROTOCOL.md) describes the result, [WEB_SECURITY.md](WEB_SECURITY.md) what changed in the threat model.
+- Evidence for `64ae472`: [Chromium 161, Firefox 162 and WebKit 27.2](https://github.com/PatrykDz95/peerweft/actions/runs/52127304806) opened the page over HTTP from a private address, connected with one scan, compared the code and exchanged files of 0 to 41,943,040 bytes both ways with equal bytes. Loopback speed was 5 to 14 MB/s to the computer and 7 to 18 MB/s to the phone. [Windows, macOS, Linux, private previews and the NAT lab](https://github.com/PatrykDz95/peerweft/actions/runs/52127304836) passed.
+- Not checked: any physical phone, Wi-Fi equipment, firewall prompts, a phone that sleeps, IPv6-only networks.
+- Decisions for the owner: whether the page may come from the computer over HTTP, and whether to bring back the manual exchange of version 1. It reached the same networks, because the computer never dialed the guest.
+- **Next action:** run the [phone checklist](TRIAL.md#phone-browser) with an iPhone and a Windows computer and record the results. It closes W3 and W4 or gives the first thing to fix.
+
 ### Implementation order
 
 - [x] **W1 · Browser to desktop proof.** Start in `web/engine.js` and `web/engine.test.mjs`. Instantiate the tracked [Blood WASM](peerweft.wasm) following [wasmcore.py](wasmcore.py). Compare valid and rejected frame fixtures with the desktop. Then use an isolated loopback harness to exchange synthetic bytes both ways between a real browser data channel and aiortc. Test Chromium, Firefox and WebKit with no external ICE servers. Record differences in SDP, mDNS candidates and channel open/close. Keep the harness separate from real profiles.
 - [x] **W2 · Quick Connect trust boundary.** Document a versioned, browser-only session before exposing files. Review [direct.py](direct.py), [INVITATIONS.md](INVITATIONS.md) and [trial.blood](trial.blood). Keep existing desktop mTLS and pairing intact. Bind both WebRTC fingerprints, roles, expiry and the complete exchange to an authenticated invitation using reviewed libraries. Require user confirmation on both screens. Reject modified, expired, reused and wrong-session replies. Cancel on pause, revocation or shutdown. Give a guest no relay, DNS, BLE, automatic clipboard or filesystem access.
-- [ ] **W3 · First phone test.** Add a responsive HTTPS page and a Qt dialog. Start with manual offer and answer exchange through a trusted channel. The first QR can open the web client. A short link alone cannot return an answer. Show waiting, verified, failed and cancelled states. Prove a verified ping and a short message in both directions. Test a real iPhone on Wi-Fi before promising mobile support.
-- [ ] **W4 · Photos and files.** Use explicit picker and download actions, recipient approval, bounded chunks, backpressure, progress and cancellation. Reuse Blood transfer rules where compatible. Compare digests for empty, small and 10 MiB files both ways. Test rejection, duplicate names, tab suspension and interrupted transfers. Never finalize a partial file. This is the first usable release candidate.
-- [ ] **W5 · Single-scan pairing.** Evaluate optional short-lived signaling on a managed service without a dedicated VPS. Document operator visibility, retention, cost and abuse limits before deployment. Keep secrets out of server logs and query strings. The service must not carry file contents. Test expiry, replay and unavailable signaling. Retain manual exchange. Try separate networks with explicitly chosen STUN and report failures without silent relay fallback.
+- [ ] **W3 · First phone test.** Add a responsive HTTPS page and a Qt dialog. Start with manual offer and answer exchange through a trusted channel. The first QR can open the web client. A short link alone cannot return an answer. Show waiting, verified, failed and cancelled states. Prove a verified ping and a short message in both directions. Test a real iPhone on Wi-Fi before promising mobile support. The one-scan guest replaced the manual exchange. Only the physical test is open.
+- [ ] **W4 · Photos and files.** Use explicit picker and download actions, recipient approval, bounded chunks, backpressure, progress and cancellation. Reuse Blood transfer rules where compatible. Compare digests for empty, small and 10 MiB files both ways. Test rejection, duplicate names, tab suspension and interrupted transfers. Never finalize a partial file. This is the first usable release candidate. Automated checks are complete, tab suspension on a real phone is open.
+- [ ] **W5 · Single-scan pairing.** In one network the one-scan guest needs no signaling. For separate networks evaluate optional short-lived signaling on a managed service without a dedicated VPS. Document operator visibility, retention, cost and abuse limits before deployment. Keep secrets out of server logs and query strings. The service must not carry file contents. Test expiry, replay and unavailable signaling. Retain manual exchange. Try separate networks with explicitly chosen STUN and report failures without silent relay fallback.
 - [ ] **W6 · Trusted Device and PWA.** Add installable UI and opt-in persistent browser identity with revocation on desktop. Clear trust when storage is lost. Test private browsing, removal, fresh pairing, offline shell and upgrade. Cache only static assets. Keep Quick Connect ephemeral.
 - [ ] **W7 · Polish and compatibility.** Add the connection map, drag and drop, photo previews, local transfer history and themes. Record actual browser, OS, build, route and pass/fail for Windows, iOS, Android, macOS and Linux. Separate automated browser engines from real-device evidence. Prioritize iPhone plus Windows, then Android. Treat folder selection and background operation as capabilities to measure.
 

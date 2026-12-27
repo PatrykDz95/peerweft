@@ -1,0 +1,157 @@
+namespace peerweft
+
+// SHA-256 (FIPS 180-4) as a file checksum in both hosts. Browsers hide their own
+// implementation from pages served over plain HTTP. Never use this for secrets.
+// State: eight words, pending block of 64 bytes, total length. 104 bytes.
+
+fn round_constants() -> [u32; 64] {
+    [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+     0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+     0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+     0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+     0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+     0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+     0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+     0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]
+}
+
+@overflow(wrap)
+fn turn(x:u32, n:u32) -> u32 { (x>>n)|(x<<(32-n)) }
+
+@overflow(wrap)
+fn word(s:[u8], at:u64) -> u32 {
+    s[at].to_u32()<<24 | s[at+1].to_u32()<<16 | s[at+2].to_u32()<<8 | s[at+3].to_u32()
+}
+
+fn put(mut s:[u8], at:u64, x:u32) {
+    s[at]=(x>>24).to_u8()
+    s[at+1]=(x>>16).to_u8()
+    s[at+2]=(x>>8).to_u8()
+    s[at+3]=x.to_u8()
+}
+
+@overflow(wrap)
+fn compress(mut state:[u8], k:[u32], block:[u8]) {
+    let w=[0u32;64]
+    for i in 0..16u64 {w[i]=word(block,i*4)}
+    for i in 16..64u64 {
+        let x=w[i-15]
+        let y=w[i-2]
+        w[i]=w[i-16]+(turn(x,7)^turn(x,18)^(x>>3))+w[i-7]+(turn(y,17)^turn(y,19)^(y>>10))
+    }
+    let v=[0u32;8]
+    for i in 0..8u64 {v[i]=word(state,i*4)}
+    let a=v[0]
+    let b=v[1]
+    let c=v[2]
+    let d=v[3]
+    let e=v[4]
+    let f=v[5]
+    let g=v[6]
+    let h=v[7]
+    for i in 0..64u64 {
+        let p=h+(turn(e,6)^turn(e,11)^turn(e,25))+((e&f)^((e^0xffffffff)&g))+k[i]+w[i]
+        let q=(turn(a,2)^turn(a,13)^turn(a,22))+((a&b)^(a&c)^(b&c))
+        h=g
+        g=f
+        f=e
+        e=d+p
+        d=c
+        c=b
+        b=a
+        a=p+q
+    }
+    put(mut state,0,v[0]+a)
+    put(mut state,4,v[1]+b)
+    put(mut state,8,v[2]+c)
+    put(mut state,12,v[3]+d)
+    put(mut state,16,v[4]+e)
+    put(mut state,20,v[5]+f)
+    put(mut state,24,v[6]+g)
+    put(mut state,28,v[7]+h)
+}
+
+// Operations: 0 start, 1 add data, 2 finish. The digest replaces the first 32 bytes.
+@export("pw_hash")
+pub fn hash(mut state:[u8], op:u8, data:[u8]) -> u8 { hash_step(mut state,op,data) }
+
+fn hash_step(mut state:[u8], op:u8, data:[u8]) -> u8 {
+    if state.len()!=104 || op>2 {return 0}
+    if op==0 {
+        for i in 32..104u64 {state[i]=0}
+        let first=[0x6a09e667u32,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]
+        for i in 0..8u64 {put(mut state,i*4,first[i])}
+        return 1
+    }
+    let k=round_constants()
+    let total=std.bytes.load_u64_le(state,96)
+    if total>std.u64.MAX/8-data.len() {return 0}
+    let used=total%64
+    if op==1 {
+        let at=0u64
+        while at<data.len() {
+            if used==0 && data.len()-at>=64 {
+                compress(mut state,k,data[at..at+64])
+                at+=64
+            } else {
+                state[32+used]=data[at]
+                used+=1
+                at+=1
+                if used==64 {
+                    let block=[0u8;64]
+                    for i in 0..64u64 {block[i]=state[32+i]}
+                    compress(mut state,k,block)
+                    used=0
+                }
+            }
+        }
+        write64(mut state,96,total+data.len())
+        return 1
+    }
+    let block=[0u8;64]
+    for i in 0..used {block[i]=state[32+i]}
+    block[used]=128
+    if used>=56 {
+        compress(mut state,k,block)
+        block=[0u8;64]
+    }
+    put(mut block,56,(total*8>>32).to_u32())
+    put(mut block,60,(total*8).to_u32())
+    compress(mut state,k,block)
+    1
+}
+
+fn hex_text(s:[u8]) -> str {
+    let digits=std.bytes.of_str("0123456789abcdef")
+    let out=std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        out.push_byte(digits[(s[i]>>4).to_u64()])
+        out.push_byte(digits[(s[i]&15).to_u64()])
+    }
+    out.to_str() ?? ""
+}
+fn checksum(data:[u8], step:u64) -> str {
+    let s=[0u8;104]
+    assert hash_step(mut s,0,data)==1
+    let at=0u64
+    while at<data.len() {
+        let end=std.num.min(at+step,data.len())
+        assert hash_step(mut s,1,data[at..end])==1
+        at=end
+    }
+    assert hash_step(mut s,2,data)==1
+    hex_text(s[..32])
+}
+test "SHA-256 published vectors" {
+    assert checksum("",1)=="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    assert checksum("abc",1)=="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    let long="abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+    for step in [1u64,7,55,64] {
+        assert checksum(long,step)=="248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+    }
+}
+test "SHA-256 refuses a bad state" {
+    let s=[0u8;104]
+    assert hash_step(mut s,3,"")==0
+    assert hash_step(mut s[..103],0,"")==0
+}
