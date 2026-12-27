@@ -20,11 +20,11 @@ from typing import Protocol
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import serialization as ser
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric import utils
 from cryptography.hazmat.primitives.hashes import SHA256
 
+import keystore
 from wire import certificate_dates, core, fingerprint
 
 LIMIT = 32768
@@ -86,7 +86,7 @@ HEADER = encode(b'{"alg":"ES256","typ":"peerweft-invitation-v1"}')
 
 
 def sign(folder, body):
-    key = ser.load_pem_private_key((folder / "private.pem").read_bytes(), None)
+    key = keystore.load(folder)
     signed = HEADER + "." + encode(body)
     r, s = utils.decode_dss_signature(key.sign(signed.encode("ascii"), ec.ECDSA(SHA256())))
     return signed + "." + encode(r.to_bytes(32, "big") + s.to_bytes(32, "big"))

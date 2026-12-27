@@ -19,6 +19,25 @@ developer or model. Link evidence to the tested revision. Never publish
 secrets, personal profiles or raw invitations. For browser work read
 WEB_SECURITY.md and web/PROTOCOL.md before changing the guest boundary.
 
+## Security rules
+
+These rules bind every person and model working here. Read THREAT_MODEL.md
+and SECURITY_ROADMAP.md before changing code. Security comes before the
+migration to Blood and before new features.
+
+- Never write your own cryptography, TLS or WebRTC. Use maintained libraries.
+- Never add a plaintext or unauthenticated fallback. Fail closed with a message.
+- Read the identity key only through keystore.py. Never log, print, export or
+  pass a key, password, QR code or invitation on a command line.
+- Treat every byte from the network and from a paired device as hostile. Bound
+  length, count, time and disk use before allocating or storing.
+- Access is denied by default. A new operation needs an explicit permission.
+- Do not open ports, add telemetry or contact a new server without consent.
+- Pin new dependencies and actions. Explain why each one is needed.
+- A change at a trust boundary needs a test in which the attack fails. Update
+  THREAT_MODEL.md in the same change. A module without such tests is not done.
+- Tests use disposable profiles and never the real key store by default.
+
 ## Local-first synchronization
 
 Read source and run checks in the local checkout. Start with `git status -sb`

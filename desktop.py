@@ -49,12 +49,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+import keystore
 from direct import unavailable
 from extras import Backup, Outbox, battery, nearby
 from invitation import Refused, export, load
 from node import Node, addresses, bg, label
 from wire import core
-from profiles import prepare_fresh, selected
+from profiles import locate, open_identity, prepare_fresh, selected
 
 STYLE = """
 QWidget{background:#10141d;color:#eef3fc;font:14px 'Inter','Segoe UI','DejaVu Sans'}
@@ -1076,7 +1077,8 @@ class Window(QWidget):
     def settings(self):
         actions = ["Zmień nazwę", "Otwórz folder odebranych plików", "Utwórz nowy profil", "Sieć i prywatny DNS"]
         choice, ok = QInputDialog.getItem(
-            self, "Ustawienia", "Profil · " + self.n.uid[:16], actions, 0, False
+            self, "Ustawienia", "Profil · " + self.n.uid[:16] + "\n" + key_status(self.n.path),
+            actions, 0, False
         )
         if not ok:
             return
@@ -1107,7 +1109,7 @@ class Window(QWidget):
         was_paused = self.n.paused
         self.n.paused = True
         try:
-            prepare_fresh(self.profile_root, self.n.path, self.n.name)
+            prepare_fresh(self.profile_root, self.n.path, self.n.name, keystore.system)
         except (OSError, ValueError) as exc:
             self.n.paused = was_paused
             self.message("Nie udało się utworzyć profilu: " + str(exc))
@@ -1214,6 +1216,41 @@ class Window(QWidget):
             self.task(work, None)
 
 
+def key_status(path):
+    store = {
+        "dpapi": "Windows (DPAPI)",
+        "keychain": "pęk kluczy macOS",
+        "secret-service": "pęk kluczy systemu",
+    }.get(keystore.protection(path))
+    if store:
+        return "Klucz prywatny: zaszyfrowany, hasło przechowuje " + store
+    return "Klucz prywatny: niezaszyfrowany, chronią go tylko uprawnienia pliku"
+
+
+def locked_out(root, reason):
+    """Offer a new identity. Never replace or weaken the one that is locked."""
+    path = locate(root)
+    box = QMessageBox()
+    box.setWindowTitle("Peerweft")
+    box.setIcon(QMessageBox.Warning)
+    box.setTextFormat(Qt.PlainText)
+    box.setText(
+        f"{reason}\n\nOdblokuj pęk kluczy systemu i uruchom Peerweft ponownie. "
+        "Jeśli hasło przepadło, na przykład po przeniesieniu folderu z innego "
+        "komputera, utwórz nowy profil. Urządzenia trzeba będzie sparować od "
+        "nowa. Stary profil i odebrane pliki pozostaną na dysku:\n"
+        f"{path}\n\nUtworzyć teraz nowy profil?"
+    )
+    box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+    box.button(QMessageBox.Yes).setText("Utwórz nowy profil")
+    box.button(QMessageBox.No).setText("Zamknij")
+    box.setDefaultButton(QMessageBox.No)
+    if box.exec() != QMessageBox.Yes:
+        return None
+    name = (path / "name").read_text(encoding="utf-8", errors="replace")
+    return prepare_fresh(root, path, label(name), keystore.system)
+
+
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Peerweft")
@@ -1230,7 +1267,12 @@ def main():
         QMessageBox.information(None, "Peerweft", "Ten profil jest już otwarty.")
         return
     root = path
-    path = selected(root)
+    try:
+        path = selected(root)
+    except keystore.Locked as exc:
+        path = locked_out(root, exc)
+        if not path:
+            return
     if not (path / "name").exists():
         name, ok = QInputDialog.getText(
             None,
@@ -1241,7 +1283,16 @@ def main():
         if not ok:
             return
         (path / "name").write_text(label(name), encoding="utf-8")
+    try:
+        exposed = open_identity(path)
+    except keystore.Locked as exc:
+        path = locked_out(root, exc)
+        if not path:
+            return
+        exposed = open_identity(path)
     win = Window(path, root)
+    if exposed:
+        win.message(f"Klucz prywatny nie jest zaszyfrowany: {exposed}")
     win.show()
     app.exec()
     win.n.close()

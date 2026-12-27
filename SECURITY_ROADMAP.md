@@ -1,0 +1,45 @@
+# Security roadmap
+
+**This is the current priority.** The [native migration](NATIVE.md) continues at S8. A slower migration is better than a complete one that weakens security. Steps here are unrelated to S1–S4 in [WEB_SECURITY.md](WEB_SECURITY.md).
+
+A module is finished only when its security tests pass. Use maintained libraries for TLS, WebRTC and cryptography. Blood owns application logic, the protocol, authorization and sessions, and calls those libraries through its foreign function interface.
+
+| Step | Task | State |
+| --- | --- | --- |
+| S1 | [Threat model](THREAT_MODEL.md) for the whole architecture | Done |
+| S2 | Private keys in the system key store | Implemented. Windows, macOS and GNOME Keyring await CI. |
+| S3 | Profile isolation and local data | Open: F8, one lock for the Qt and native desktops |
+| S4 | Audit of mTLS and trust | Open: F4, F9 |
+| S5 | Pairing | Open: **F1** |
+| S6 | File transfers | Open: F2, F3, F5 |
+| S7 | Fuzzing and automatic security tests | Open: F6 and the list below |
+| S8 | Continue networking and the native interface | Waiting |
+| S9 | WebRTC, DNS and mesh | Open: F10, F11 |
+| S10 | Review before the first public release | Open |
+
+S7 covers fuzzing of the wire protocol, damaged packets, invalid certificates, exhausted memory and workers, races, dependency advisories, leaked secrets in the repository and regressions of earlier fixes.
+
+## S2 plan
+
+1. `keystore.py`: encrypt `private.pem`, keep its password in DPAPI, Keychain or the Secret Service. Fail closed.
+2. `wire.py` and `invitation.py`: the only two users of the key read it through that module.
+3. `profiles.py` and `desktop.py`: encrypt new and existing profiles at start, show the state, offer a new profile when the password is lost.
+4. `test_keystore.py`: no plain key on disk, unchanged identity after the upgrade, interruption at each step, copied folder, wrong password, damaged record. The real store of each system in CI.
+
+`identity()` and `prepare_fresh()` leave a key unencrypted unless the caller passes a store. Tests and the native fixtures need that. The desktop always passes one.
+
+## Handoff · 2026-12-27
+
+Base bc0bae8. Shipped S1 and S2 as described above. Python packages could not be installed in the development container, so local evidence is limited. Results on Linux with Python 3.13:
+
+- `python -m unittest test_keystore` ran 13 tests, 12 passed and the real store test was skipped by default.
+- `PW_SYSTEM_KEYS=1 python -m unittest test_keystore.System` passed with the real libsecret client against a minimal Secret Service on a private D-Bus session. That service was a throwaway script, not GNOME Keyring. The same start without a session bus fell back to file permissions and gave the reason.
+- `test_profiles test_node test_mesh test_invitation test_engine test_contract test_guest_files test_nat test_web_build` had the same failures before and after the change. All of them come from local replacements for wasmtime, zeroconf and dnspython. The tracked WebAssembly module ran in Node 22.
+- `node --test web/*.test.mjs` passed 19.
+- **Not run:** `gui_test.py` with real Qt, `test_direct`, `test_ice`, `test_web_guest`, DPAPI, Keychain, GNOME Keyring, the private preview and all Blood checks. No Blood source, `out.h` or `peerweft.wasm` changed. Startup with a locked key was exercised with stand-ins for Qt only.
+
+The failed Portable desktop runs [52153092152](https://github.com/PatrykDz95/peerweft/actions/runs/52153092152) and [52152868007](https://github.com/PatrykDz95/peerweft/actions/runs/52152868007) on the base are not test failures. GitHub did not assign a macOS runner. Every job that started passed.
+
+**Decision for the owner:** F1 is the most serious finding. Recommended is to do that part of S5 before S3.
+
+**Next action:** get a green Portable desktop run for this change, in particular the three real key stores and `gui_test.py`. Then, with Blood 0.0.23, add a commitment and a nonce to the pairing frames in `protocol.blood`, derive the code from both nonces in `Node.exchange`, and test a peer that reveals another nonce, repeats one or speaks the old exchange.

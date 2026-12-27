@@ -47,12 +47,27 @@ jobs:
               for dist in sorted(distributions(), key=lambda d: d.name.lower()):
                   license = dist.metadata.get("License-Expression") or dist.metadata.get("License") or "Review manually"
                   print(f"| {cell(dist.name)} | {cell(dist.version)} | {cell(license)} |", file=out)
+      # Windows also exercises DPAPI here.
       - run: python -m unittest -v
-      - name: Install Qt runtime libraries
+      - name: Store and read a key password in the macOS keychain
+        if: runner.os == 'macOS'
+        env:
+          PW_SYSTEM_KEYS: "1"
+        run: python -m unittest -v test_keystore.System
+      - name: Install Qt runtime libraries and a keyring
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libdbus-1-3
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libdbus-1-3 \
+            dbus gnome-keyring libsecret-1-0
+      - name: Store and read a key password in GNOME Keyring
+        if: runner.os == 'Linux'
+        env:
+          PW_SYSTEM_KEYS: "1"
+        run: |
+          dbus-run-session -- sh -ec '
+            echo disposable | gnome-keyring-daemon --unlock --components=secrets
+            python -m unittest -v test_keystore.System'
       - run: python gui_test.py
   ice-loopback:
     runs-on: ubuntu-24.04
