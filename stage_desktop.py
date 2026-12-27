@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 VERSION = "3.12.16"
 FILES = """desktop.py direct.py web_guest.py guest_dialog.py guest_files.py guest_page.py extras.py invitation.py keystore.py launch.py mesh.py node.py
-private_dns.py profiles.py wasmcore.py wire.py peerweft.wasm LICENSE NETWORK.md START.txt""".split()
+pairing.py private_dns.py profiles.py wasmcore.py wire.py peerweft.wasm LICENSE NETWORK.md START.txt""".split()
 WEB = "_headers app.js engine.js files.js guest.js index.html style.css".split()
 WIN = sys.platform == "win32"
 MAC = sys.platform == "darwin"

@@ -1,5 +1,10 @@
-"""Loopback-only test against an earlier trusted source tree."""
+"""Loopback-only test against an earlier trusted source tree.
 
+Pairing is not part of it. Versions before the commitment in pairing.py cannot
+pair with this one on purpose. Computers that are already paired stay paired.
+"""
+
+import json
 import os
 import subprocess
 import sys
@@ -9,16 +14,16 @@ from pathlib import Path
 from node import Node
 
 OLD = """
-import sys,time
+import json,sys
 from pathlib import Path
 from node import Node
 root=Path(sys.argv[1])
 b=Node(root/'old','older',lambda _:True,'127.0.0.1',False)
-if hasattr(b, "toggle_invitation"):
-    b.toggle_invitation()
-else:
-    b.until=time.monotonic()+20
-print(b.pairport,flush=True)
+print(json.dumps([b.uid,b.pem,b.port]),flush=True)
+uid,pem,port=json.loads(sys.stdin.readline())
+b.peers[uid]=dict(name="newer",ip="127.0.0.1",port=port,pem=pem,auto=True)
+b.save()
+print('trusted',flush=True)
 try:
     line=sys.stdin.readline().strip()
     if line=='reply':
@@ -44,7 +49,12 @@ def check(source):
         )
         a = Node(path / "new", "newer", lambda _: True, "127.0.0.1", False)
         try:
-            k = a.pair("127.0.0.1", int(child.stdout.readline()))
+            k, pem, port = json.loads(child.stdout.readline())
+            a.peers[k] = dict(name="older", ip="127.0.0.1", port=port, pem=pem, auto=True)
+            a.save()
+            child.stdin.write(json.dumps([a.uid, a.pem, a.port]) + "\n")
+            child.stdin.flush()
+            assert child.stdout.readline().strip() == "trusted"
             f = path / "demo.bin"
             f.write_bytes(os.urandom(600001))
             assert "Czat" in a.ping(k)["services"]

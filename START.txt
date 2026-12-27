@@ -11,6 +11,7 @@ Peerweft 0.3 | First transfer on a trusted LAN
    or type the IPv4 address and pairing port shown on the receiving screen.
 4. Compare all four code groups on both physical screens. Confirm on both
    devices only if they match exactly. Anyone can choose a device name.
+   Both computers need the current version. Every attempt shows a new code.
 5. Drop a small test file on the destination card or use “Wyślij pliki”.
    Approve on the receiver and check the file under “Odebrane” (inbox).
 

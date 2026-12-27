@@ -7,10 +7,10 @@ A module is finished only when its security tests pass. Use maintained libraries
 | Step | Task | State |
 | --- | --- | --- |
 | S1 | [Threat model](THREAT_MODEL.md) for the whole architecture | Done |
-| S2 | Private keys in the system key store | Implemented. Windows, macOS and GNOME Keyring await CI. |
+| S2 | Private keys in the system key store | Done |
 | S3 | Profile isolation and local data | Open: F8, one lock for the Qt and native desktops |
 | S4 | Audit of mTLS and trust | Open: F4, F9 |
-| S5 | Pairing | Open: **F1** |
+| S5 | Pairing | Done: commit and reveal, F1 |
 | S6 | File transfers | Open: F2, F3, F5 |
 | S7 | Fuzzing and automatic security tests | Open: F6 and the list below |
 | S8 | Continue networking and the native interface | Waiting |
@@ -40,6 +40,14 @@ Base bc0bae8. Shipped S1 and S2 as described above. Python packages could not be
 
 The failed Portable desktop runs [52153092152](https://github.com/PatrykDz95/peerweft/actions/runs/52153092152) and [52152868007](https://github.com/PatrykDz95/peerweft/actions/runs/52152868007) on the base are not test failures. GitHub did not assign a macOS runner. Every job that started passed.
 
-**Decision for the owner:** F1 is the most serious finding. Recommended is to do that part of S5 before S3.
+[PR #3](https://github.com/PatrykDz95/peerweft/pull/3) closed the gaps: [run 52167504190](https://github.com/PatrykDz95/peerweft/actions/runs/52167504190) passed the Qt test on all three systems, DPAPI on Windows, the macOS login keychain and GNOME Keyring.
 
-**Next action:** get a green Portable desktop run for this change, in particular the three real key stores and `gui_test.py`. Then, with Blood 0.0.23, add a commitment and a nonce to the pairing frames in `protocol.blood`, derive the code from both nonces in `Node.exchange`, and test a peer that reveals another nonce, repeats one or speaks the old exchange.
+## S5 plan
+
+The owner moved this step ahead of S3 because of F1.
+
+1. `protocol.blood`: `Hello` needs a `commit`, a new `Reveal` carries the nonce. Both are exactly 64 hexadecimal digits.
+2. `pairing.py`: commitment, check and code. SHA-256 from the standard library, lengths before every part.
+3. `Node.exchange`: reveal only after a valid `Hello`, one fixed order, no fallback.
+4. `test_pairing.py`: changed nonce, reflected commitment, skipped or repeated steps, old version, an attacker with its own identity in the middle.
+5. `compatibility.py` checks computers that are already paired. New and old versions cannot pair with each other.

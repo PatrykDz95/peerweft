@@ -4,7 +4,7 @@ Peerweft is an experimental desktop app for sharing files and messages between p
 
 **0.3 prototype** · [Roadmap](ROADMAP.md) · [Apache 2.0](LICENSE)
 
-Use non-sensitive test data. The project has not undergone a security audit. Read the [threat model](THREAT_MODEL.md), above all the open finding about pairing in a network that someone else controls. Report problems as described in the [security policy](SECURITY.md). Start on a trusted LAN. See [Internet links, private DNS and mesh routing](NETWORK.md) before enabling any optional networking features.
+Use non-sensitive test data. The project has not undergone a security audit. Read the [threat model](THREAT_MODEL.md) with its open findings. Report problems as described in the [security policy](SECURITY.md). Start on a trusted LAN. See [Internet links, private DNS and mesh routing](NETWORK.md) before enabling any optional networking features.
 
 **Experimental:** [direct connections without a VPS](NAT_TRAVERSAL.md) between two paired computers behind NAT routers. They work in a simulated network and wait for a trial between real ones. Without them the app needs a reachable endpoint or relay across isolated networks.
 
@@ -52,6 +52,7 @@ See the [standalone Blood GTK experiment](experiments/gtk/README.md) for a Linux
 | [web_guest.py](web_guest.py), [guest_files.py](guest_files.py) and [guest_page.py](guest_page.py) | One foreground phone session, its files and the page that the computer serves. The browser side is in [web](web/PROTOCOL.md) and uses the same Blood module |
 | [hash.blood](hash.blood) | SHA-256 for browsers without a secure context |
 | [keystore.py](keystore.py) | Encrypted identity key with its password in the system key store |
+| [pairing.py](pairing.py) | Commitment and code that two people compare while pairing |
 | [node.py](node.py) | IPv4 sockets, discovery, pairing, messaging and file I/O |
 | [desktop.py](desktop.py), [guest_dialog.py](guest_dialog.py) and [extras.py](extras.py) | Qt desktop, the phone window, persistent queue, folder copies and BLE battery readings |
 
@@ -59,7 +60,7 @@ Each request opens a TLS connection. An eight-byte header carries the PW marker,
 
 ## Trust and limits
 
-- Discovery advertises a name, ID and ports via `_peerweft._tcp.local.`. Names are self-reported. Compare the entire pairing code on both physical displays during the first TLS exchange. Subsequent requests use mutual TLS and certificate fingerprints.
+- Discovery advertises a name, ID and ports via `_peerweft._tcp.local.`. Names are self-reported. Compare the entire pairing code on both physical displays during the first TLS exchange. Both computers need the same pairing version. Older builds are refused. Subsequent requests use mutual TLS and certificate fingerprints.
 - Each device generates a self-signed certificate valid for one year. Revocation is local. A warning appears during the final 30 days, on expiry or if the certificate is not yet valid. There is no automatic rotation. Use the [profile change procedure](START.txt) before expiry. Each new identity requires independent verification on both computers.
 - The identity key is encrypted and its password is kept by Windows DPAPI, the macOS keychain or the Linux Secret Service. Without such a store the key has file permissions only, and the app says so. Chat history and received files stay on disk without additional encryption by the app. Never publish your profile or attach it to issues.
 - Channels forward messages through paired subscribers for up to five hops. Intermediaries can read and modify content. Paired peers can see subscription names. Each node remembers the latest 2,048 event IDs in memory. Delivery is best effort.
@@ -79,7 +80,7 @@ PW_WASM=1 python -m unittest -v
 PW_WASM=1 python gui_test.py
 ```
 
-The first command uses the native library if present. In PowerShell set `$env:PW_WASM = "1"` before portable tests. The GUI test starts a real offscreen Qt window and three loopback peers with temporary profiles and automated approvals. It checks discovery, pairing, messaging, file delivery and pause. Use `compatibility.py` only with your own trusted, unpacked 0.2 or 0.3 source tree as its argument. It executes that code to check transfers in both directions.
+The first command uses the native library if present. In PowerShell set `$env:PW_WASM = "1"` before portable tests. The GUI test starts a real offscreen Qt window and three loopback peers with temporary profiles and automated approvals. It checks discovery, pairing, messaging, file delivery and pause. Use `compatibility.py` only with your own trusted, unpacked 0.2 or 0.3 source tree as its argument. It executes that code to check transfers in both directions between computers that are already paired.
 
 ## Contributing
 
