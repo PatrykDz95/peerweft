@@ -81,15 +81,15 @@ Local Linux receiver: `sh experiments/tls/check.sh` passed the 20 VM tests, prev
 
 [consent.blood](experiments/tls/consent.blood) replaces the fixed-name grant in a separate test mode, `--receive-ask`. After mutual TLS and the pin check the receiver writes one question: the label stored for that peer, the checked file name, the exact size and the digest. Nothing is opened and no offset is sent before the answer. The answer must contain the SHA-256 of that exact question, so an answer prepared for another offer never fits. The session policy from `policy.blood` ends the wait on a pause. Trust is read again before each chunk and before the file gets its name.
 
-`sh experiments/tls/check.sh` on Linux passed the earlier cases and eight new ones: accept, decline, expiry, pause while waiting, lost trust while waiting, an answer to another question, an answer prepared in advance and trust revoked during the last chunk. The Win32 window does not show the question yet.
+`sh experiments/tls/check.sh` on Linux passed the earlier cases and eight new ones: accept, decline, expiry, pause while waiting, lost trust while waiting, an answer to another question, an answer prepared in advance and trust revoked during the last chunk.
 
 `profiles.claim` gives the Qt desktop the same lock as the native code. `profile_cases.py` checks both startup orders. The native code still refuses to open a real profile.
 
+[approval.blood.in](experiments/tls/approval.blood.in) shows the question in a real Win32 window. It checks the label and the name again, sets them as Unicode text without shortcuts and reads the text back before the buttons work. Only a click on “Przyjmij” accepts. Refusing, closing the window and a missing answer do not. [Windows run 52171280292](https://github.com/PatrykDz95/peerweft/actions/runs/52171280292) passed accept, refuse and close with a file named `zdjęcie & wakacje.jpg`, all eight cases without a window and both orders of the profile lock.
+
 ## Next action
 
-Show the question in the Win32 window. Give the worker the disposable directory of the test, read `question`, display the label, name and size as text, and write `decision` in one step. Two buttons, "no" as the default. Pause and closing the window must answer "no". Add the cases to the `file-ui-` group in interop.py.
-
-Then implement cancellable streaming from a selected source instead of loading the entire file. Test on a filesystem without hard links, preserving existing destinations. The native guest path remains blocked on verified passive ICE and DTLS certificate access. A physical phone trial is still outstanding.
+Bring the question into the main window of `host.blood`, next to invitation and pause, and let the pause button answer "no". Then implement cancellable streaming from a selected source instead of loading the entire file. Test on a filesystem without hard links, preserving existing destinations. The native guest path remains blocked on verified passive ICE and DTLS certificate access. A physical phone trial is still outstanding.
 
 ### Profile increment · 2026-12-27
 

@@ -13,7 +13,7 @@ A module is finished only when its security tests pass. Use maintained libraries
 | S5 | Pairing | Done: commit and reveal, F1 |
 | S6 | File transfers | Done: F2, F3, F5, F13, F15 |
 | S7 | Fuzzing and automatic security tests | Done: F6 and the list below |
-| S8 | Continue networking and the native interface | In progress: receiver approval, see [NATIVE.md](NATIVE.md) |
+| S8 | Continue networking and the native interface | In progress: receiver approval and its window, see [NATIVE.md](NATIVE.md) |
 | S9 | WebRTC, DNS and mesh | Done: F10, F11. Open: review of the WebRTC libraries with every new version |
 | S10 | Review before the first public release | Open |
 
@@ -59,3 +59,17 @@ The owner moved this step ahead of S3 because of F1.
 3. `policy.blood`: the budget. `main.blood`: deceptive names. `origin.py`: marks on received files.
 4. `desktop.py`: plain text in every dialog, erase the history, a lock that does not age.
 5. `test_hardening.py`: each attack must fail while other devices keep working.
+
+## Handoff · 2026-12-27, evening
+
+Merged to main: #3 (S1, S2), #4 (S5), #5 (S3, S4, S6), #6 (S7). At [a176926](https://github.com/PatrykDz95/peerweft/commit/a176926), whose tree equals main after #6, all jobs passed: [Portable desktop](https://github.com/PatrykDz95/peerweft/actions/runs/52169465497), [Browser interoperability](https://github.com/PatrykDz95/peerweft/actions/runs/52169465491), [Native Blood desktop](https://github.com/PatrykDz95/peerweft/actions/runs/52169465527) and [Security checks](https://github.com/PatrykDz95/peerweft/actions/runs/52169465508) with 20,000 fuzzing rounds per group on Linux and Windows and no published vulnerability in the locked packages.
+
+Afterwards: #7 (F8, F10, F11, F16, F17), #8 and #9 (native approval, one profile lock) and version 0.4. See the checks of the last pull request for their evidence.
+
+The complete Git history was searched once with the patterns of `test_repository.py`. It contains no key, token, profile or invitation.
+
+Not checked: two physical computers, a phone, a signed bundle, an external review. All results come from tests by the author of the changes.
+
+**Decision for the owner, F9:** a certificate ends after one year and then every device must be paired again. The end date limits how long a forgotten, stolen computer stays trusted. Either keep it and add a renewal that a device sends to its paired devices, or use a long period as Syncthing does and show devices that have not connected for months.
+
+**Next action:** pair two physical computers with 0.4 on both and follow [TRIAL.md](TRIAL.md). Check that the key stores do not ask for anything unexpected after a restart. Then continue at the next action in [NATIVE.md](NATIVE.md).
