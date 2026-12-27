@@ -68,6 +68,18 @@ def label(x):
     return "".join(c for c in str(x) if c.isprintable())[:45].strip() or "Peer"
 
 
+def preview(text, limit=300):
+    """What a person agrees to paste. Control characters become visible.
+
+    A pasted line break can start a command in a terminal.
+    """
+    shown = "".join(c if c.isprintable() else "␤" if c == "\n" else "·" for c in text[:limit])
+    hidden = len(text) - limit
+    lines = text.count("\n") + 1
+    return (f"„{shown}{'…' if hidden > 0 else ''}”\n\nZnaków: {len(text)}, wierszy: {lines}"
+            + (f". Nie pokazano {hidden} znaków" if hidden > 0 else ""))
+
+
 def interfaces():
     from ifaddr import get_adapters
 
@@ -686,6 +698,9 @@ class Node(Discovery):
         peer = self.peers[k]
         generation = self._transition(0)
         result = self.call(k, "ping")
+        # Shown next to the device. Keep a long answer from filling the window.
+        result = dict(system=label(result["system"]),
+                      services=[label(name) for name in result["services"][:8]])
         with self.lock:
             if self.peers.get(k) is peer and self.active(generation):
                 self.up[k] = (
@@ -746,7 +761,8 @@ class Node(Discovery):
         if op == "text":
             self.log(p["name"], "↓ " + m["value"][:4000])
         elif op == "clip":
-            if not self.question(k, f"{p['name']} wysyła tekst. Skopiować do schowka?"):
+            if not self.question(k, f"{p['name']} wysyła tekst. Skopiować do schowka?\n\n"
+                                 + preview(m["value"])):
                 return dict(error="Odmowa")
             if not hasattr(self, "clip"):
                 return dict(error="Brak schowka")

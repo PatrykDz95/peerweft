@@ -119,6 +119,14 @@ Everyone in the network could read the chosen name while the app ran, also durin
 
 A computer that forwards a message could change it or invent its author. The author now signs topic, text, message ID and time with the identity key, see [authorship.py](authorship.py). A device that is paired with the author drops a changed message without passing it on, and the original still arrives. Other devices show the author as unconfirmed, and so do messages that passed an older version. Every subscriber can read a message and sees the fingerprint of its author.
 
+### F16 · Medium · Clipboard text was accepted unseen (S6)
+
+The question did not show what would be copied. A paired device could place a command there that a terminal runs after pasting. The question now shows the beginning, makes line breaks and hidden characters visible and gives the length.
+
+### F17 · Low · Long answers could fill the window (S9)
+
+Service names and error texts of a paired device are cut and cleaned before they are shown.
+
 ## Identity key at rest
 
 - `private.pem` is an encrypted PKCS#8 file (PBES2, AES-256-CBC, written by `cryptography`). The password is 256 random bits, so the iteration count does not matter.
