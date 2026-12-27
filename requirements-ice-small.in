@@ -1,0 +1,11 @@
+# Direct connections without PyAV, which would add over 100 MB of video codecs.
+# Install after requirements.txt, always with --no-deps:
+#   python -m pip install --no-deps --only-binary=:all: -r requirements-ice-small.txt
+# "pip check" then reports a missing "av". direct.py replaces it, see NoMedia.
+aiortc==1.18.0
+aioice==0.15.1
+google-crc32c==1.9.1
+pyee==16.1.2
+pylibsrtp==1.2.0
+pyOpenSSL==26.5.1
+typing-extensions==4.16.0

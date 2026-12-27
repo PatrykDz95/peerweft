@@ -1,0 +1,3 @@
+# Browser tests in CI.
+-r requirements-ice.in
+playwright==1.66.1

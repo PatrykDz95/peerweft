@@ -1,0 +1,6 @@
+# Direct connections with every declared dependency, on top of requirements.in.
+# requirements-ice-small.txt gives the same feature in about 1 MB.
+# direct.py relies on these exact versions.
+-r requirements.in
+aiortc==1.18.0
+aioice==0.15.1

@@ -11,7 +11,7 @@ on:
       - "wire.py"
       - "wasmcore.py"
       - "peerweft.wasm"
-      - "requirements*.txt"
+      - "requirements*"
       - ".github/workflows/browser.yml"
   pull_request:
   workflow_dispatch:
@@ -38,7 +38,7 @@ jobs:
       - run: node --test web/*.test.mjs
       - run: python web/build.py > build-checksums.txt
       - run: cd build/web && sha256sum --check ../../build-checksums.txt
-      - run: python -m pip install -r requirements.txt -r requirements-ice.txt playwright==1.66.1
+      - run: 'python -m pip install --only-binary=:all: -r requirements-browser.txt'
       - run: python -m unittest test_web_guest test_guest_files test_guest_page test_web_build
         env:
           PW_LOOP: "1"
