@@ -78,3 +78,11 @@ Local Linux receiver: `sh experiments/tls/check.sh` passed the 20 VM tests, prev
 Start at experiments/tls/sink.blood and experiments/windows/host.blood. Replace the test-only fixed-name grant with an explicit receiver decision in a separate disposable Windows build. Display the authenticated device label, sanitized filename and exact byte count. Require approval before opening a file or returning an offset. Add cases to interop.py for decline, expiry, pause while awaiting approval and revocation immediately before commit. Keep this isolated from production credentials.
 
 Then implement single-owner profile locking and read-only identity selection against profiles.py. Ensure a second process cannot mutate the profile. Require a disposable restart and rollback test before writing any real settings. Implement cancellable streaming from a selected source instead of loading the entire file. Test on a filesystem without hard links, preserving existing destinations. The native guest path remains blocked on verified passive ICE and DTLS certificate access. A physical phone trial is still outstanding.
+
+### Profile increment · 2026-12-27
+
+1. Stage the profile selector in the Blood TLS test package. Share label validation with the window preview and open only disposable roots. Refuse an active Qt lock. Use a separate nonblocking native lock. Never switch production profiles in this increment.
+2. Resolve the legacy root or a strictly formatted selector. Reject symlinks, missing files, bad UTF-8, oversized labels, and mismatched certificate/key pairs. Compare with profiles.py using fixture identities.
+3. Exercise two processes, restart after termination, switching and rollback. Run the existing transfer suite and Windows checks before handoff.
+
+Local result: root `blood check` and `blood test` passed (31). `sh experiments/tls/check.sh` passed 22 package tests, selector and lock checks, all 13 TLS cases, desktop inbox, five receiver cases and Blood-to-Blood transfer on Linux. Tests use synthetic profiles only. The native lock coordinates participating native processes. Qt does not acquire it. Seeing active.lock prevents native startup, but the reverse startup order is not yet coordinated. Keep real profiles isolated.

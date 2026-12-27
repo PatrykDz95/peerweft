@@ -1,0 +1,74 @@
+namespace peerweft
+
+// Test roots only. Never reinterpret an invalid selector as the legacy root.
+fn missing(path:str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        let _=std.sys.Fs.stat(path)?
+        false
+    } catch {
+        std.sys.IoError {kind:std.sys.IoKind.NotFound,..} => true,
+        e => fail e
+    }
+}
+
+fn selector(name:str) -> bool {
+    name.len()==40 && name.starts_with("profile-") && hex_id(name[8..40],32)
+}
+
+fn profile_dir() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !missing("active.lock")? {return ""}
+    if missing("active-profile")? {return "."}
+    let bytes=std.sys.Fs.read_regular_bounded_nofollow("active-profile",40)?
+    let name=bytes.to_str() ?? ""
+    if !selector(name) {return ""}
+    if !(std.sys.Fs.stat(name)?.kind is std.sys.FileKind.Dir) {return ""}
+    name
+}
+
+fn identity_files(ctx:u64,dir:str) -> bool needs { std.sys.Fs, Tls, std.mem.Arena } fails { std.sys.IoError, std.Malformed } {
+    let cert=std.path.join(dir,"public.pem")
+    let key=std.path.join(dir,"private.pem")
+    for path in [cert.clone(),key.clone()] {
+        let meta=std.sys.Fs.stat(path)?
+        if !(meta.kind is std.sys.FileKind.File) || meta.len==0 || meta.len>16384 {return false}
+    }
+    Tls.certificate(ctx,std.ffi.CStr.from_str(cert)?,1)==1 &&
+        Tls.key(ctx,std.ffi.CStr.from_str(key)?,1)==1 && Tls.check(ctx)==1
+}
+
+fn inspect_profile(hold:bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, Tls, std.mem.Arena } fails { std.sys.IoError, std.Malformed } {
+    let dir=profile_dir()?
+    if dir=="" || load_label(dir)?=="" {return 21}
+    let method=Tls.method()
+    if method==0 {return 21}
+    let ctx=Tls.context(method)
+    if ctx==0 {return 21}
+    defer Tls.release(ctx)
+    if !identity_files(ctx,dir)? {return 21}
+    let leaf=Tls.own(ctx)
+    let md=Tls.sha256()
+    let digest=[0u8;64]
+    let size=[0u32;1]
+    if leaf==0 || md==0 || Tls.digest(leaf,md,mut digest,mut size)!=1 || size[0]!=32 {return 21}
+    // Return only the public identity fingerprint to the test harness.
+    std.sys.Stdio.write_out(hex_text(digest[..32]))?
+    if hold {
+        let input=std.bytes.Bytes.new()
+        std.sys.Stdio.read_in(mut input)?
+    }
+    0
+}
+
+fn profile_probe(hold:bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, Tls, std.mem.Arena } {
+    std.sys.Fs.with_lock("native.lock",std.os.FlockMode.ExclusiveNonBlocking,|| -> u8 {
+        inspect_profile(hold) ?? 21
+    }) ?? 20
+}
+
+test "profile selectors never escape the root" {
+    assert selector("profile-0123456789abcdef0123456789abcdef")
+    assert !selector("profile-0123456789abcdef0123456789abcdeF")
+    assert !selector("profile-../3456789abcdef0123456789abcdef")
+    assert !selector("profile-0123456789abcdef0123456789abcdef\n")
+    assert !selector("")
+}

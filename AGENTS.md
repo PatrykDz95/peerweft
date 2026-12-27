@@ -18,3 +18,23 @@ failed checks, remaining decisions and one exact next action for another
 developer or model. Link evidence to the tested revision. Never publish
 secrets, personal profiles or raw invitations. For browser work read
 WEB_SECURITY.md and web/PROTOCOL.md before changing the guest boundary.
+
+## Local-first synchronization
+
+Read source and run checks in the local checkout. Start with `git status -sb`
+and a remote main SHA check. Prefer normal authenticated Git fetch and
+fast-forward when available. Never disable TLS verification. If the GitHub
+connector is needed, local and remote commits may differ in metadata.
+Use `git config --local --get-regexp '^peerweft\\.'` for the last verified
+remoteHead, localHead and syncedTree if present. Compare the local base tree
+and check for uncommitted changes. When the remote has advanced, compare
+against remoteHead and fetch only changed blobs at the new SHA. Verify blob
+IDs, modes, renames and deletions. Preserve local work and reconcile conflicts
+before publishing. Keep generated binaries byte-exact.
+
+Publish only the intended diff on top of the verified remote base. Require
+the resulting tree ID to equal the tested local tree. Update main without
+force and with the expected old SHA. On a race, resync and rerun affected
+checks. Verify the new remote SHA before updating the local checkpoint.
+Never put the checkpoint or credentials in a tracked file. Inspect CI by
+revision and read only failing steps unless more evidence is needed.

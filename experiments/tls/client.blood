@@ -23,6 +23,7 @@ extern service Tls {
     fn handshake(ssl:u64) -> i32 = "SSL_connect"
     fn result(ssl:u64) -> std.ffi.CLong = "SSL_get_verify_result"
     fn peer(ssl:u64) -> u64 = "SSL_get0_peer_certificate"
+    fn own(ctx:u64) -> u64 = "SSL_CTX_get0_certificate"
     fn sha256() -> u64 = "EVP_sha256"
     fn digest(cert:u64, algorithm:u64, @ptr mut out:[u8], @ptr mut length:[u32]) -> i32 = "X509_digest"
     fn write(ssl:u64, @ptr src:[u8], count:i32) -> i32 = "SSL_write"
@@ -128,7 +129,7 @@ fn connect_peer(address:std.ffi.CStr, pin:[u8], upload:bool, data:[u8], receive:
     0
 }
 
-fn run_probe(port:u16,upload:bool,receive:bool) -> u8 needs { Tls, std.mem.Arena, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+fn unlocked_probe(port:u16,upload:bool,receive:bool) -> u8 needs { Tls, std.mem.Arena, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let pin=std.sys.Fs.read_regular_bounded_nofollow("pin",32)?
     if pin.len()!=32 {return 9}
     let address=std.ffi.CStr.from_str("127.0.0.1:$port")?
@@ -137,4 +138,13 @@ fn run_probe(port:u16,upload:bool,receive:bool) -> u8 needs { Tls, std.mem.Arena
         return connect_peer(address,pin.view_of(),true,input.view_of(),false)
     }
     connect_peer(address,pin.view_of(),false,b"",receive)
+}
+
+// Fixture transfer files live in the legacy root only. Never mix them with
+// a selected subprofile or with a running desktop session.
+fn run_probe(port:u16,upload:bool,receive:bool) -> u8 needs { Tls, std.mem.Arena, std.sys.Fs } {
+    std.sys.Fs.with_lock("native.lock",std.os.FlockMode.ExclusiveNonBlocking,|| -> u8 {
+        if (profile_dir() ?? "")!="." {return 21}
+        unlocked_probe(port,upload,receive) ?? 9
+    }) ?? 20
 }

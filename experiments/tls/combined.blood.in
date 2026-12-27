@@ -2,6 +2,11 @@ namespace peerweft
 
 pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.Malformed } {
     let args=std.os.args()
+    if args.len()==1 && (args[0]=="--profile-test" || args[0]=="--profile-hold") {
+        provide { Tls, std.mem.Arena, std.sys.SystemFs, std.sys.SystemStdio } {
+            return profile_probe(args[0]=="--profile-hold")
+        }
+    }
     if args.len()==0 || args.len()>2 {return 9}
     let port=std.num.parse_u16(args[0]) ?? 0
     if port==0 {return 9}
@@ -19,6 +24,6 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.Malformed
         provide { Win, Worker } {return window(false,port,scenario)}
     }
     provide { Tls, std.mem.Arena, std.sys.SystemFs } {
-        run_probe(port,upload,receive)?
+        run_probe(port,upload,receive)
     }
 }

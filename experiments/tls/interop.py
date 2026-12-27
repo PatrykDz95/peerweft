@@ -208,6 +208,8 @@ def native_inbox(binary, mode):
 
 
 if __name__ == "__main__":
+    from profile_cases import exercise_profiles
+    exercise_profiles(Path(sys.argv[1]).resolve())
     for mode, expected in (("trusted", (0,)), ("wrong-pin", (7,)), ("untrusted", (6,)),
                            ("revoked", (6, 8)), ("truncated", (8,)), ("bad-status", (8,)),
                            ("wrong-reply", (8,)), ("file-empty", (0,)),
