@@ -31,4 +31,8 @@ Keep the existing ICE-lite and DTLS adapter while native WebRTC is unresolved. A
 
 ### Windows mTLS plan
 
-Use the OpenSSL connection BIO to avoid casting SOCKET to int. Match C long through std.ffi.CLong. Run the same seven cases on Windows with Git for Windows OpenSSL 3 DLLs in a disposable build directory. The test runner supplies Python to the reference peer only. No library redistribution or changes to the production connection path.
+Use the OpenSSL connection BIO to avoid casting SOCKET to int. Match C long through std.ffi.CLong. Run the same seven cases on Windows with the reference installation’s OpenSSL 3 DLLs in a disposable build directory. The test runner supplies Python to the reference peer only. No library redistribution or changes to the production connection path.
+
+### Transfer probe
+
+Before exposing any file picker, send a bounded disposable fixture through the authenticated native client. Check the existing offer, reply, offset, chunk and final receipt contracts from protocol.blood and engine.blood. Compare bytes on a reference wire.py peer for empty, multi-chunk and resumed transfers. Reject refusals, past-end offsets and negative receipts.

@@ -37,23 +37,49 @@ fn tls_read(ssl:u64, mut dst:[u8]) -> bool needs { Tls } {
     true
 }
 
-fn exchange(ssl:u64) -> bool needs { Tls } {
-    let header=[0u8;8]
-    let ping=b"{\"op\":\"ping\"}"
-    if frame(2,ping.len(),mut header)==0 {return false}
-    if Tls.write(ssl,header,8)!=8 || Tls.write(ssl,ping,ping.len().to_i32())!=ping.len().to_i32() {return false}
-    if !tls_read(ssl,mut header) || allowed(4,header[3])==0 {return false}
-    let n=size_of_frame(header)
-    if n==0 || n>65536 {return false}
-    let body=Vec.filled<u8>(n,0)
-    if !tls_read(ssl,mut body) {return false}
-    let normalized=[0u8;65536]
-    let used=packet(6,body,mut normalized)
-    if used==0 || matches_reply(b"ping",normalized[0..used])==0 {return false}
-    (response_type(normalized[0..used]) ?? 0)==4
+fn send_packet(ssl:u64,kind:u8,payload:[u8]) -> bool needs { Tls } {
+    let h=[0u8;8]
+    if frame(kind,payload.len(),mut h)==0 {return false}
+    let n=payload.len().to_i32()
+    Tls.write(ssl,h,8)==8 && Tls.write(ssl,payload,n)==n
 }
 
-fn connect_peer(address:std.ffi.CStr, pin:[u8]) -> u8 needs { Tls } {
+fn reply(ssl:u64,op:[u8],mut normalized:[u8]) -> u64 needs { Tls } {
+    let header=[0u8;8]
+    if !tls_read(ssl,mut header) || allowed(4,header[3])==0 {return 0}
+    let n=size_of_frame(header)
+    if n==0 || n>65536 {return 0}
+    let body=Vec.filled<u8>(n,0)
+    if !tls_read(ssl,mut body) {return 0}
+    let used=packet(6,body,mut normalized)
+    if used==0 || matches_reply(op,normalized[0..used])==0 {return 0}
+    if (response_type(normalized[0..used]) ?? 0)==1 {return 0}
+    used
+}
+
+fn exchange(ssl:u64,upload:bool,data:[u8]) -> bool needs { Tls } {
+    let normalized=[0u8;65536]
+    if !upload {
+        return send_packet(ssl,2,b"{\"op\":\"ping\"}") && reply(ssl,"ping",mut normalized)>0
+    }
+    let offer=Offer {op:"file",name:"fixture.bin",size:data.len(),hash:checksum(data,65536)}
+    if !send_packet(ssl,3,std.json.encode(offer)) {return false}
+    let used=reply(ssl,"file",mut normalized)
+    if used==0 {return false}
+    let offset=std.json.decode_bytes<Offset>(normalized[0..used]) ?? Offset {offset:std.u64.MAX}
+    let pos=offset.offset
+    let record=[0u8;17]
+    let next=step(mut record,1,data.len(),pos,1)
+    while next>0 && next<=262144 {
+        if !send_packet(ssl,4,data[pos..pos+next]) {return false}
+        pos+=next
+        next=step(mut record,2,next,0,1)
+    }
+    if next!=262145 || reply(ssl,"receipt",mut normalized)==0 {return false}
+    step(mut record,3,1,0,1)==262146
+}
+
+fn connect_peer(address:std.ffi.CStr, pin:[u8], upload:bool, data:[u8]) -> u8 needs { Tls } {
     let method=Tls.method()
     if method==0 {return 1}
     let ctx=Tls.context(method)
@@ -79,19 +105,24 @@ fn connect_peer(address:std.ffi.CStr, pin:[u8]) -> u8 needs { Tls } {
     let size=[0u32;1]
     if leaf==0 || md==0 || Tls.digest(leaf,md,mut digest,mut size)!=1 ||
         size[0]!=32 || !digest[0..32].eq(pin) {return 7}
-    if !exchange(ssl) {return 8}
+    if !exchange(ssl,upload,data) {return 8}
     0
 }
 
 pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.Malformed } {
     let args=std.os.args()
-    if args.len()!=1 {return 9}
+    let upload=args.len()==2 && args[1]=="--fixture"
+    if args.len()!=1 && !upload {return 9}
     let port=std.num.parse_u16(args[0]) ?? 0
     if port==0 {return 9}
     provide { Tls, std.mem.Arena, std.sys.SystemFs } {
         let pin=std.sys.Fs.read_regular_bounded_nofollow("pin",32)?
         if pin.len()!=32 {return 9}
         let address=std.ffi.CStr.from_str("127.0.0.1:$port")?
-        connect_peer(address,pin.view_of())
+        if upload {
+            let input=std.sys.Fs.read_regular_bounded_nofollow("fixture.bin",1048576)?
+            return connect_peer(address,pin.view_of(),true,input.view_of())
+        }
+        connect_peer(address,pin.view_of(),false,b"")
     }
 }

@@ -1,12 +1,12 @@
-# Test only. Use OpenSSL 3 from Git for Windows on a clean Windows x64 runner.
+# Test only. Use OpenSSL 3 from the reference Python install on a clean Windows x64 runner.
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path "$PSScriptRoot/../.."
 $work = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid()))
-$bin = "$env:ProgramFiles/Git/mingw64/bin"
+$bin = Join-Path $env:pythonLocation DLLs
 Push-Location $work
 try {
     Copy-Item "$PSScriptRoot/*.blood" .
-    foreach ($module in 'engine','main','map','policy','protocol') {
+    foreach ($module in 'engine','main','map','policy','protocol','hash') {
         $src = Get-Content -Raw -Encoding utf8 "$root/$module.blood"
         $src -replace '(?m)^@export\("[a-zA-Z0-9_]+"\)\r?\n', '' |
             Set-Content -NoNewline -Encoding utf8NoBOM "$module.blood"
@@ -16,7 +16,7 @@ try {
     $symbols = Select-String -Path client.blood -Pattern '= "([A-Za-z0-9_]+)"$' |
         ForEach-Object { $_.Matches[0].Groups[1].Value }
     foreach ($lib in 'libssl','libcrypto') {
-        $dll = "$lib-3-x64.dll"
+        $dll = "$lib-3.dll"
         Copy-Item "$bin/$dll" .
         $exports = $symbols | Where-Object { ($_ -match '^(SSL_|TLS_)') -eq ($lib -eq 'libssl') }
         @("LIBRARY $dll", 'EXPORTS') + $exports | Set-Content "$lib.def" -Encoding ascii
