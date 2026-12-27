@@ -18,6 +18,12 @@ extern service Win {
 pub fn main() -> u8 needs { std.sys.Env } {
     let args=std.os.args()
     let smoke=args.len()>0 && args[0]=="--smoke"
+    if smoke {
+        provide { std.sys.Net.Live, std.sys.SystemFs } {
+            if !(probe_tcp() ?? false) {return 6}
+            if !(probe_storage() ?? false) {return 7}
+        }
+    }
     provide { Win } {
         // Built-in classes keep the window procedure inside user32.
         let win=Win.create(0,c"STATIC",c"Peerweft | Blood",0x10ca0000,120,120,480,250,0,0,0,0)
@@ -42,7 +48,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
                 if step==0 || step==3 {Win.send(invite,0xf5,0,0)}
                 if step==1 || step==2 {Win.send(pause,0xf5,0,0)}
             }
-            let now=if smoke {step*120000} else {Win.now()}
+            let now=if smoke {if step==4 {120003u64} else {step}} else {Win.now()}
             let stop=Win.send(pause,0xf0,0,0)==1
             if stop!=paused {
                 if stop {

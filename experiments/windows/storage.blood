@@ -1,0 +1,44 @@
+namespace peerweft
+
+// Device labels only. No selection, replacement or creation of real identities.
+fn valid_label(name:str) -> bool {
+    if name.len()==0 || name.len()>180 || name.trim()!=name {return false}
+    for c in name.chars() {
+        if c<32 || c==127 {return false}
+    }
+    true
+}
+
+fn save_label(dir:str,name:str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !valid_label(name) {return false}
+    std.sys.Fs.write_atomic(std.path.join(dir,"name"),std.bytes.of_str(name))?
+    true
+}
+
+fn load_label(dir:str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes=std.sys.Fs.read_regular_bounded_nofollow(std.path.join(dir,"name"),180)?
+    let name=bytes.to_str() ?? ""
+    if valid_label(name) {return name}
+    ""
+}
+
+fn probe_storage() -> bool needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let tmp=std.r#test.TempDir.with_prefix("peerweft-native")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let dir=std.r#test.TempDir.path(tmp)
+    if !save_label(dir,"Telefon")? || load_label(dir)?!="Telefon" {return false}
+    if !save_label(dir,"Łódź")? || save_label(dir,"a\nb")? || load_label(dir)?!="Łódź" {return false}
+    std.sys.Fs.write(std.path.join(dir,"name"),[255u8])?
+    if load_label(dir)?!="" {return false}
+    std.sys.Fs.write(std.path.join(dir,"name"),Vec.filled<u8>(181,65))?
+    (load_label(dir) ?? "")==""
+}
+
+test "native device labels are bounded in UTF-8 bytes" {
+    assert !valid_label("") && !valid_label("  ") && !valid_label("a\x00b")
+    let name=""
+    for i in 0..90 {name.push("ą")}
+    assert valid_label(name)
+    name.push("a")
+    assert !valid_label(name)
+}

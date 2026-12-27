@@ -1,0 +1,55 @@
+namespace peerweft
+
+// Only the self-test binds a socket. Never use raw TCP as a peer transport.
+fn receive_exact(fd:std.os.Fd, count:u64, mut data:std.bytes.Bytes) -> bool needs { std.sys.Net } fails { std.sys.IoError } {
+    if count==0 || count>65536 {return false}
+    data.clear()
+    while data.len()<count {
+        if std.sys.Net.recv_upto(fd,mut data,count-data.len())?==0 {return false}
+    }
+    true
+}
+
+fn read_control(fd:std.os.Fd, kind:u8, mut dst:[u8]) -> u64 needs { std.sys.Net } fails { std.sys.IoError } {
+    let buf=std.bytes.Bytes.new()
+    if !receive_exact(fd,8,mut buf)? || buf.view_of()[3]!=kind {return 0}
+    let n=size_of_frame(buf.view_of())
+    if !receive_exact(fd,n,mut buf)? {return 0}
+    packet(kind,buf.view_of(),mut dst)
+}
+
+fn send_control(fd:std.os.Fd, kind:u8, src:[u8]) -> bool needs { std.sys.Net } fails { std.sys.IoError } {
+    let body=[0u8;65536]
+    let n=packet(kind,src,mut body)
+    let header=[0u8;8]
+    if frame(kind,n,mut header)==0 {return false}
+    std.sys.Net.send(fd,header)?
+    std.sys.Net.send(fd,body[0..n])?
+    true
+}
+
+fn probe_tcp() -> bool needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener=std.sys.Net.listen(std.sys.SocketAddr.localhost(0),std.sys.ListenOptions {backlog:1})?
+    defer {std.sys.Net.close(move listener) ?? ()}
+    let port=std.sys.Net.local_port(listener)?
+    // The test runner bounds the entire process, including socket waits.
+    let client=std.sys.Net.connect(std.sys.SocketAddr.localhost(port),.None)?
+    defer {std.sys.Net.close(move client) ?? ()}
+    let server=std.sys.Net.accept(listener)?
+    defer {std.sys.Net.close(move server) ?? ()}
+    let buf=[0u8;128]
+    let ping=b"{\"op\":\"ping\"}"
+    let ack=b"{\"ok\":true}"
+    if !send_control(client,2,ping)? {return false}
+    let n=read_control(server,2,mut buf)?
+    if n==0 || !buf[0..n].eq(ping) {return false}
+    if !send_control(server,6,ack)? {return false}
+    let m=read_control(client,6,mut buf)?
+    if m==0 || !buf[0..m].eq(ack) {return false}
+    std.sys.Net.send(client,b"PW\x01\x02\x00\x01\x00\x01")?
+    if read_control(server,2,mut buf)?!=0 {return false}
+    // End midway through a payload. A partial message must never be accepted.
+    std.sys.Net.send(client,b"PW\x01\x02\x00\x00\x00\x08abc")?
+    std.sys.Net.shutdown_write(client)?
+    read_control(server,2,mut buf)?==0
+}

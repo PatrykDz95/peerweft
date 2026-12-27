@@ -8,7 +8,11 @@ Push-Location $work
 try {
     Copy-Item "$PSScriptRoot/*.blood" .
     foreach ($module in 'engine','main','map','policy','protocol') {
-        Copy-Item "$root/$module.blood" .
+        # Only the shared library needs C exports. In an executable Blood
+        # restricts calls to exported symbols from ordinary helper functions.
+        $src = Get-Content -Raw -Encoding utf8 "$root/$module.blood"
+        $src -replace '(?m)^@export\("[a-zA-Z0-9_]+"\)\r?\n', '' |
+            Set-Content -NoNewline -Encoding utf8NoBOM "$module.blood"
     }
     blood check
     if ($LASTEXITCODE) { throw 'Blood check failed' }
