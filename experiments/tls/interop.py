@@ -16,6 +16,14 @@ def receive_fixture(conn, mode, data):
     offer = wire.recv(conn, 1)
     assert offer == dict(op="file", name="fixture.bin", size=len(data),
                          hash=hashlib.sha256(data).hexdigest())
+    if mode in ("file-ui-pause", "file-ui-close"):
+        # Withhold approval, then observe the worker socket close before the
+        # fixture process deadline. A timeout is a test failure.
+        try:
+            assert not conn.recv(1)
+        except (ConnectionResetError, ConnectionAbortedError, ssl.SSLEOFError):
+            pass
+        return
     if mode == "file-deny":
         wire.send(conn, 6, {"error": "declined"})
         assert not conn.recv(1)
@@ -54,7 +62,7 @@ def exercise(binary, mode, expected):
         if mode.startswith("file-"):
             data = b"" if mode == "file-empty" else bytes(range(256)) * 2201
             (local / "fixture.bin").write_bytes(data)
-            command.append("--fixture")
+            command.append("--" + mode[5:] if mode.startswith("file-ui-") else "--fixture")
         proc = subprocess.Popen(command, cwd=local)
         try:
             with listener.accept()[0] as raw:
@@ -122,7 +130,7 @@ def desktop(binary):
             (local / "fixture.bin").write_bytes(data)
             partial = peer.path / (sender.uid + hashlib.sha256(data).hexdigest() + ".part")
             partial.write_bytes(data[:12345])
-            command.append("--fixture")
+            command.append("--" + mode[5:] if mode.startswith("file-ui-") else "--fixture")
             assert run() == 0 and not partial.exists()
             dest = peer.inbox / "fixture.bin"
             assert dest.read_bytes() == data
@@ -143,4 +151,7 @@ if __name__ == "__main__":
                            ("file-full", (0,)), ("file-resume", (0,)),
                            ("file-invalid", (8,)), ("file-deny", (8,)), ("file-nack", (8,))):
         exercise(Path(sys.argv[1]).resolve(), mode, expected)
+    if sys.platform == "win32":
+        for action in ("send", "pause", "close"):
+            exercise(Path(sys.argv[1]).resolve(), "file-ui-" + action, (0,))
     desktop(Path(sys.argv[1]).resolve())

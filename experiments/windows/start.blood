@@ -1,0 +1,13 @@
+namespace peerweft
+
+pub fn main() -> u8 needs { std.sys.Env } {
+    let args=std.os.args()
+    let smoke=args.len()>0 && args[0]=="--smoke"
+    if smoke {
+        provide { std.sys.Net.Live, std.sys.SystemFs } {
+            if !(probe_tcp() ?? false) {return 6}
+            if !(probe_storage() ?? false) {return 7}
+        }
+    }
+    provide { Win, Worker } { window(smoke,0,0) }
+}

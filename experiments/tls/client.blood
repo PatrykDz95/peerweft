@@ -109,20 +109,13 @@ fn connect_peer(address:std.ffi.CStr, pin:[u8], upload:bool, data:[u8]) -> u8 ne
     0
 }
 
-pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.Malformed } {
-    let args=std.os.args()
-    let upload=args.len()==2 && args[1]=="--fixture"
-    if args.len()!=1 && !upload {return 9}
-    let port=std.num.parse_u16(args[0]) ?? 0
-    if port==0 {return 9}
-    provide { Tls, std.mem.Arena, std.sys.SystemFs } {
-        let pin=std.sys.Fs.read_regular_bounded_nofollow("pin",32)?
-        if pin.len()!=32 {return 9}
-        let address=std.ffi.CStr.from_str("127.0.0.1:$port")?
-        if upload {
-            let input=std.sys.Fs.read_regular_bounded_nofollow("fixture.bin",1048576)?
-            return connect_peer(address,pin.view_of(),true,input.view_of())
-        }
-        connect_peer(address,pin.view_of(),false,b"")
+fn run_probe(port:u16,upload:bool) -> u8 needs { Tls, std.mem.Arena, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let pin=std.sys.Fs.read_regular_bounded_nofollow("pin",32)?
+    if pin.len()!=32 {return 9}
+    let address=std.ffi.CStr.from_str("127.0.0.1:$port")?
+    if upload {
+        let input=std.sys.Fs.read_regular_bounded_nofollow("fixture.bin",1048576)?
+        return connect_peer(address,pin.view_of(),true,input.view_of())
     }
+    connect_peer(address,pin.view_of(),false,b"")
 }

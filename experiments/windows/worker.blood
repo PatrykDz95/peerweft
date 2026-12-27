@@ -1,0 +1,45 @@
+namespace peerweft
+
+// Test mode only. Run the same executable with a fixed verb and a parsed u16
+// port. No shell, PATH search, inherited handles, filenames or keys in argv.
+extern service Worker {
+    fn path(module:u64,@ptr mut buf:[u16],cap:u32) -> u32 = "GetModuleFileNameW"
+    fn start(@ptr app:[u16],@ptr mut cmd:[u16],sa:u64,ta:u64,inherit:i32,flags:u32,env:u64,dir:u64,@ptr mut startup:[u64],@ptr mut proc:[u64]) -> i32 = "CreateProcessW"
+    fn wait(handle:u64,ms:u32) -> u32 = "WaitForSingleObject"
+    fn result(handle:u64,@ptr mut code:[u32]) -> i32 = "GetExitCodeProcess"
+    fn stop(handle:u64,code:u32) -> i32 = "TerminateProcess"
+    fn release(handle:u64) -> i32 = "CloseHandle"
+}
+
+fn launch_transfer(port:u16) -> u64 needs { Worker } {
+    if port==0 {return 0}
+    let path=Vec.filled<u16>(32768,0)
+    let n=Worker.path(0,mut path,32768)
+    if n==0 || n>=32768 {return 0}
+    let cmd=[0u16;64]
+    let line="Peerweft $port --fixture"
+    for i in 0..line.len() {cmd[i]=line.byte(i).to_u16()}
+    // STARTUPINFOW and PROCESS_INFORMATION, x64.
+    let startup=[0u64;13]
+    startup[0]=104
+    let proc=[0u64;3]
+    if Worker.start(path,mut cmd,0,0,0,0x08000000,0,0,mut startup,mut proc)==0 {return 0}
+    Worker.release(proc[1])
+    proc[0]
+}
+
+fn finish_worker(child:u64) -> u8 needs { Worker } {
+    let code=[0u32;1]
+    let ok=Worker.result(child,mut code)!=0 && code[0]==0
+    Worker.release(child)
+    if ok {return 0}
+    11
+}
+
+fn cancel_worker(child:u64) -> bool needs { Worker } {
+    if child==0 {return true}
+    if Worker.wait(child,0)==258 {Worker.stop(child,12)}
+    let stopped=Worker.wait(child,2000)==0
+    Worker.release(child)
+    stopped
+}

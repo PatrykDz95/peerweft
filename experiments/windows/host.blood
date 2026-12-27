@@ -15,24 +15,26 @@ extern service Win {
     fn sleep(ms:u32) = "Sleep"
 }
 
-pub fn main() -> u8 needs { std.sys.Env } {
-    let args=std.os.args()
-    let smoke=args.len()>0 && args[0]=="--smoke"
-    if smoke {
-        provide { std.sys.Net.Live, std.sys.SystemFs } {
-            if !(probe_tcp() ?? false) {return 6}
-            if !(probe_storage() ?? false) {return 7}
-        }
-    }
-    provide { Win } {
+// Scenario 0 is interactive. Scenarios 1-3 drive only the fixture build.
+fn window(smoke:bool,port:u16,scenario:u8) -> u8 needs { std.sys.Env, Win, Worker } {
+    {
         // Built-in classes keep the window procedure inside user32.
-        let win=Win.create(0,c"STATIC",c"Peerweft | Blood",0x10ca0000,120,120,480,250,0,0,0,0)
+        let win=Win.create(0,c"STATIC",c"Peerweft | Blood",0x10ca0000,120,120,480,310,0,0,0,0)
         if win==0 {return 1}
         let info=Win.create(0,c"STATIC",c"Test lokalny | Bez sieci",0x50000000,24,20,400,28,win,0,0,0)
         let invite=Win.create(0,c"BUTTON",c"Zaproszenie na 120 sekund",0x50010003,24,60,360,32,win,1,0,0)
         let pause=Win.create(0,c"BUTTON",c"Pauza",0x50010003,24,100,360,32,win,2,0,0)
         let label=Win.create(0,c"STATIC",c"Zaproszenie nieaktywne",0x50000000,24,155,400,30,win,0,0,0)
         if info==0 || invite==0 || pause==0 || label==0 {return 2}
+        let send=0u64
+        if port!=0 {
+            Win.title(info,c"Test lokalny | mTLS | 127.0.0.1")
+            send=Win.create(0,c"BUTTON",c"Transfer testowy",0x50011003,24,202,240,32,win,3,0,0)
+            if send==0 {return 2}
+            if scenario!=0 {Win.send(send,0xf5,0,0)}
+        }
+        let child=0u64
+        let started=0u64
         let state=[0u8;17]
         let msg=[0u64;6]
         let step=0u64
@@ -49,6 +51,10 @@ pub fn main() -> u8 needs { std.sys.Env } {
                 if step==1 || step==2 {Win.send(pause,0xf5,0,0)}
             }
             let now=if smoke {if step==4 {120003u64} else {step}} else {Win.now()}
+            if child!=0 && now-started>=1000 {
+                if scenario==2 {Win.send(pause,0xf5,0,0)}
+                if scenario==3 {Win.close(win); break}
+            }
             let stop=Win.send(pause,0xf0,0,0)==1
             if stop!=paused {
                 if stop {
@@ -63,6 +69,38 @@ pub fn main() -> u8 needs { std.sys.Env } {
                 }
                 paused=stop
                 opened=false
+            }
+            if send!=0 {
+                Win.enable(send,if paused || child!=0 {0} else {1})
+                if paused && child!=0 {
+                    let stopped=cancel_worker(child)
+                    child=0
+                    if !stopped {return 12}
+                    if scenario==2 {Win.close(win); return 0}
+                }
+                if !paused && child==0 && Win.send(send,0xf0,0,0)==1 {
+                    Win.send(send,0xf1,0,0)
+                    child=launch_transfer(port)
+                    if child==0 {return 10}
+                    started=now
+                    Win.title(label,c"Wysylanie pliku testowego...")
+                }
+                if child!=0 {
+                    if Worker.wait(child,0)==0 {
+                        let outcome=finish_worker(child)
+                        child=0
+                        if scenario!=0 {
+                            Win.close(win)
+                            if scenario!=1 {return 13}
+                            return outcome
+                        }
+                        if outcome==0 {Win.title(label,c"Potwierdzono odbior pliku")}
+                        else {Win.title(label,c"Transfer nieudany")}
+                    } else if now-started>8000 {
+                        cancel_worker(child)
+                        return 14
+                    }
+                }
             }
             if !paused {
                 if (Win.send(invite,0xf0,0,0)==1)!=opened {session(mut state,3,now,0)}
@@ -85,6 +123,9 @@ pub fn main() -> u8 needs { std.sys.Env } {
                 step+=1
             } else {Win.sleep(16)}
         }
+        let running=child!=0
+        if !cancel_worker(child) {return 12}
+        if scenario!=0 && !(scenario==3 && running) {return 15}
         if smoke && step!=4 {return 5}
     }
     0

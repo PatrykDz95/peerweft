@@ -5,7 +5,14 @@ $work = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath())
 $bin = Join-Path $env:pythonLocation DLLs
 Push-Location $work
 try {
-    Copy-Item "$PSScriptRoot/*.blood" .
+    Copy-Item "$PSScriptRoot/client.blood" .
+    Copy-Item "$PSScriptRoot/combined.blood.in" entry.blood
+    foreach ($module in 'host','worker') { Copy-Item "$root/experiments/windows/$module.blood" . }
+    $win = Get-Content -Raw "$root/experiments/windows/package.blood"
+    $symbols = [regex]::Match($win, 'symbols: \[(.*)\]').Groups[1].Value
+    $manifest = Get-Content -Raw "$PSScriptRoot/package.blood"
+    $manifest.Replace('"pw_*"', $symbols).Replace('"libssl"', '"user32","kernel32","libssl"') |
+        Set-Content -Encoding utf8NoBOM package.blood
     foreach ($module in 'engine','main','map','policy','protocol','hash') {
         $src = Get-Content -Raw -Encoding utf8 "$root/$module.blood"
         $src -replace '(?m)^@export\("[a-zA-Z0-9_]+"\)\r?\n', '' |

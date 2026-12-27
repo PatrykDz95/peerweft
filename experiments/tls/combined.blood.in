@@ -1,0 +1,23 @@
+namespace peerweft
+
+pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.Malformed } {
+    let args=std.os.args()
+    if args.len()==0 || args.len()>2 {return 9}
+    let port=std.num.parse_u16(args[0]) ?? 0
+    if port==0 {return 9}
+    let upload=args.len()==2 && args[1]=="--fixture"
+    if args.len()==2 && !upload {
+        let scenario=match args[1] {
+            "--window" => 0u8,
+            "--ui-send" => 1,
+            "--ui-pause" => 2,
+            "--ui-close" => 3,
+            _ => 255
+        }
+        if scenario==255 {return 9}
+        provide { Win, Worker } {return window(false,port,scenario)}
+    }
+    provide { Tls, std.mem.Arena, std.sys.SystemFs } {
+        run_probe(port,upload)?
+    }
+}
