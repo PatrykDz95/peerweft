@@ -28,3 +28,7 @@ Use experiments/tls to exercise a Linux x64 Blood client with OpenSSL 3 against 
 ### Browser migration plan
 
 Keep the existing ICE-lite and DTLS adapter while native WebRTC is unresolved. A replacement must expose the authenticated peer fingerprint and support passive ICE with fixed credentials, no unsolicited network checks and no relay. Independently move the v2 invitation grammar into trial.blood, use it from web/engine.js, remove the duplicate JavaScript regex and test malformed fragments and real browser interoperability. Rebuild both engine artifacts.
+
+### Windows mTLS plan
+
+Use the OpenSSL connection BIO to avoid casting SOCKET to int. Match C long through std.ffi.CLong. Run the same seven cases on Windows with Git for Windows OpenSSL 3 DLLs in a disposable build directory. The test runner supplies Python to the reference peer only. No library redistribution or changes to the production connection path.

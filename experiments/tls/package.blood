@@ -3,7 +3,8 @@ Package {
     version: "0.1.0"
     entry: "peerweft.main"
     ffi: Ffi {
-        symbols: ["pw_*","TLS_client_method","SSL_*","X509_digest","EVP_sha256"]
+        symbols: ["pw_*","BIO_new_connect","TLS_client_method","SSL_*","X509_digest","EVP_sha256"]
+        windows: Link { libs: ["libssl","libcrypto"], lib_dirs: ["imports"] }
         linux: Link { libs: ["ssl","crypto"] }
     }
 }

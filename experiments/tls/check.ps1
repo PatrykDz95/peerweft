@@ -1,0 +1,38 @@
+# Test only. Use OpenSSL 3 from Git for Windows on a clean Windows x64 runner.
+$ErrorActionPreference = 'Stop'
+$root = Resolve-Path "$PSScriptRoot/../.."
+$work = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid()))
+$bin = "$env:ProgramFiles/Git/mingw64/bin"
+Push-Location $work
+try {
+    Copy-Item "$PSScriptRoot/*.blood" .
+    foreach ($module in 'engine','main','map','policy','protocol') {
+        $src = Get-Content -Raw -Encoding utf8 "$root/$module.blood"
+        $src -replace '(?m)^@export\("[a-zA-Z0-9_]+"\)\r?\n', '' |
+            Set-Content -NoNewline -Encoding utf8NoBOM "$module.blood"
+    }
+    # Generate import libraries from only the functions bound by the client.
+    New-Item -ItemType Directory imports | Out-Null
+    $symbols = Select-String -Path client.blood -Pattern '= "([A-Za-z0-9_]+)"$' |
+        ForEach-Object { $_.Matches[0].Groups[1].Value }
+    foreach ($lib in 'libssl','libcrypto') {
+        $dll = "$lib-3-x64.dll"
+        Copy-Item "$bin/$dll" .
+        $exports = $symbols | Where-Object { ($_ -match '^(SSL_|TLS_)') -eq ($lib -eq 'libssl') }
+        @("LIBRARY $dll", 'EXPORTS') + $exports | Set-Content "$lib.def" -Encoding ascii
+        lib.exe /nologo /machine:x64 "/def:$lib.def" "/out:imports/$lib.lib"
+        if ($LASTEXITCODE) { throw "Cannot create import library for $dll" }
+    }
+    blood check
+    if ($LASTEXITCODE) { throw 'TLS check failed' }
+    blood test --engine vm
+    if ($LASTEXITCODE) { throw 'TLS tests failed' }
+    blood build peerweft.main -o client.exe
+    if ($LASTEXITCODE) { throw 'TLS build failed' }
+    $env:PW_WASM = '1'
+    python "$PSScriptRoot/interop.py" "$work/client.exe"
+    if ($LASTEXITCODE) { throw 'TLS interoperability failed' }
+} finally {
+    Pop-Location
+    Remove-Item -Recurse -Force $work
+}

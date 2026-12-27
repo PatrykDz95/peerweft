@@ -2,7 +2,7 @@ name: Native Blood desktop
 on:
   push:
     branches: [main]
-    paths: ['*.blood', 'experiments/windows/**', '.github/workflows/native.yml']
+    paths: ['*.blood', 'experiments/windows/**', 'experiments/tls/**', 'wire.py', '.github/workflows/native.yml']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -15,6 +15,11 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.12"
+      - name: Install reference peer dependencies
+        run: python -m pip install --only-binary=:all: -r requirements.txt
       - name: Build and exercise native Win32 controls
         shell: pwsh
         run: |
@@ -28,3 +33,4 @@ jobs:
           $env:PATH = "$bin;$env:ProgramFiles\LLVM\bin;$env:PATH"
           blood --version
           ./experiments/windows/build.ps1
+          ./experiments/tls/check.ps1

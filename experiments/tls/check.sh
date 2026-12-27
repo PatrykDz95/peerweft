@@ -4,6 +4,7 @@ cd "$(dirname "$0")/../.."
 root=$PWD
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+mkdir "$work/imports"
 cp experiments/tls/*.blood "$work/"
 for m in main engine map protocol policy; do
     sed '/^@export(/d' "$m.blood" > "$work/$m.blood"

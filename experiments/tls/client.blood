@@ -1,20 +1,21 @@
 namespace peerweft
 
-// Linux x64 only. OpenSSL owns the borrowed peer certificate until SSL_free.
+// Linux and Windows x64. OpenSSL owns the borrowed peer certificate until SSL_free.
 // The fixture directory contains exactly one trusted peer, no public roots.
 extern service Tls {
     fn method() -> u64 = "TLS_client_method"
     fn context(method:u64) -> u64 = "SSL_CTX_new"
-    fn configure(ctx:u64, cmd:i32, value:i64, data:u64) -> i64 = "SSL_CTX_ctrl"
+    fn configure(ctx:u64, cmd:i32, value:std.ffi.CLong, data:u64) -> std.ffi.CLong = "SSL_CTX_ctrl"
     fn verify(ctx:u64, mode:i32, callback:u64) = "SSL_CTX_set_verify"
     fn trust(ctx:u64, path:std.ffi.CStr, dir:u64) -> i32 = "SSL_CTX_load_verify_locations"
     fn certificate(ctx:u64, path:std.ffi.CStr, kind:i32) -> i32 = "SSL_CTX_use_certificate_file"
     fn key(ctx:u64, path:std.ffi.CStr, kind:i32) -> i32 = "SSL_CTX_use_PrivateKey_file"
     fn check(ctx:u64) -> i32 = "SSL_CTX_check_private_key"
     fn open(ctx:u64) -> u64 = "SSL_new"
-    fn bind_fd(ssl:u64, fd:i32) -> i32 = "SSL_set_fd"
+    fn socket_bio(address:std.ffi.CStr) -> u64 = "BIO_new_connect"
+    fn attach(ssl:u64, rx:u64, tx:u64) = "SSL_set_bio"
     fn handshake(ssl:u64) -> i32 = "SSL_connect"
-    fn result(ssl:u64) -> i64 = "SSL_get_verify_result"
+    fn result(ssl:u64) -> std.ffi.CLong = "SSL_get_verify_result"
     fn peer(ssl:u64) -> u64 = "SSL_get0_peer_certificate"
     fn sha256() -> u64 = "EVP_sha256"
     fn digest(cert:u64, algorithm:u64, @ptr mut out:[u8], @ptr mut length:[u32]) -> i32 = "X509_digest"
@@ -52,22 +53,25 @@ fn exchange(ssl:u64) -> bool needs { Tls } {
     (response_type(normalized[0..used]) ?? 0)==4
 }
 
-fn connect_peer(fd:i32, pin:[u8]) -> u8 needs { Tls } {
+fn connect_peer(address:std.ffi.CStr, pin:[u8]) -> u8 needs { Tls } {
     let method=Tls.method()
     if method==0 {return 1}
     let ctx=Tls.context(method)
     if ctx==0 {return 1}
     defer Tls.release(ctx)
     // SSL_CTRL_SET_MIN_PROTO_VERSION, TLS1_3_VERSION, SSL_VERIFY_PEER.
-    if Tls.configure(ctx,123,0x0304,0)!=1 {return 2}
+    if Tls.configure(ctx,123,std.ffi.CLong.from_i64(0x0304),0).to_i64()!=1 {return 2}
     Tls.verify(ctx,1,0)
     if Tls.trust(ctx,c"peer.pem",0)!=1 || Tls.certificate(ctx,c"public.pem",1)!=1 ||
         Tls.key(ctx,c"private.pem",1)!=1 || Tls.check(ctx)!=1 {return 3}
     let ssl=Tls.open(ctx)
     if ssl==0 {return 4}
     defer Tls.close(ssl)
-    if Tls.bind_fd(ssl,fd)!=1 {return 5}
-    if Tls.handshake(ssl)!=1 || Tls.result(ssl)!=0 {return 6}
+    // Let OpenSSL own the socket. Windows SOCKET is wider than a POSIX fd.
+    let bio=Tls.socket_bio(address)
+    if bio==0 {return 5}
+    Tls.attach(ssl,bio,bio)
+    if Tls.handshake(ssl)!=1 || Tls.result(ssl).to_i64()!=0 {return 6}
     defer {Tls.shutdown(ssl)}
     let leaf=Tls.peer(ssl)
     let md=Tls.sha256()
@@ -79,16 +83,15 @@ fn connect_peer(fd:i32, pin:[u8]) -> u8 needs { Tls } {
     0
 }
 
-pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError } {
+pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.Malformed } {
     let args=std.os.args()
     if args.len()!=1 {return 9}
     let port=std.num.parse_u16(args[0]) ?? 0
     if port==0 {return 9}
-    provide { Tls, std.sys.Net.Live, std.sys.SystemFs } {
+    provide { Tls, std.mem.Arena, std.sys.SystemFs } {
         let pin=std.sys.Fs.read_regular_bounded_nofollow("pin",32)?
         if pin.len()!=32 {return 9}
-        let fd=std.sys.Net.connect(std.sys.SocketAddr.localhost(port),.None)?
-        defer std.sys.Net.close_quiet(move fd)
-        connect_peer(fd.borrow().raw_fd(),pin.view_of())
+        let address=std.ffi.CStr.from_str("127.0.0.1:$port")?
+        connect_peer(address,pin.view_of())
     }
 }
