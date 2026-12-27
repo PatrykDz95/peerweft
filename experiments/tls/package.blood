@@ -1,0 +1,9 @@
+Package {
+    name: "peerweft"
+    version: "0.1.0"
+    entry: "peerweft.main"
+    ffi: Ffi {
+        symbols: ["pw_*","TLS_client_method","SSL_*","X509_digest","EVP_sha256"]
+        linux: Link { libs: ["ssl","crypto"] }
+    }
+}

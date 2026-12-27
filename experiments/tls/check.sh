@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+root=$PWD
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp experiments/tls/*.blood "$work/"
+for m in main engine map protocol policy; do
+    sed '/^@export(/d' "$m.blood" > "$work/$m.blood"
+done
+cd "$work"
+blood check
+blood test --engine vm
+blood build peerweft.main -o client
+PW_WASM=1 python "$root/experiments/tls/interop.py" "$work/client"
