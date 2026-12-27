@@ -262,8 +262,8 @@ class GuestDialog(QDialog):
                 link.failure = link.failure or "network"
             self.post(turn, "ended", link.failure)
 
-        self.thread = threading.Thread(target=worker, daemon=True)
-        self.thread.start()
+        self.worker = threading.Thread(target=worker, daemon=True)
+        self.worker.start()
         self.timer.start(250)
 
     def post(self, turn, kind, value):
@@ -330,12 +330,16 @@ class GuestDialog(QDialog):
         self.files(paths)
 
     def files(self, paths):
-        for path in paths:
-            if self.live:
-                self.tell("file", path)
+        if self.live and paths:
+            self.tell("files", paths)
 
     def folder(self):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.node.inbox)))
+
+    def keyPressEvent(self, e):
+        # Escape closes a dialog. That would end a session by accident.
+        if not self.live or e.key() != Qt.Key_Escape:
+            super().keyPressEvent(e)
 
     def dragEnterEvent(self, e):
         if self.live and e.mimeData().hasUrls():

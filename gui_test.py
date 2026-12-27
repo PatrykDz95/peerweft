@@ -199,8 +199,8 @@ class Browser:
 def guest_trial(w, folder):
     from urllib.request import urlopen
 
-    from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
-    from PySide6.QtGui import QDropEvent
+    from PySide6.QtCore import QEvent, QMimeData, QPointF, Qt, QUrl
+    from PySide6.QtGui import QDropEvent, QKeyEvent
 
     if unavailable():
         w.phone_dialog()
@@ -244,7 +244,7 @@ def guest_trial(w, folder):
         url = shown()
         assert "Zostało" in d.scanning.text() and reachable(url)
         d.close()
-        wait(lambda: not d.thread.is_alive() and not reachable(url))
+        wait(lambda: not d.worker.is_alive() and not reachable(url))
         assert d.image.pixmap().isNull()
 
         # The person sees another code than the phone shows.
@@ -291,9 +291,13 @@ def guest_trial(w, folder):
         phone.send(b"N\x01", 4)
         wait(lambda: "↑ dla telefonu.txt · telefon odrzucił" in d.transcript.toPlainText())
 
+        # Escape must not end a session by accident.
+        QApplication.sendEvent(d, QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+        assert d.isVisible() and d.live
+
         # Pausing ends the session but keeps the transcript on the screen.
         w.toggle()
-        wait(lambda: not d.live and not d.thread.is_alive())
+        wait(lambda: not d.live and not d.worker.is_alive())
         assert "wstrzymana" in d.status.text() and "Dzięki <b>" in d.transcript.toPlainText()
         assert not d.entry.isEnabled() and d.again.isVisibleTo(d)
         d.again.click()
@@ -312,7 +316,7 @@ def guest_trial(w, folder):
             wait(lambda: d.pages.currentIndex() == 0)
         assert d.status.text() == "Kod wygasł."
         d.close()
-        wait(lambda: not d.thread.is_alive())
+        wait(lambda: not d.worker.is_alive())
 
 
 def readout():

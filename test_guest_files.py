@@ -106,6 +106,13 @@ class GuestFiles(unittest.TestCase):
         # The last file needed no question.
         self.assertEqual(self.b.names().count("file"), 3)
 
+    def test_endless_refused_offers(self):
+        with self.assertRaises(ValueError):
+            for i in range(guest_files.REFUSED + 1):
+                self.b.files.receive(bytes((79, i)) + b'["x",1]')
+                self.b.files.decide(False)
+        self.assertEqual(self.b.names().count("refused"), guest_files.REFUSED)
+
     def test_existing_files_are_never_replaced(self):
         existing = self.b.node.inbox / "demo.jpg"
         existing.write_text("mine")
@@ -238,6 +245,19 @@ class GuestFiles(unittest.TestCase):
         self.assertEqual(self.a.events[-1], ("failed", "gone.bin"))
         self.a.files.add(self.root)
         self.assertEqual(self.a.names()[-1], "unsuitable")
+
+    def test_what_a_crash_left_is_deleted_at_the_next_start(self):
+        from node import Node
+
+        self.begin()
+        self.b.files.decide(True)
+        self.assertEqual(len(self.leftovers()), 1)
+        resumable = self.b.node.path / ("0" * 64 + "1" * 64 + ".part")
+        resumable.write_bytes(b"kept for a paired computer")
+        # As if the process had ended here: the file is closed, but still there.
+        self.b.files.incoming.handle.close()
+        Node(self.b.node.path, "PC", host="127.0.0.1", discover=False).close()
+        self.assertEqual(self.leftovers(), [resumable.name])
 
     def test_names_from_a_phone(self):
         self.assertEqual(safe_name("Zdjęcie 🌲.HEIC"), "Zdjęcie 🌲.HEIC")

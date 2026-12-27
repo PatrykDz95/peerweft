@@ -130,7 +130,7 @@ async def files(page, computer, folder):
     (folder / names[2]).write_bytes(os.urandom(300000))
     started = time.monotonic()
     for name in names:
-        computer.tell("file", folder / name)
+        computer.tell("files", [folder / name])
     await page.click(".all:visible", timeout=5000)
     for name in names:
         assert await computer.event("sent", 60) == name
@@ -145,13 +145,13 @@ async def files(page, computer, folder):
     print(f"Files OK, {up:.0f} MB/s to the computer, {down:.0f} MB/s to the phone", flush=True)
 
     # Cancel on the phone in the middle, then the session still works.
-    computer.tell("file", folder / "film.mp4")
+    computer.tell("files", [folder / "film.mp4"])
     # The page policy forbids wait_for_function, which evaluates text.
     while not await page.evaluate("document.querySelector('li:not(.done) progress')?.value > 0"):
         await asyncio.sleep(.01)
     await page.click("li:not(.done) .cancel")
     assert await computer.event("stopped") == "film.mp4"
-    computer.tell("file", folder / names[0])
+    computer.tell("files", [folder / names[0]])
     assert await computer.event("sent") == names[0]
 
 

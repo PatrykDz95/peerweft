@@ -19,7 +19,8 @@ from pathlib import Path
 from wire import Transfer, filename
 
 PART = 16384
-OFFERS = 1000
+# Refused in a row. A phone that goes on is broken or hostile.
+REFUSED = 100
 TO_COMPUTER = 4 << 30
 # The browser keeps a received file in memory until it is saved.
 TO_PHONE = 200 << 20
@@ -64,7 +65,7 @@ class Incoming:
         self.files = files
         self.state, self.path, self.handle = "idle", None, None
         self.trusted = False
-        self.offers = 0
+        self.refused = 0
 
     def reset(self):
         if self.handle:
@@ -85,9 +86,9 @@ class Incoming:
                 or type(fields[0]) is not str or not 0 < len(fields[0]) <= 1024
                 or type(fields[1]) is not int or not 0 <= fields[1] <= TO_COMPUTER):
             raise ValueError("Invalid offer")
-        self.offers += 1
-        if self.offers > OFFERS:
-            raise ValueError("Too many files")
+        self.refused += 1
+        if self.refused > REFUSED:
+            raise ValueError("Too many refused files")
         self.number, self.name, self.size = number, safe_name(fields[0]), fields[1]
         self.state = "asked"
         if self.trusted:
@@ -100,6 +101,7 @@ class Incoming:
             return
         if not answer:
             return self.refuse("refused")
+        self.refused = 0
         self.trusted = self.trusted or answer == "all"
         try:
             if self.size + (1 << 20) > self.files.store.room():
@@ -166,7 +168,7 @@ class Outgoing:
 
     def add(self, path):
         path = Path(path)
-        if not path.is_file() or path.stat().st_size > TO_PHONE or len(self.queue) >= 100:
+        if not path.is_file() or path.stat().st_size > TO_PHONE:
             self.files.emit("unsuitable", path.name)
         else:
             self.queue.append(path)

@@ -360,8 +360,9 @@ class GuestLink:
                 continue
             if kind == "chat":
                 self.say(value)
-            elif kind == "file":
-                self.files.add(value)
+            elif kind == "files":
+                for path in value:
+                    self.files.add(path)
             elif kind == "decide":
                 self.files.decide(value)
             elif kind == "stop":
