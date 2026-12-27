@@ -235,12 +235,13 @@ el("connect").onclick = async () => {
 async function start() {
   if (!fragment) return show("Potrzebny kod QR z komputera");
   try {
-    code = invitation(fragment);
-    fragment = "";
-    if (window.self !== window.top || !trusted(code, location)) throw Error("Untrusted page");
+    if (window.self !== window.top) throw Error("Untrusted page");
     if (!window.RTCPeerConnection) throw Error("No WebRTC");
     engine = await createEngine(await (await fetch("./peerweft.wasm")).arrayBuffer());
     if (phase !== "start") return;
+    code = invitation(fragment, engine);
+    fragment = "";
+    if (!trusted(code, location)) throw Error("Untrusted page");
     phase = "ready";
     el("intro").textContent = "Połącz się tylko z komputerem, którego kod właśnie zeskanowano.";
     el("connect").hidden = el("stop").hidden = false;

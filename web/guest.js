@@ -1,12 +1,10 @@
 // The QR code holds the computer's half of the connection, so the browser can
 // connect at once and nothing has to travel back. See PROTOCOL.md.
 export const LABEL = "peerweft-guest-v2";
-const CODE = new RegExp("^2\\.((?:[0-9a-f]{8}){1,3})\\.([1-9][0-9]{0,4})\\.([A-Za-z0-9]{6})" +
-  "\\.([A-Za-z0-9]{24})\\.([A-Za-z0-9_-]{43})\\.([A-Za-z0-9_-]{22})$");
 
-export function invitation(text) {
-  const fields = CODE.exec(text);
-  if (!fields || Number(fields[2]) > 65535) throw Error("Invalid code");
+export function invitation(text, engine) {
+  if (!engine.validGuestCode(text)) throw Error("Invalid code");
+  const fields = text.split(".");
   const digest = atob(fields[5].replaceAll("-", "+").replaceAll("_", "/"));
   return {
     hosts: fields[1].match(/.{8}/g).map(

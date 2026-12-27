@@ -48,6 +48,17 @@ export async function createEngine(bytes) {
     };
   }
   return Object.freeze({
+    validGuestCode(text) {
+      if (typeof text !== "string" || text.length > 131) return false;
+      const bytes = new TextEncoder().encode(text);
+      try {
+        view(room, bytes.length).set(bytes);
+        return api.pw_guest_code(room, bytes.length) === 1;
+      } finally {
+        view(room, bytes.length).fill(0);
+        bytes.fill(0);
+      }
+    },
     header(kind, size) {
       if (!Number.isInteger(kind) || kind < 0 || kind > 255 ||
           !Number.isSafeInteger(size) || size < 0) return null;

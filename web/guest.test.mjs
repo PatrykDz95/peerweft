@@ -1,7 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { answer, comparison, invitation, trusted } from "./guest.js";
+import { answer, comparison, invitation as parse, trusted } from "./guest.js";
 
+import { readFile } from "node:fs/promises";
+import { createEngine } from "./engine.js";
+
+const engine = await createEngine(await readFile(new URL("../peerweft.wasm", import.meta.url)));
+const invitation = text => parse(text, engine);
 const digest = Buffer.from(Array.from({ length: 32 }, (_, i) => i * 8));
 const parts = ["2", "c0a80107" + "0a000005", "50000", "Abc123", "P".repeat(24),
   digest.toString("base64url"), "s".repeat(22)];
@@ -46,4 +51,16 @@ test("plain HTTP only from the computer in the code", () => {
   assert.ok(!at("http://192.168.1.8/"));
   assert.ok(!at("http://web.example.org/"));
   assert.ok(!at("file:///index.html"));
+});
+
+test("Blood checks the shortest and longest codes and rejects non-ASCII input", () => {
+  for (const [count, port] of [[1, "1"], [3, "65535"]]) {
+    const value = ["2", "7f000001".repeat(count), port, ...parts.slice(3)].join(".");
+    assert.equal(invitation(value).hosts.length, count);
+    assert.equal(invitation(value).port, Number(port));
+  }
+  for (const bad of [text.replace("Abc123", "Abc12ą"), text + "\0", "x".repeat(100000)]) {
+    assert.equal(engine.validGuestCode(bad), false);
+  }
+  assert.equal(engine.validGuestCode(text), true);
 });
