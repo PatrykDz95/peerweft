@@ -1,31 +1,49 @@
-import test from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHmac, createHash, randomBytes } from "node:crypto";
-import { invitation } from "./guest.js";
+import { answer, comparison, invitation, trusted } from "./guest.js";
 
-test("bind the authenticated answer to a single browser offer", async () => {
-  const key = randomBytes(32);
-  const exp = Math.floor(Date.now()/1000)+120;
-  const session = await invitation(exp + "." + key.toString("base64url"));
-  const offer = await session.offer("v=0\r\na=candidate:private\r\n");
-  const [header,body] = offer.split(".");
-  assert.deepEqual(JSON.parse(Buffer.from(body,"base64url")), ["offer",exp,"","v=0\r\n"]);
-  const hash = createHash("sha256").update(offer).digest("base64url");
-  function reply(binding) {
-    const data = JSON.stringify(["answer",exp,binding,"v=0\r\n"]);
-    const signed = header + "." + Buffer.from(data).toString("base64url");
-    return signed + "." + createHmac("sha256",key).update(signed).digest("base64url");
-  }
-  await assert.rejects(session.answer(reply("different"), true));
-  await assert.rejects(session.answer("x".repeat(32769), true));
-  await assert.rejects(session.answer(reply(hash)+"x", true));
-  assert.equal(await session.answer(reply(hash),true),"v=0\r\n");
-  await assert.rejects(session.answer(reply(hash),true));
+const digest = Buffer.from(Array.from({ length: 32 }, (_, i) => i * 8));
+const parts = ["2", "c0a80107" + "0a000005", "50000", "Abc123", "P".repeat(24),
+  digest.toString("base64url"), "s".repeat(22)];
+const text = parts.join(".");
+const sha = digest.toString("hex").toUpperCase().match(/../g).join(":");
+const offer = `v=0\r\na=mid:0\r\na=fingerprint:sha-256 ${sha}\r\n`;
+
+test("the code gives a complete answer", () => {
+  const code = invitation(text);
+  assert.deepEqual(code.hosts, ["192.168.1.7", "10.0.0.5"]);
+  assert.equal(code.fingerprint, sha);
+  const lines = answer(code, offer).split("\r\n");
+  for (const line of ["a=ice-lite", "a=mid:0", "a=setup:passive", "a=ice-ufrag:Abc123",
+    "a=ice-pwd:" + "P".repeat(24), "a=fingerprint:sha-256 " + sha,
+    "a=candidate:1 1 udp 2130706431 192.168.1.7 50000 typ host",
+    "a=candidate:2 1 udp 2130706430 10.0.0.5 50000 typ host"]) assert.ok(lines.includes(line), line);
+  assert.ok(!lines.join("").includes(code.secret));
 });
 
-test("cancel interrupts an attempt", async () => {
-  const fragment = Math.floor(Date.now()/1000+120) + "." + randomBytes(32).toString("base64url");
-  const session = await invitation(fragment);
-  session.close();
-  await assert.rejects(session.offer("v=0\r\n"));
+test("reject every other text", () => {
+  const change = (i, value) => parts.map((p, n) => n === i ? value : p).join(".");
+  for (const bad of ["", text + ".", text + "\n", "\n" + text, change(0, "1"), change(1, ""),
+    change(1, "c0a801"), change(1, "c0a80107".repeat(4)), change(1, "C0A80107"), change(2, "0"),
+    change(2, "65536"), change(2, "080"), change(3, "a\r\nb=c"), change(3, "abcde"), change(4, "P".repeat(23)),
+    change(5, "+".repeat(43)), change(6, "s".repeat(21)), parts.slice(1).join(".")]) {
+    assert.throws(() => invitation(bad), undefined, JSON.stringify(bad));
+  }
+  for (const bad of ["", "a=mid:\r\n", "a=mid:a b\r\n"]) assert.throws(() => answer(invitation(text), bad));
+});
+
+test("the comparison shows this browser's certificate", () => {
+  assert.equal(comparison(offer), "0008 1018 2028 3038");
+  assert.equal(comparison(offer.toLowerCase()), "0008 1018 2028 3038");
+  assert.throws(() => comparison("v=0\r\n"));
+});
+
+test("plain HTTP only from the computer in the code", () => {
+  const code = invitation(text);
+  const at = url => trusted(code, new URL(url));
+  assert.ok(at("https://web.example.org/"));
+  assert.ok(at("http://192.168.1.7:4000/"));
+  assert.ok(!at("http://192.168.1.8/"));
+  assert.ok(!at("http://web.example.org/"));
+  assert.ok(!at("file:///index.html"));
 });

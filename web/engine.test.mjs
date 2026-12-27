@@ -31,20 +31,38 @@ test("retained headers survive scratch reuse", () => {
   engine.header(4, 1);
   assert.equal(engine.size(before), 256);
 });
-test("Blood transfer boundaries include zero and 10 MiB", () => {
+test("Blood file rules include zero and 10 MiB", () => {
   for (const n of [0,1,600001,10485760]) {
-    const flow = engine.transfer(n);
-    let count = 0;
-    while (flow.chunk) { count += flow.chunk; flow.advance(); }
-    assert.equal(count,n);
-    flow.finish();
-    assert.throws(() => flow.finish());
+    const file = engine.file(0,n), data = randomBytes(n);
+    while (file.left) file.add(data.subarray(file.pos,file.pos+Math.min(16384,file.left)));
+    assert.equal(file.pos,n);
+    assert.deepEqual(Buffer.from(file.digest()), createHash("sha256").update(data).digest());
+    file.finish();
+    assert.throws(() => file.finish());
   }
-  assert.throws(() => engine.transfer(9).finish());
+  assert.throws(() => engine.file(0,9).finish());
+  assert.throws(() => engine.file(0,9).add(new Uint8Array(10)));
+  assert.throws(() => engine.file(0,300000).add(new Uint8Array(262145)));
+  for (const n of [-1,1.5,NaN,2**60]) assert.throws(() => engine.file(0,n));
+});
+test("both directions keep separate state", () => {
+  const data = [randomBytes(40000), randomBytes(50000)];
+  const files = data.map((d,i) => engine.file(i,d.length));
+  for (let at = 0; at < 50000; at += 10000) {
+    data.forEach((d,i) => { if (at < d.length) files[i].add(d.subarray(at,at+10000)); });
+    engine.sha256(data[0]);
+  }
+  files.forEach((f,i) => {
+    assert.deepEqual(Buffer.from(f.digest()), createHash("sha256").update(data[i]).digest());
+    f.finish();
+  });
+  assert.equal(files[0].window(1,16384), 1);
+  assert.equal(files[0].window(0), 16384);
+  assert.equal(files[1].window(2,1), 0);
 });
 test("SHA-256 matches Node at block and buffer boundaries", () => {
   for (const n of [0,1,55,56,63,64,65,119,120,65535,65536,65537,600001,10485760]) {
     const data = randomBytes(n);
-    assert.equal(engine.sha256(data), createHash("sha256").update(data).digest("hex"));
+    assert.deepEqual(Buffer.from(engine.sha256(data)), createHash("sha256").update(data).digest());
   }
 });

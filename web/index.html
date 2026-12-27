@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'">
 <title>Peerweft · Połącz telefon</title>
 <link rel="stylesheet" href="style.css">
 <main>
@@ -12,32 +12,29 @@
 <p id="status" role="status">Uruchamianie…</p>
 <div id="start">
 <h1>Połącz telefon</h1>
-<p id="intro">Na komputerze wybierz „Połącz telefon” i zeskanuj kod QR. Pozostaw tę kartę otwartą.</p>
-<button id="create" disabled>Utwórz ofertę</button>
+<p id="intro">Na komputerze wybierz „Połącz telefon” i zeskanuj kod QR aparatem.</p>
+<button id="connect" hidden>Połącz z komputerem</button>
 </div>
-<div id="exchange" hidden>
-<h1>Wymień zaproszenia</h1>
-<p>Przekaż ofertę na komputer prywatnym kanałem. Wklej ją w Peerweft i odeślij odpowiedź. Nie udostępniaj kodu QR.</p>
-<p>Porównaj wszystkie cztery grupy z kodem na komputerze. Jeśli się różnią, zakończ sesję.</p>
+<div id="check" hidden>
+<h1>Porównaj kod</h1>
 <strong id="code"></strong>
-<label>Oferta<textarea id="offer" rows="2" readonly></textarea></label>
-<button id="copy">Kopiuj ofertę</button>
-<label>Odpowiedź z komputera<textarea id="answer" rows="3" spellcheck="false" maxlength="32768"></textarea></label>
-<button id="connect">Zatwierdź i połącz</button>
+<p>Jeśli komputer pokazuje te same cztery grupy, zatwierdź połączenie na komputerze. Jeśli kod jest inny, zakończ sesję.</p>
 </div>
 <div id="live" hidden>
-<h1>Pliki i zdjęcia</h1>
-<label>Wybierz plik do 10 MiB<input id="pick" type="file"></label>
-<p id="progress" role="status"></p>
-<div id="decision" hidden><button id="accept">Odbierz</button><button id="refuse">Odrzuć</button></div>
-<a id="download" hidden></a>
-<h2>Wiadomości</h2>
+<label id="choose" class="button">Wyślij zdjęcia i pliki<input id="pick" type="file" multiple></label>
+<ul id="files"></ul>
+<details id="chat"><summary>Wiadomości</summary>
 <div role="log" id="history"></div>
-<form><input aria-label="Wiadomość" id="message" maxlength="1024" required placeholder="Napisz wiadomość…"><button>Wyślij</button></form>
+<form><input aria-label="Wiadomość" id="message" maxlength="1024" autocomplete="off" required placeholder="Napisz wiadomość…"><button>Wyślij</button></form>
+</details>
+<p class="hint">Zostaw tę kartę otwartą i nie wygaszaj ekranu. Odebrane pliki zapisz przed zakończeniem sesji.</p>
 </div>
-<button id="stop" hidden>Zakończ sesję</button>
+<button id="stop" class="quiet" hidden>Zakończ sesję</button>
 </section>
 <footer>Sesja gościnna · Bez zapisywania historii</footer>
 </main>
+<template id="row"><li><img alt="" hidden><div><b></b><span></span><progress max="1" value="0" hidden></progress>
+<p hidden><button class="accept">Odbierz</button><button class="all quiet">Odbieraj wszystkie</button><button class="refuse quiet">Odrzuć</button></p>
+<a hidden>Zapisz na telefonie</a></div><button class="cancel quiet" aria-label="Anuluj">✕</button></li></template>
 <script type="module" src="app.js"></script>
 </html>

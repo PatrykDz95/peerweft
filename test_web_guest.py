@@ -266,6 +266,17 @@ class OneScan(unittest.IsolatedAsyncioTestCase):
         with patch.object(web_guest, "IDLE", .1):
             await self.ended("idle")
 
+    async def test_phone_that_returns(self):
+        phone = await self.live()
+        with patch.object(web_guest, "QUIET", -1), patch.object(web_guest, "CONSENT", 0):
+            self.assertTrue(await self.event("quiet"))
+            self.link.outbox.put(("chat", "later"))
+            await asyncio.sleep(.3)
+            self.assertTrue(phone.got.empty())
+        self.assertFalse(await self.event("quiet"))
+        # SCTP repeats what the silent phone missed.
+        self.assertEqual(await phone.text(), "later")
+
     async def test_phone_leaves(self):
         phone = await self.live()
         await phone.pc.close()

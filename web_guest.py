@@ -23,8 +23,9 @@ from node import addresses
 LABEL = "peerweft-guest-v2"
 SCAN = 120
 IDLE = 900
-# Browsers repeat connectivity checks every few seconds. RFC 7675 allows 30.
-SILENCE = 30
+# Browsers repeat connectivity checks every few seconds. Without one, stop sending
+# after 30 seconds (RFC 7675). A phone that comes back sooner than SILENCE goes on.
+QUIET, CONSENT, SILENCE = 15, 30, 120
 # A phone that began but did not finish, for example because its page was reloaded.
 HANDSHAKE = 10
 STATE, BEGIN, _, READY, CONSUMED, CONFIRMED, CANCEL = range(7)
@@ -138,7 +139,8 @@ class Listener:
     async def _send(self, data):
         if self.closed or not self.peer:
             raise ConnectionError
-        self.peer[0].sendto(data, self.peer[1])
+        if time.monotonic() - self.seen < CONSENT:
+            self.peer[0].sendto(data, self.peer[1])
 
     async def close(self):
         """Let queued packets leave. See Direct._persist for the Windows reason."""
@@ -176,6 +178,7 @@ class GuestLink:
 
     `emit(kind, value)` reports to the interface and `active()` ends everything
     when it turns false. Commands arrive through `outbox` from any thread.
+    Reports: code, compare, connected, quiet, chat, and those from guest_files.
     """
 
     def __init__(self, engine, emit, active, store, hosts):
@@ -243,7 +246,7 @@ class GuestLink:
                 return
             await sctp.start(RTCSctpCapabilities(65536), 5000)
 
-        work = None
+        work, quiet = None, False
         try:
             port = await listener.open(self.hosts)
             digest, = [f.value for f in certificate.getFingerprints() if f.algorithm == "sha-256"]
@@ -263,9 +266,13 @@ class GuestLink:
                     self.failure = "silent"
                     break
                 if phase == "live":
-                    if now - listener.seen > SILENCE or now - self.used > IDLE:
-                        self.failure = "silent" if now - listener.seen > SILENCE else "idle"
+                    silence = now - listener.seen
+                    if silence > SILENCE or now - self.used > IDLE:
+                        self.failure = "silent" if silence > SILENCE else "idle"
                         break
+                    if quiet != (silence > QUIET):
+                        quiet = not quiet
+                        self.emit("quiet", quiet)
                 await self.commands()
                 await asyncio.sleep(.03)
         finally:

@@ -1,132 +1,214 @@
-import {transfers} from "./files.js";
-import {createEngine} from "./engine.js";
-import {invitation, comparison} from "./guest.js";
+import { transfers, PART } from "./files.js";
+import { createEngine } from "./engine.js";
+import { LABEL, answer, comparison, invitation, trusted } from "./guest.js";
 
 const el = id => document.getElementById(id);
 const show = text => { el("status").textContent = text; };
+const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { fatal: true });
 let fragment = location.hash.slice(1);
 history.replaceState(null, "", location.pathname);
-let files, pc, channel, ticket, engine, timer, ended = false, verified = false;
+let code, engine, pc, channel, files, timer;
+let phase = "start";
 
+function screen(name) {
+  for (const id of ["start", "check", "live"]) el(id).hidden = id !== name;
+}
 function end(reason) {
-  if (ended) return;
-  ended = true;
+  if (phase === "ended") return;
+  // Received files stay available. Everything else goes away.
+  const saved = el("files").querySelector("a[href]");
+  phase = "ended";
   clearTimeout(timer);
-  fragment = "";
-  el("code").textContent = "";
-  ticket?.close();
+  code = null;
   files?.close();
+  channel?.close();
   pc?.close();
-  for (const id of ["live", "exchange", "start", "stop"]) el(id).hidden = true;
-  for (const id of ["message", "offer", "answer"]) el(id).value = "";
+  el("code").textContent = el("message").value = "";
   el("history").replaceChildren();
+  screen(saved ? "live" : "");
+  for (const id of ["choose", "chat", "stop"]) el(id).hidden = true;
+  for (const row of el("files").querySelectorAll("li")) {
+    if (!row.querySelector("a[href]")) row.remove();
+  }
   show(reason);
 }
 el("stop").onclick = () => end("Sesja zakończona.");
+// A second code opened in the same tab would otherwise change only the address.
+addEventListener("hashchange", () => { if (location.hash) location.reload(); });
 addEventListener("pagehide", () => end("Zeskanuj nowy kod QR."));
 
+function send(kind, data) {
+  const packet = new Uint8Array(8 + data.length);
+  packet.set(engine.header(kind, data.length));
+  packet.set(data, 8);
+  channel.send(packet);
+}
+
+// Messages.
 function log(text, mine = false) {
   const box = el("history"), row = document.createElement("p");
   row.textContent = text;
   if (mine) row.className = "mine";
+  else el("chat").open = true;
   box.append(row);
-  if (box.children.length > 50) box.firstChild.remove();
+  if (box.children.length > 200) box.firstChild.remove();
   box.scrollTop = box.scrollHeight;
-}
-function send(text) {
-  const bytes = new TextEncoder().encode(text);
-  const h = engine.header(3, bytes.length);
-  if (!h || channel.readyState !== "open" || channel.bufferedAmount > 65536) return false;
-  const packet = new Uint8Array(8+bytes.length);
-  packet.set(h); packet.set(bytes,8);
-  channel.send(packet);
-  return true;
-}
-function receive(event) {
-  try {
-    if (ended) return;
-    if (!(event.data instanceof ArrayBuffer) || event.data.byteLength > 16393) throw Error();
-    const data = new Uint8Array(event.data);
-    if (data.length < 9 || engine.size(data.subarray(0,8)) !== data.length-8) throw Error();
-    if (verified && data[3] === 4) {
-      files.receive(data).catch(() => end("Przerwano transfer."));
-      return;
-    }
-    if (data[3] !== 3) throw Error();
-    const text = new TextDecoder("utf-8",{fatal:true}).decode(data.subarray(8));
-    if (verified) return log(text);
-    if (text !== "pong") throw Error();
-    files = transfers(engine,channel,() => end("Przerwano transfer."));
-    verified = true;
-    clearTimeout(timer);
-    timer = setTimeout(() => end("Sesja wygasła po 15 minutach."), 900000);
-    el("live").hidden = false;
-    show("Połączono bezpośrednio · WebRTC");
-  } catch { end("Nieprawidłowe dane. Sesja zamknięta."); }
 }
 document.querySelector("form").onsubmit = event => {
   event.preventDefault();
-  const field = el("message");
-  if (verified && field.value.trim() && send(field.value)) {
-    log(field.value,true);
-    field.value = "";
-  }
+  const field = el("message"), text = field.value;
+  if (phase !== "live" || !text.trim() || channel.readyState !== "open") return;
+  send(3, encoder.encode(text));
+  log(text, true);
+  field.value = "";
 };
-el("create").onclick = async () => {
-  el("create").disabled = true;
+
+// Files.
+const UNITS = ["B", "KB", "MB", "GB"];
+function bytes(n) {
+  let unit = 0;
+  while (n >= 1000 && unit < 3) { n /= 1000; unit++; }
+  return n.toLocaleString("pl", { maximumFractionDigits: unit && n < 100 ? 1 : 0 }) + " " + UNITS[unit];
+}
+const PHOTOS = { jpg: "jpeg", jpeg: "jpeg", png: "png", gif: "gif", webp: "webp", heic: "heic", avif: "avif" };
+const ENDED = {
+  sent: "Wysłano i sprawdzono", declined: "Komputer odrzucił plik", stopped: "Przerwano",
+  failed: "Nie udało się odczytać pliku", refused: "Odrzucono", unsuitable: "Plik jest większy niż 4 GB",
+  full: "Usuń zapisane pliki z listy, żeby odebrać ten"
+};
+function addRow(file) {
+  const row = el("row").content.firstElementChild.cloneNode(true);
+  const find = s => row.querySelector(s);
+  file.row = { row, note: find("span"), bar: find("progress"), choice: find("p"), link: find("a"),
+    image: find("img"), cancel: find(".cancel") };
+  find("b").textContent = (file.incoming ? "↓ " : "↑ ") + file.name;
+  find(".accept").onclick = () => files.decide(true);
+  find(".all").onclick = () => files.decide("all");
+  find(".refuse").onclick = () => files.decide(false);
+  file.row.cancel.onclick = () => files.cancel(file);
+  el("files").prepend(row);
+  // Forget old finished rows, but never a file that can still be saved.
+  const done = [...el("files").querySelectorAll("li.done:not(.keep)")];
+  for (const old of done.slice(50)) old.remove();
+}
+function update(kind, file, value) {
+  if (!file.row) addRow(file);
+  const { row, note, bar, choice, link, image, cancel } = file.row;
+  choice.hidden = kind !== "asked";
+  bar.hidden = kind !== "progress";
+  if (kind === "queued") note.textContent = bytes(file.size) + " · w kolejce";
+  else if (kind === "offered") note.textContent = bytes(file.size) + " · czeka na zgodę komputera";
+  else if (kind === "asked") note.textContent = bytes(file.size) + " · komputer chce wysłać ten plik";
+  else if (kind === "progress") {
+    bar.value = file.size ? value / file.size : 1;
+    note.textContent = bytes(value) + " z " + bytes(file.size);
+  } else {
+    row.classList.add("done");
+    note.textContent = bytes(file.size) + " · " + (ENDED[kind] || "Odebrano i sprawdzono");
+    cancel.onclick = () => row.remove();
+    cancel.ariaLabel = "Usuń z listy";
+  }
+  if (kind !== "received") return;
+  const type = PHOTOS[file.name.toLowerCase().split(".").pop()];
+  const url = URL.createObjectURL(
+    new Blob(value, { type: type ? "image/" + type : "application/octet-stream" }));
+  row.classList.add("keep");
+  link.href = url;
+  link.download = file.name;
+  link.hidden = false;
+  if (type) {
+    // On an iPhone a long press on the picture saves it to Photos.
+    image.onload = () => { image.hidden = false; };
+    image.src = url;
+  }
+  cancel.onclick = () => {
+    URL.revokeObjectURL(url);
+    files.forget(file);
+    row.remove();
+  };
+}
+el("pick").onchange = () => {
+  if (phase === "live") files.add([...el("pick").files]);
+  el("pick").value = "";
+};
+
+// Connection.
+function receive({ data }) {
+  if (phase === "ended") return;
   try {
-    pc = new RTCPeerConnection({iceServers:[]});
-    channel = pc.createDataChannel("peerweft-guest-v1");
+    const packet = data instanceof ArrayBuffer && data.byteLength <= PART + 10 && new Uint8Array(data);
+    if (!packet || packet.length < 9 || engine.size(packet.subarray(0, 8)) !== packet.length - 8) {
+      throw Error("Invalid frame");
+    }
+    const body = packet.subarray(8);
+    if (packet[3] === 4 && phase === "live") {
+      files.receive(body).catch(() => end("Nieprawidłowe dane. Sesja zamknięta."));
+      return;
+    }
+    if (packet[3] !== 3) throw Error("Unexpected frame");
+    const text = decoder.decode(body);
+    if (phase === "live") return log(text);
+    if (text === "declined") return end("Komputer odrzucił połączenie.");
+    if (text !== "ready") throw Error("Unexpected reply");
+    clearTimeout(timer);
+    phase = "live";
+    files = transfers(engine, data => send(4, data), update);
+    screen("live");
+    show("Połączono bezpośrednio");
+  } catch {
+    end("Nieprawidłowe dane. Sesja zamknięta.");
+  }
+}
+const nowhere = "Nie znaleziono komputera. Połącz oba urządzenia z tą samą siecią Wi-Fi " +
+  "(nie z siecią dla gości) i pokaż nowy kod.";
+el("connect").onclick = async () => {
+  if (phase !== "ready") return;
+  phase = "connecting";
+  el("connect").hidden = true;
+  show("Łączenie…");
+  timer = setTimeout(() => end(nowhere), 20000);
+  try {
+    pc = new RTCPeerConnection({ iceServers: [] });
+    channel = pc.createDataChannel(LABEL);
     channel.binaryType = "arraybuffer";
     channel.onmessage = receive;
-    channel.onopen = () => send("ping");
     channel.onclose = () => end("Połączenie zakończone.");
+    channel.onopen = () => {
+      send(3, encoder.encode(code.secret));
+      clearTimeout(timer);
+      timer = setTimeout(() => end("Komputer nie zatwierdził połączenia."), 40000);
+      show("Czekam na zgodę komputera");
+      screen("check");
+    };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "failed") end("Nie znaleziono trasy. Sprawdź wspólną sieć Wi-Fi.");
+      if (pc.connectionState === "failed") end(phase === "live" ? "Utracono połączenie." : nowhere);
+      else if (phase === "live") {
+        show(pc.connectionState === "connected" ? "Połączono bezpośrednio" : "Wznawiam połączenie…");
+      }
     };
     const offer = await pc.createOffer();
+    el("code").textContent = comparison(offer.sdp);
     await pc.setLocalDescription(offer);
-    const token = await ticket.offer(offer.sdp);
-    if (ended) return;
-    el("code").textContent = await comparison(token);
-    if (ended) return;
-    el("offer").value = token;
-    el("start").hidden = true;
-    el("exchange").hidden = false;
-    show("Oczekiwanie na odpowiedź");
-  } catch { end("Nie udało się utworzyć oferty. Zeskanuj nowy kod."); }
-};
-el("copy").onclick = async () => {
-  try { await navigator.clipboard.writeText(el("offer").value); show("Skopiowano ofertę"); }
-  catch { el("offer").select(); show("Skopiuj zaznaczony tekst ręcznie."); }
-};
-el("connect").onclick = async () => {
-  el("connect").disabled = true;
-  try {
-    const sdp = await ticket.answer(el("answer").value.trim(), true);
-    el("exchange").hidden = true;
-    el("offer").value = el("answer").value = "";
-    show("Sprawdzanie połączenia…");
-    await pc.setRemoteDescription({type:"answer",sdp});
+    await pc.setRemoteDescription({ type: "answer", sdp: answer(code, offer.sdp) });
   } catch {
-    el("connect").disabled = false;
-    if (!ended) show("Nieprawidłowa odpowiedź. Sprawdź zaproszenie.");
+    end("Ta przeglądarka nie obsługuje połączenia. Użyj Safari, Chrome albo Firefoksa.");
   }
 };
 
 async function start() {
   if (!fragment) return show("Potrzebny kod QR z komputera");
   try {
-    if (window.self !== window.top || location.protocol !== "https:") throw Error();
-    ticket = await invitation(fragment);
-    timer = setTimeout(() => end("Zaproszenie wygasło."), Number(fragment.split(".")[0])*1000-Date.now());
+    code = invitation(fragment);
     fragment = "";
+    if (window.self !== window.top || !trusted(code, location)) throw Error("Untrusted page");
+    if (!window.RTCPeerConnection) throw Error("No WebRTC");
     engine = await createEngine(await (await fetch("./peerweft.wasm")).arrayBuffer());
-    if (ended || !window.RTCPeerConnection) throw Error();
-    el("intro").textContent = "Utwórz ofertę tylko dla komputera, którego kod skanujesz. Oba urządzenia powinny być w tej samej sieci Wi-Fi.";
-    el("create").disabled = false;
-    el("stop").hidden = false;
-    show("Zaproszenie jednorazowe");
-  } catch { end("Sprawdź kod QR, połączenie HTTPS i obsługę WebRTC."); }
+    phase = "ready";
+    el("intro").textContent = "Połącz się tylko z komputerem, którego kod właśnie zeskanowano.";
+    el("connect").hidden = el("stop").hidden = false;
+    show("Kod jednorazowy");
+  } catch {
+    end("Kod jest nieprawidłowy albo ta przeglądarka nie obsługuje połączenia. Zeskanuj nowy kod.");
+  }
 }
 start();
