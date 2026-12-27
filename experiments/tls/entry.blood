@@ -2,11 +2,12 @@ namespace peerweft
 
 pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.Malformed } {
     let args=std.os.args()
+    let receive=args.len()==2 && args[1]=="--receive-test"
     let upload=args.len()==2 && args[1]=="--fixture"
-    if args.len()!=1 && !upload {return 9}
+    if args.len()!=1 && !upload && !receive {return 9}
     let port=std.num.parse_u16(args[0]) ?? 0
     if port==0 {return 9}
     provide { Tls, std.mem.Arena, std.sys.SystemFs } {
-        run_probe(port,upload)?
+        run_probe(port,upload,receive)?
     }
 }

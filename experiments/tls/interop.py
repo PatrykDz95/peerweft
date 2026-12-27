@@ -144,6 +144,69 @@ def desktop(binary):
             peer.close()
 
 
+def native_inbox(binary, mode):
+    with tempfile.TemporaryDirectory() as tmp:
+        local, peer = Path(tmp) / "receiver", Path(tmp) / "sender"
+        inbox = local / "inbox"
+        inbox.mkdir(parents=True)
+        peer.mkdir()
+        server, sender = wire.identity(local), wire.identity(peer)
+        (local / "peer.pem").write_text(sender)
+        (local / "pin").write_bytes(hashlib.sha256(ssl.PEM_cert_to_DER_cert(sender)).digest())
+        ctx = wire.context(peer, False, server)
+        dest = inbox / "fixture.bin"
+        if mode == "collision":
+            dest.write_bytes(b"keep")
+        data = b"" if mode == "empty" else bytes(range(256)) * 2201
+        with socket.socket() as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            addr = reservation.getsockname()
+        proc = subprocess.Popen([binary, str(addr[1]), "--receive-test"], cwd=local)
+        try:
+            until = time.monotonic() + 6
+            while not (local / "ready").exists():
+                if proc.poll() is not None or time.monotonic() >= until:
+                    raise RuntimeError(f"Native listener failed to start: {proc.poll()}")
+                time.sleep(.025)
+            if mode == "both":
+                (peer / "peer.pem").write_text(server)
+                (peer / "pin").write_bytes(hashlib.sha256(ssl.PEM_cert_to_DER_cert(server)).digest())
+                (peer / "fixture.bin").write_bytes(data)
+                subprocess.run([binary, str(addr[1]), "--fixture"], cwd=peer, check=True, timeout=10)
+                assert proc.wait(timeout=5) == 0
+                assert list(inbox.iterdir()) == [dest] and dest.read_bytes() == data
+                print("Blood to Blood over mTLS OK", flush=True)
+                return
+            raw = socket.create_connection(addr, timeout=3)
+            with raw, ctx.wrap_socket(raw) as conn:
+                conn.settimeout(5)
+                assert conn.version() == "TLSv1.3"
+                token = "0" * 64 if mode == "corrupt" else hashlib.sha256(data).hexdigest()
+                wire.send(conn, 3, dict(op="file", name=dest.name, size=len(data), hash=token))
+                assert wire.recv(conn, 4, "file") == {"offset": 0}
+                for pos in range(0, len(data), 262144):
+                    wire.send(conn, 4, data[pos:pos + 262144])
+                    if mode == "interrupt":
+                        break
+                if mode in ("full", "empty"):
+                    assert wire.recv(conn, 4, "receipt") == {"ok": True}
+            code = proc.wait(timeout=6)
+            if mode in ("full", "empty"):
+                assert code == 0 and dest.read_bytes() == data
+            else:
+                assert code == 8, (mode, code)
+                if mode == "collision":
+                    assert dest.read_bytes() == b"keep"
+                else:
+                    assert not dest.exists()
+            assert list(inbox.iterdir()) == ([dest] if dest.exists() else [])
+            print("native inbox", mode, "OK", flush=True)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
 if __name__ == "__main__":
     for mode, expected in (("trusted", (0,)), ("wrong-pin", (7,)), ("untrusted", (6,)),
                            ("revoked", (6, 8)), ("truncated", (8,)), ("bad-status", (8,)),
@@ -155,3 +218,5 @@ if __name__ == "__main__":
         for action in ("send", "pause", "close"):
             exercise(Path(sys.argv[1]).resolve(), "file-ui-" + action, (0,))
     desktop(Path(sys.argv[1]).resolve())
+    for mode in ("empty", "full", "corrupt", "interrupt", "collision", "both"):
+        native_inbox(Path(sys.argv[1]).resolve(), mode)

@@ -1,0 +1,51 @@
+namespace peerweft
+
+// Test-only, one preapproved name and a 1 MiB limit in a disposable directory.
+fn stage_chunks(ssl:u64,fd:std.os.Fd,offer:Offer) -> bool needs { Tls, std.sys.Fs } fails { std.sys.IoError } {
+    let flow=[0u8;17]
+    let next=step(mut flow,1,offer.size,0,1)
+    let digest=[0u8;104]
+    if hash_step(mut digest,0,b"")!=1 {return false}
+    if !send_packet(ssl,6,b"{\"offset\":0}") {return false}
+    let header=[0u8;8]
+    while next>0 && next<=262144 {
+        if !tls_read(ssl,mut header) || allowed(2,header[3])==0 || size_of_frame(header)!=next {return false}
+        let chunk=Vec.filled<u8>(next,0)
+        if !tls_read(ssl,mut chunk) || hash_step(mut digest,1,chunk)!=1 {return false}
+        std.sys.Fs.write_all(fd,chunk)?
+        next=step(mut flow,2,next,0,1)
+    }
+    if next!=262145 || hash_step(mut digest,2,b"")!=1 || hex_text(digest[..32])!=offer.hash {return false}
+    step(mut flow,3,1,0,1)==262146
+}
+
+fn receive_fixture(ssl:u64) -> bool needs { Tls, std.sys.Fs } fails { std.sys.IoError } {
+    let header=[0u8;8]
+    if !tls_read(ssl,mut header) || header[3]!=3 {return false}
+    let n=size_of_frame(header)
+    if n==0 || n>4096 {return false}
+    let body=Vec.filled<u8>(n,0)
+    if !tls_read(ssl,mut body) {return false}
+    let valid=[0u8;4096]
+    let used=packet(3,body,mut valid)
+    if used==0 {return false}
+    let offer=std.json.decode_bytes<Offer>(valid[..used]) ?? Offer {op:"",name:"",size:0,hash:""}
+    if offer.name!="fixture.bin" || admit(offer.size,0,1048576,1,1)==0 {return false}
+    let path=std.path.join("inbox",offer.name)
+    let tmp=std.sys.AtomicFile.create(path,384)?
+    let (part,fd)=std.sys.AtomicFile.into_parts(move tmp)
+    defer {std.sys.Fs.remove_os(part) ?? ()}
+    let complete=stage_chunks(ssl,fd,offer) ?? false
+    std.sys.Fs.close(move fd)?
+    if !complete {return false}
+    // An exclusive hard link fails if another file already has this name.
+    // Never fall back to replacing the destination.
+    std.sys.Fs.link_os(part,std.path.OsPath.from_str(path))?
+    send_packet(ssl,6,b"{\"ok\":true}")
+}
+
+// Test harness synchronization in the disposable receiver directory.
+fn signal_listening() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("ready","listening")?
+    true
+}

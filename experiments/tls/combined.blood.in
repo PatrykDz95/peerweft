@@ -5,8 +5,9 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.Malformed
     if args.len()==0 || args.len()>2 {return 9}
     let port=std.num.parse_u16(args[0]) ?? 0
     if port==0 {return 9}
+    let receive=args.len()==2 && args[1]=="--receive-test"
     let upload=args.len()==2 && args[1]=="--fixture"
-    if args.len()==2 && !upload {
+    if args.len()==2 && !upload && !receive {
         let scenario=match args[1] {
             "--window" => 0u8,
             "--ui-send" => 1,
@@ -18,6 +19,6 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.Malformed
         provide { Win, Worker } {return window(false,port,scenario)}
     }
     provide { Tls, std.mem.Arena, std.sys.SystemFs } {
-        run_probe(port,upload)?
+        run_probe(port,upload,receive)?
     }
 }

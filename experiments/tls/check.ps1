@@ -5,7 +5,7 @@ $work = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath())
 $bin = Join-Path $env:pythonLocation DLLs
 Push-Location $work
 try {
-    Copy-Item "$PSScriptRoot/client.blood" .
+    Copy-Item "$PSScriptRoot/client.blood","$PSScriptRoot/sink.blood" .
     Copy-Item "$PSScriptRoot/combined.blood.in" entry.blood
     foreach ($module in 'host','worker') { Copy-Item "$root/experiments/windows/$module.blood" . }
     $win = Get-Content -Raw "$root/experiments/windows/package.blood"
