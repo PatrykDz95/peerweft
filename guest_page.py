@@ -5,6 +5,7 @@ request data in any log. The page never carries a secret: a browser keeps the
 part of an address after # to itself.
 """
 
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -74,6 +75,12 @@ class Page(ThreadingHTTPServer):
 class Request(BaseHTTPRequestHandler):
     timeout = 5
     server_version, sys_version = "Peerweft", ""
+
+    def handle(self):
+        # Browsers may try HTTPS first and fall back when it fails. Waiting for
+        # the end of a request line inside a TLS hello would delay that.
+        if self.connection.recv(1, socket.MSG_PEEK) != b"\x16":
+            super().handle()
 
     def do_GET(self):
         data = self.server.files.get(self.path)

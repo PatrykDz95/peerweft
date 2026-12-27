@@ -156,6 +156,8 @@ function receive({ data }) {
     files = transfers(engine, data => send(4, data), update);
     screen("live");
     show("Połączono bezpośrednio");
+    // Only pages over HTTPS may keep the screen on.
+    navigator.wakeLock?.request("screen").catch(() => {});
   } catch {
     end("Nieprawidłowe dane. Sesja zamknięta.");
   }

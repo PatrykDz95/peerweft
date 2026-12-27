@@ -67,6 +67,16 @@ class GuestPage(unittest.TestCase):
         with self.assertRaises(OSError):
             socket.create_connection(("127.0.0.1", self.page.server_port), timeout=1).close()
 
+    def test_browser_that_tries_https_first(self):
+        with socket.create_connection(("127.0.0.1", self.page.server_port), timeout=2) as s:
+            # The start of a TLS hello without a byte that looks like a line end.
+            s.sendall(b"\x16\x03\x01\x02\x00\x01" + bytes(300))
+            try:
+                self.assertEqual(s.recv(100), b"")
+            except ConnectionResetError:
+                pass
+        self.assertEqual(self.request("/")[0], 200)
+
     def test_no_log_and_no_banner(self):
         status, headers, body = self.request("/missing-secret")
         self.assertNotIn("Python", headers["Server"])
