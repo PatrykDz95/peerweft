@@ -2,7 +2,7 @@ name: Browser interoperability
 on:
   push:
     branches: [main]
-    paths: ["web/**", "web_guest.py", "test_web_guest.py", "peerweft.wasm", "wasmcore.py", ".github/workflows/browser.yml"]
+    paths: ["web/**", "web_guest.py", "guest_files.py", "test_guest_files.py", "test_web_guest.py", "peerweft.wasm", "wasmcore.py", ".github/workflows/browser.yml"]
   pull_request:
   workflow_dispatch:
 permissions:

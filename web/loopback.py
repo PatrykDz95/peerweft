@@ -32,7 +32,7 @@ async def serve(route):
              "/guest.js": ("text/javascript", (ROOT / "web/guest.js").read_bytes()),
              "/engine.js": ("text/javascript", (ROOT / "web/engine.js").read_bytes()),
              "/peerweft.wasm": ("application/wasm", (ROOT / "peerweft.wasm").read_bytes())}
-    for name, mime in (("app.js", "text/javascript"), ("style.css", "text/css"), ("index.html", "text/html")):
+    for name, mime in (("files.js", "text/javascript"), ("app.js", "text/javascript"), ("style.css", "text/css"), ("index.html", "text/html")):
         files["/" + name] = (mime, (ROOT / "web" / name).read_bytes())
     path = route.request.url.removeprefix("https://127.0.0.1")
     if path not in files:
@@ -126,6 +126,31 @@ async def client(page):
         link.outbox.put_nowait("<b>plain text</b>")
         await page.get_by_text("<b>plain text</b>", exact=True).wait_for(timeout=5000)
         assert await page.locator("#history b").count() == 0
+        async def event(name):
+            while True:
+                kind, value = await asyncio.wait_for(events.get(), 15)
+                if kind != "progress":
+                    assert kind == name, (kind, name)
+                    return value
+
+        for size in (0, 600001, 10 * 1024 * 1024):
+            payload = os.urandom(size)
+            await page.set_input_files("#pick", {"name":"demo.bin", "mimeType":"application/octet-stream",
+                                                 "buffer":payload})
+            assert await event("file") == ("demo.bin", size)
+            link.outbox.put_nowait(("accept", True))
+            assert await event("download") == payload
+            link.outbox.put_nowait(("saved",))
+            await event("saved")
+            await page.wait_for_function("!document.querySelector('#pick').disabled")
+            link.outbox.put_nowait(("offer", "reply.bin", payload))
+            await page.click("#accept")
+            await event("sent")
+            async with page.expect_download() as save:
+                await page.click("#download")
+            download = await save.value
+            assert (await download.path()).read_bytes() == payload
+            print("Both directions verified", size, flush=True)
         await page.click("#stop")
         await asyncio.wait_for(asyncio.shield(task), 6)
         print("Guest UI, ping, bidirectional chat and stop OK", flush=True)
@@ -146,7 +171,7 @@ async def main():
             try:
                 async with asyncio.timeout(30):
                     await exercise(await browser.new_page())
-                async with asyncio.timeout(45):
+                async with asyncio.timeout(150):
                     await client(await browser.new_page(viewport={"width":390, "height":844}))
                 print(name, browser.version, "108 vectors, binary round trip and close OK", flush=True)
             finally:

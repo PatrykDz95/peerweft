@@ -1,3 +1,4 @@
+import {transfers} from "./files.js";
 import {createEngine} from "./engine.js";
 import {invitation} from "./guest.js";
 
@@ -5,13 +6,14 @@ const el = id => document.getElementById(id);
 const show = text => { el("status").textContent = text; };
 const fragment = location.hash.slice(1);
 history.replaceState(null, "", location.pathname);
-let pc, channel, ticket, engine, timer, ended = false, verified = false;
+let files, pc, channel, ticket, engine, timer, ended = false, verified = false;
 
 function end(reason) {
   if (ended) return;
   ended = true;
   clearTimeout(timer);
   ticket?.close();
+  files?.close();
   pc?.close();
   for (const id of ["live", "exchange", "start", "stop"]) el(id).hidden = true;
   for (const id of ["message", "offer", "answer"]) el(id).value = "";
@@ -41,10 +43,16 @@ function send(text) {
 function receive(event) {
   try {
     const data = new Uint8Array(event.data);
-    if (data.length < 9 || data[3] !== 3 || engine.size(data.subarray(0,8)) !== data.length-8) throw Error();
+    if (data.length < 9 || engine.size(data.subarray(0,8)) !== data.length-8) throw Error();
+    if (verified && data[3] === 4) {
+      files.receive(data).catch(() => end("Przerwano transfer."));
+      return;
+    }
+    if (data[3] !== 3) throw Error();
     const text = new TextDecoder("utf-8",{fatal:true}).decode(data.subarray(8));
     if (verified) return log(text);
     if (text !== "pong") throw Error();
+    files = transfers(engine,channel,() => end("Przerwano transfer."));
     verified = true;
     clearTimeout(timer);
     el("live").hidden = false;

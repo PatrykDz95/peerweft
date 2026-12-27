@@ -107,13 +107,17 @@ class BrowserLink:
         self.outbox = queue.Queue(maxsize=16)
 
     def packet(self, text):
-        data = text.encode("utf-8")
+        kind = 4 if isinstance(text, bytes) else 3
+        data = text if kind == 4 else text.encode("utf-8")
         header = ctypes.create_string_buffer(8)
-        if not self.engine.pw_frame(3, len(data), header, 8):
+        if not self.engine.pw_frame(kind, len(data), header, 8):
             raise ValueError
         return header.raw + data
 
     async def run(self, rtc, offer, active):
+        from guest_files import Files
+
+        files = Files(lambda raw: self.channel.send(self.packet(raw)), self.emit, active)
         pc = rtc.RTCPeerConnection(rtc.RTCConfiguration(iceServers=[]))
         closed = asyncio.Event()
         recent = []
@@ -136,9 +140,20 @@ class BrowserLink:
             def message(data):
                 now = time.monotonic()
                 recent[:] = [t for t in recent if t > now - 1]
-                if (closed.is_set() or not active() or len(recent) >= 20
-                        or not isinstance(data, bytes) or len(data) < 9 or data[3] != 3
+                if (closed.is_set() or not active()
+                        or not isinstance(data, bytes) or len(data) < 9 or data[3] not in (3, 4)
                         or self.engine.pw_size(data[:8], 8) != len(data)-8):
+                    closed.set()
+                    return
+                if data[3] == 4:
+                    try:
+                        if not self.live:
+                            raise ValueError
+                        files.receive(data[8:])
+                    except (ValueError, RecursionError, OSError):
+                        closed.set()
+                    return
+                if len(recent) >= 20:
                     closed.set()
                     return
                 recent.append(now)
@@ -169,7 +184,15 @@ class BrowserLink:
                         break
                 elif self.channel.bufferedAmount < 65536:
                     try:
-                        self.channel.send(self.packet(self.outbox.get_nowait()))
+                        item = self.outbox.get_nowait()
+                        if isinstance(item, str):
+                            self.channel.send(self.packet(item))
+                        elif item[0] == "offer":
+                            files.offer(*item[1:])
+                        elif item[0] == "accept":
+                            files.accept(item[1])
+                        elif item[0] == "saved":
+                            files.saved()
                     except queue.Empty:
                         pass
                 await asyncio.sleep(.04)

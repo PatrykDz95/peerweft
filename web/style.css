@@ -20,3 +20,4 @@ footer{text-align:center;margin-top:22px;font-size:13px}
 #history p{padding:12px;background:#23384a;border-radius:12px}
 #history .mine{margin-left:24px;background:#144441;color:white}
 [hidden]{display:none}
+a{color:#6be0c3}a,#progress{overflow-wrap:anywhere}input{max-width:100%}

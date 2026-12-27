@@ -1,6 +1,7 @@
 """Experimental, foreground browser session for a trusted HTTPS client."""
 import asyncio
 import queue
+from pathlib import Path
 import threading
 import time
 from urllib.parse import urlsplit
@@ -8,10 +9,11 @@ from urllib.parse import urlsplit
 import qrcode
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QPixmap
-from PySide6.QtWidgets import (QApplication, QDialog, QLabel, QLineEdit, QPlainTextEdit,
+from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QLabel, QLineEdit, QPlainTextEdit,
                                QPushButton, QVBoxLayout)
 
 from direct import library
+from guest_files import LIMIT
 from web_guest import BrowserLink, Guest
 from wire import core
 
@@ -28,7 +30,7 @@ def qr(url):
 
 
 class GuestDialog(QDialog):
-    event = Signal(str, str)
+    event = Signal(str, object)
 
     def __init__(self, parent, url):
         super().__init__(parent)
@@ -62,12 +64,15 @@ class GuestDialog(QDialog):
         self.copy.clicked.connect(lambda: QApplication.clipboard().setText(self.reply))
         self.send_button = QPushButton("Wyślij")
         self.send_button.clicked.connect(self.send)
-        end = QPushButton("Zakończ")
+        self.file = QPushButton("Wyślij plik do 10 MiB")
+        self.file.clicked.connect(self.send_file)
+        self.destination = None
+        end = QPushButton("Zakończ sesję i przerwij transfer")
         end.clicked.connect(self.reject)
         for widget in (self.status, self.image, self.action, self.copy, self.transcript,
-                       self.entry, self.send_button, end):
+                       self.entry, self.send_button, self.file, end):
             layout.addWidget(widget)
-        for widget in (self.copy, self.transcript, self.entry, self.send_button):
+        for widget in (self.copy, self.transcript, self.entry, self.send_button, self.file):
             widget.hide()
         self.status.setText("Zeskanuj kod telefonem. Nie udostępniaj go innym. "
                             "Skopiuj ofertę z telefonu na komputer. Masz 2 minuty.")
@@ -91,6 +96,25 @@ class GuestDialog(QDialog):
         self.reply = ""
         self.transcript.clear()
         self.entry.clear()
+        self.file.hide()
+        self.destination = None
+
+    def send_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Wyślij plik")
+        if not path or not self.active():
+            return
+        try:
+            from wire import filename
+            name = filename(Path(path).name)
+            with open(path, "rb") as stream:
+                data = stream.read(LIMIT+1)
+            if len(data) > LIMIT:
+                raise ValueError
+            self.link.outbox.put_nowait(("offer", name, data))
+            self.file.setEnabled(False)
+            self.status.setText("Oczekiwanie na zgodę telefonu…")
+        except (ValueError, OSError, queue.Full):
+            self.status.setText("Sprawdź plik, jego nazwę i rozmiar (maks. 10 MiB).")
 
     def accept_offer(self):
         try:
@@ -123,8 +147,40 @@ class GuestDialog(QDialog):
             self.reply = ""
             self.copy.hide()
             self.status.setText("Połączono · Sesja gościnna")
-            for widget in (self.transcript, self.entry, self.send_button):
+            for widget in (self.transcript, self.entry, self.send_button, self.file):
                 widget.show()
+        elif kind == "file":
+            self.file.setEnabled(False)
+            name, size = value
+            path, _ = QFileDialog.getSaveFileName(
+                self, f"Odbierz {name} ({size} B) · wybierz nową nazwę", name)
+            if not self.active():
+                return
+            self.destination = Path(path) if path and not Path(path).exists() else None
+            self.link.outbox.put_nowait(("accept", self.destination is not None))
+        elif kind == "download":
+            if not self.active() or not self.destination:
+                return
+            try:
+                # Create exclusively. Never overwrite an existing destination.
+                with self.destination.open("xb") as out:
+                    try:
+                        out.write(value)
+                        out.close()
+                    except OSError:
+                        self.destination.unlink(missing_ok=True)
+                        raise
+                self.destination = None
+                self.link.outbox.put_nowait(("saved",))
+            except OSError:
+                self.stop()
+                self.status.setText("Nie udało się zapisać pliku. Zakończono sesję.")
+        elif kind == "progress":
+            self.status.setText(f"Transfer · {value}%")
+        elif kind in ("sent", "saved", "refused"):
+            self.file.setEnabled(True)
+            self.status.setText({"sent": "Telefon potwierdził odbiór. Zapisz plik na telefonie.",
+                                 "saved": "Zapisano plik.", "refused": "Odrzucono plik."}[kind])
         elif kind == "chat":
             self.transcript.appendPlainText("Telefon · " + value)
         else:

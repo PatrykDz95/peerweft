@@ -30,3 +30,14 @@ test("retained headers survive scratch reuse", () => {
   engine.header(4, 1);
   assert.equal(engine.size(before), 256);
 });
+test("Blood transfer boundaries include zero and 10 MiB", () => {
+  for (const n of [0,1,600001,10485760]) {
+    const flow = engine.transfer(n);
+    let count = 0;
+    while (flow.chunk) { count += flow.chunk; flow.advance(); }
+    assert.equal(count,n);
+    flow.finish();
+    assert.throws(() => flow.finish());
+  }
+  assert.throws(() => engine.transfer(9).finish());
+});

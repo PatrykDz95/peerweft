@@ -8,7 +8,7 @@ root = here.parent
 target = root / "build/web"
 target.parent.mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
-    for name in ("app.js", "engine.js", "guest.js", "index.html", "style.css"):
+    for name in ("app.js", "files.js", "engine.js", "guest.js", "index.html", "style.css"):
         shutil.copy2(here / name, tmp)
     shutil.copy2(root / "peerweft.wasm", tmp)
     if target.exists():
