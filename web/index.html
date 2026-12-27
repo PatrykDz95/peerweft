@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="pl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Peerweft · Połącz telefon</title>
+<link rel="stylesheet" href="style.css">
+<main>
+<header><svg viewBox="0 0 42 42" width="38" aria-hidden="true"><path d="M9 29 20 9 33 29Z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="29" r="6"/><circle cx="20" cy="9" r="6"/><circle cx="33" cy="29" r="6"/></svg>Peerweft <small>WEB</small></header>
+<section>
+<p id="status" role="status">Uruchamianie…</p>
+<div id="start">
+<h1>Połącz telefon</h1>
+<p id="intro">Na komputerze wybierz „Połącz telefon” i zeskanuj kod QR. Pozostaw tę kartę otwartą.</p>
+<button id="create" disabled>Utwórz ofertę</button>
+</div>
+<div id="exchange" hidden>
+<h1>Wymień zaproszenia</h1>
+<p>Przekaż ofertę na komputer prywatnym kanałem. Wklej ją w Peerweft i odeślij odpowiedź. Nie udostępniaj kodu QR.</p>
+<label>Oferta<textarea id="offer" rows="2" readonly></textarea></label>
+<button id="copy">Kopiuj ofertę</button>
+<label>Odpowiedź z komputera<textarea id="answer" rows="3" spellcheck="false" maxlength="32768"></textarea></label>
+<button id="connect">Zatwierdź i połącz</button>
+</div>
+<div id="live" hidden>
+<h1>Wiadomości</h1>
+<div role="log" id="history"></div>
+<form><input aria-label="Wiadomość" id="message" maxlength="1024" required placeholder="Napisz wiadomość…"><button>Wyślij</button></form>
+</div>
+<button id="stop" hidden>Zakończ sesję</button>
+</section>
+<footer>Sesja gościnna · Bez zapisywania historii</footer>
+</main>
+<script type="module" src="app.js"></script>
+</html>

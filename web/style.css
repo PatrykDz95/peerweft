@@ -1,0 +1,22 @@
+*{box-sizing:border-box}
+body{margin:0;color:#ebf4fa;background:radial-gradient(ellipse at top,#163548,transparent 70%),#09121e;min-height:100vh;font:16px/1.5 system-ui,sans-serif}
+main{width:min(100%,520px);margin:auto;padding:30px 18px}
+header{display:flex;align-items:center;gap:12px;font-size:23px;font-weight:700;margin-bottom:32px}
+small,#status{color:#6be0c3;letter-spacing:1px;font-size:13px}
+small{margin-left:auto}
+svg{color:#6be0c3;fill:#6be0c3}
+section{padding:24px;border:1px solid #335164;border-radius:22px;background:#111f2e}
+h1{font-size:27px;line-height:1.2;letter-spacing:-.7px}
+p,footer{color:#b4c6d6}
+#status{margin:0;letter-spacing:0;font-size:15px}
+label{display:block;margin-top:20px}
+input,textarea,button{display:block;width:100%;margin-top:9px;padding:13px;border-radius:12px;font:inherit;border:1px solid #426176;background:#0a1623;color:inherit}
+textarea{resize:vertical;word-break:break-all}
+button{color:#072321;background:#6be0c3;border:0;font-weight:700;cursor:pointer}
+button:disabled{opacity:.42}
+#stop{background:transparent;color:#ffbfae;margin-top:18px}
+footer{text-align:center;margin-top:22px;font-size:13px}
+#history{max-height:42vh;overflow:auto;overflow-wrap:anywhere}
+#history p{padding:12px;background:#23384a;border-radius:12px}
+#history .mine{margin-left:24px;background:#144441;color:white}
+[hidden]{display:none}

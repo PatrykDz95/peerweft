@@ -13,7 +13,7 @@ from playwright.async_api import async_playwright
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from wasmcore import Portable
-from web_guest import Guest
+from web_guest import BrowserLink, Guest
 
 
 def vectors():
@@ -32,6 +32,8 @@ async def serve(route):
              "/guest.js": ("text/javascript", (ROOT / "web/guest.js").read_bytes()),
              "/engine.js": ("text/javascript", (ROOT / "web/engine.js").read_bytes()),
              "/peerweft.wasm": ("application/wasm", (ROOT / "peerweft.wasm").read_bytes())}
+    for name, mime in (("app.js", "text/javascript"), ("style.css", "text/css"), ("index.html", "text/html")):
+        files["/" + name] = (mime, (ROOT / "web" / name).read_bytes())
     path = route.request.url.removeprefix("https://127.0.0.1")
     if path not in files:
         return await route.abort()
@@ -98,6 +100,40 @@ async def exercise(page):
         await page.evaluate("peer.close()")
 
 
+async def client(page):
+    import aiortc
+    import threading
+    guest = Guest()
+    events = asyncio.Queue()
+    done = threading.Event()
+    link = BrowserLink(guest, Portable(), lambda *args: events.put_nowait(args))
+    await page.route("**/*", serve)
+    await page.goto("https://127.0.0.1/index.html#" + guest.fragment())
+    assert "#" not in page.url
+    await page.click("#create", timeout=5000)
+    await page.wait_for_selector("#offer", timeout=5000)
+    offer = guest.approve(await page.input_value("#offer"), confirmed=True)
+    task = asyncio.create_task(link.run(aiortc, offer, lambda: not done.is_set()))
+    try:
+        kind, token = await asyncio.wait_for(events.get(), 10)
+        assert kind == "answer"
+        await page.fill("#answer", token)
+        await page.click("#connect")
+        assert await asyncio.wait_for(events.get(), 12) == ("connected", "")
+        await page.fill("#message", "Zażółć 📱")
+        await page.press("#message", "Enter")
+        assert await asyncio.wait_for(events.get(), 5) == ("chat", "Zażółć 📱")
+        link.outbox.put_nowait("<b>plain text</b>")
+        await page.get_by_text("<b>plain text</b>", exact=True).wait_for(timeout=5000)
+        assert await page.locator("#history b").count() == 0
+        await page.click("#stop")
+        await asyncio.wait_for(asyncio.shield(task), 6)
+        print("Guest UI, ping, bidirectional chat and stop OK", flush=True)
+    finally:
+        done.set()
+        await task
+
+
 async def main():
     async with async_playwright() as pw:
         for name in sys.argv[1:] or ["chromium", "firefox", "webkit"]:
@@ -110,6 +146,8 @@ async def main():
             try:
                 async with asyncio.timeout(30):
                     await exercise(await browser.new_page())
+                async with asyncio.timeout(45):
+                    await client(await browser.new_page(viewport={"width":390, "height":844}))
                 print(name, browser.version, "108 vectors, binary round trip and close OK", flush=True)
             finally:
                 await browser.close()

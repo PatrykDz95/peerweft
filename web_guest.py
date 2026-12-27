@@ -1,4 +1,7 @@
 """One-use guest signaling only. Never insert a browser into Node.peers."""
+import asyncio
+import ctypes
+import queue
 import base64
 import hashlib
 import hmac
@@ -93,3 +96,83 @@ class Guest:
             return result
         finally:
             self.close()
+
+
+class BrowserLink:
+    """Single guest data channel. No access to Node or desktop RPC dispatch."""
+    def __init__(self, guest, engine, emit):
+        self.guest, self.engine, self.emit = guest, engine, emit
+        self.channel = None
+        self.live = False
+        self.outbox = queue.Queue(maxsize=16)
+
+    def packet(self, text):
+        data = text.encode("utf-8")
+        header = ctypes.create_string_buffer(8)
+        if not self.engine.pw_frame(3, len(data), header, 8):
+            raise ValueError
+        return header.raw + data
+
+    async def run(self, rtc, offer, active):
+        pc = rtc.RTCPeerConnection(rtc.RTCConfiguration(iceServers=[]))
+        closed = asyncio.Event()
+        recent = []
+
+        @pc.on("connectionstatechange")
+        def changed():
+            if pc.connectionState in ("failed", "closed"):
+                closed.set()
+
+        @pc.on("datachannel")
+        def incoming(ch):
+            if (self.channel or ch.label != "peerweft-guest-v1" or not ch.ordered
+                    or ch.maxRetransmits is not None or ch.maxPacketLifeTime is not None):
+                closed.set()
+                return
+            self.channel = ch
+            ch.on("close", closed.set)
+
+            @ch.on("message")
+            def message(data):
+                now = time.monotonic()
+                recent[:] = [t for t in recent if t > now - 1]
+                if (closed.is_set() or not active() or len(recent) >= 20
+                        or not isinstance(data, bytes) or len(data) < 9 or data[3] != 3
+                        or self.engine.pw_size(data[:8], 8) != len(data)-8):
+                    closed.set()
+                    return
+                recent.append(now)
+                try:
+                    text = data[8:].decode()
+                except UnicodeError:
+                    closed.set()
+                    return
+                if self.live:
+                    self.emit("chat", text)
+                elif text == "ping" and now < self.guest.deadline and time.time() < self.guest.expires:
+                    ch.send(self.packet("pong"))
+                    self.live = True
+                    self.emit("connected", "")
+                else:
+                    closed.set()
+
+        try:
+            async with asyncio.timeout(12):
+                await pc.setRemoteDescription(rtc.RTCSessionDescription(offer, "offer"))
+                await pc.setLocalDescription(await pc.createAnswer())
+                if not active():
+                    return
+                self.emit("answer", self.guest.answer(pc.localDescription.sdp))
+            while active() and not closed.is_set():
+                if not self.live:
+                    if time.monotonic() >= self.guest.deadline or time.time() >= self.guest.expires:
+                        break
+                elif self.channel.bufferedAmount < 65536:
+                    try:
+                        self.channel.send(self.packet(self.outbox.get_nowait()))
+                    except queue.Empty:
+                        pass
+                await asyncio.sleep(.04)
+        finally:
+            self.guest.close()
+            await pc.close()

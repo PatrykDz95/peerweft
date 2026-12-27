@@ -516,6 +516,8 @@ class Window(QWidget):
         base.setSpacing(15)
         self.count = txt("", "status")
         self.pair_button = button("＋  Połącz urządzenie", self.pair, True)
+        self.phone = button("Połącz telefon", self.phone_dialog)
+        self.phone.setVisible(bool(os.getenv("PEERWEFT_WEB_URL")))
         self.pause = button("Wstrzymaj", self.toggle)
         row(
             base,
@@ -524,6 +526,7 @@ class Window(QWidget):
             self.count,
             self.pause,
             button("Ustawienia", self.settings),
+            self.phone,
             self.pair_button,
         )
         self.certificate_warning = txt("")
@@ -736,6 +739,7 @@ class Window(QWidget):
         level = n.feeds.get("BLE")
         self.ble.setText("Bluetooth" if level is None else f"BLE {level}% · Wyłącz")
         self.reveal.setEnabled(not n.paused)
+        self.phone.setEnabled(not n.paused)
         self.pair_button.setEnabled(not n.paused)
         self.reveal.setText(
             f"Zamknij parowanie  ·  {left} s" if left else "Zezwól na parowanie"
@@ -1107,6 +1111,19 @@ class Window(QWidget):
             self.message("Nie udało się utworzyć profilu: " + str(exc))
             return
         QApplication.quit()
+
+    def phone_dialog(self):
+        reason = unavailable()
+        if reason:
+            return self.message(reason)
+        from guest_dialog import GuestDialog
+        try:
+            dialog = GuestDialog(self, os.environ["PEERWEFT_WEB_URL"])
+        except ValueError as exc:
+            return self.message(str(exc))
+        dialog.exec()
+        dialog.stop()
+        dialog.deleteLater()
 
     def direct_dialog(self, key):
         if key not in self.dialogs:

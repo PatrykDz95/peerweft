@@ -10,7 +10,7 @@ Planning baseline [f58263d](https://github.com/PatrykDz95/peerweft/commit/f58263
 
 ### Implementation order
 
-- [ ] **W1 · Browser to desktop proof.** Start in `web/engine.js` and `web/engine.test.mjs`. Instantiate the tracked [Blood WASM](peerweft.wasm) following [wasmcore.py](wasmcore.py). Compare valid and rejected frame fixtures with the desktop. Then use an isolated loopback harness to exchange synthetic bytes both ways between a real browser data channel and aiortc. Test Chromium, Firefox and WebKit with no external ICE servers. Record differences in SDP, mDNS candidates and channel open/close. Keep the harness separate from real profiles.
+- [x] **W1 · Browser to desktop proof.** Start in `web/engine.js` and `web/engine.test.mjs`. Instantiate the tracked [Blood WASM](peerweft.wasm) following [wasmcore.py](wasmcore.py). Compare valid and rejected frame fixtures with the desktop. Then use an isolated loopback harness to exchange synthetic bytes both ways between a real browser data channel and aiortc. Test Chromium, Firefox and WebKit with no external ICE servers. Record differences in SDP, mDNS candidates and channel open/close. Keep the harness separate from real profiles.
 - [ ] **W2 · Quick Connect trust boundary.** Document a versioned, browser-only session before exposing files. Review [direct.py](direct.py), [INVITATIONS.md](INVITATIONS.md) and [trial.blood](trial.blood). Keep existing desktop mTLS and pairing intact. Bind both WebRTC fingerprints, roles, expiry and the complete exchange to an authenticated invitation using reviewed libraries. Require user confirmation on both screens. Reject modified, expired, reused and wrong-session replies. Cancel on pause, revocation or shutdown. Give a guest no relay, DNS, BLE, automatic clipboard or filesystem access.
 - [ ] **W3 · First phone test.** Add a responsive HTTPS page and a Qt dialog. Start with manual offer and answer exchange through a trusted channel. The first QR can open the web client. A short link alone cannot return an answer. Show waiting, verified, failed and cancelled states. Prove a verified ping and a short message in both directions. Test a real iPhone on Wi-Fi before promising mobile support.
 - [ ] **W4 · Photos and files.** Use explicit picker and download actions, recipient approval, bounded chunks, backpressure, progress and cancellation. Reuse Blood transfer rules where compatible. Compare digests for empty, small and 10 MiB files both ways. Test rejection, duplicate names, tab suspension and interrupted transfers. Never finalize a partial file. This is the first usable release candidate.
@@ -22,7 +22,11 @@ Planning baseline [f58263d](https://github.com/PatrykDz95/peerweft/commit/f58263
 
 Keep portable validation and state in Blood. Use browser APIs through a thin JavaScript adapter and Qt/Python for desktop I/O. Avoid a second implementation of existing protocol rules. Test invalid frames, allocation limits, stale callbacks and cancellation. Keep the existing desktop suite green and follow [AGENTS.md](AGENTS.md) for Blood rebuilds. Use disposable profiles in CI. Never commit invitation contents or user files.
 
-First command to add and run: `node --test web/engine.test.mjs`. W1 is complete only after both WASM parity and browser-to-Python loopback evidence are recorded. No production service or public deployment is part of this planning change.
+First command to run: `node --test web/engine.test.mjs`. W1 is complete only after both WASM parity and browser-to-Python loopback evidence are recorded. No production service or public deployment is part of this planning change.
+
+### Browser handoff · 2026-12-27
+
+[All three hosted engines](https://github.com/PatrykDz95/peerweft/actions/runs/52119239734) passed 108 desktop frame vectors and a binary WebRTC exchange with one-use authentication. The local development container blocked adapter enumeration, so the real network test used same-machine host candidates on CI. Read [the guest trust boundary](web/PROTOCOL.md). The initial desktop QR and mobile chat are opt-in. Test them with `python web/loopback.py` on an isolated runner using `PW_SAME_HOST=1`. No physical iPhone test or public deployment yet.
 
 ## 0.3 baseline
 
