@@ -41,6 +41,10 @@ These are proposed work units, not scheduled runs. Keep direct connections optio
 
 **Handoff rule:** after each unit record the implementation SHA, tests actually run, skipped platforms, first remaining failure and next file to edit. Run the verification commands below for code changes. Keep PR review, physical validation and release approval separate.
 
+## Latest automated evidence
+
+[Linux router lab on f3c22f2](https://github.com/PatrykDz95/peerweft/actions/runs/52107889277/job/161123918451) passed on 2026-12-27. Both one-sided STUN cases failed to establish a route as expected. With both sides configured the first connection completed 0.2 s after loading the delayed answer and the next completed in 0.6 s. The separate routed IPv6 case transferred identical bytes in both directions without STUN and rejected blocked UDP. These are isolated namespace results. They do not establish physical N7 success.
+
 ## What was measured
 
 [natlab.py](natlab.py) runs two real nodes behind two Linux routers in network namespaces. The routers translate addresses, drop unsolicited packets and forget idle UDP mappings after 15 seconds. The two hosts share no network except through the routers. Results from 2026-12-26:
@@ -205,6 +209,8 @@ Before stopping, update the checkboxes, the next task at the top and the log bel
 | 2026-12-27 | First hosted runs of N4–N6. Two Windows bugs found and fixed: a lost farewell and a sender that hung after a loss (problems 4 and 5 above). fa56e03 passed on Windows, Linux, the Blood job and the two-router lab. macOS passed on 9264c5d; its jobs for fa56e03 got no hosted runner. | No physical trial. | N7: field trial with two networks and a STUN operator chosen by the user. |
 | 2026-12-27 | Reviewed ce5bdac. [All eight hosted jobs](https://github.com/PatrykDz95/peerweft/actions/runs/52090350882) passed, including both desktop matrices, Blood and the Linux ICE lab. Reproduced a failed STUN save in isolation. | No physical result or verified packaged build. | P1 in test_direct.py, then P2–P4. N7 can run in parallel. |
 | 2026-12-27 | [P1–P2](https://github.com/PatrykDz95/peerweft/commit/6aacb7e902c452e2a37fa07bfba6a60c60024f60) and P3–P4 in [PR #1](https://github.com/PatrykDz95/peerweft/pull/1). Six failing STUN cases passed after the fix. Linux base and direct archives passed extracted launcher and GUI checks. Report privacy and disconnect tests passed on WASM. The [desktop and IPv6 changes](https://github.com/PatrykDz95/peerweft/commit/552d9cd3bfb8157c2c7efe99486f531e76d50f62) passed 136 local WASM tests and offscreen Qt. The first Windows staging run selected WSL, so the build now resolves Git Bash explicitly. | Physical N7 and signing remain open. | Check both preview jobs and the mandatory lab before release review. |
+
+The [Windows preview job](https://github.com/PatrykDz95/peerweft/actions/runs/52107889277/job/161123918349) passed its direct build. The base GUI test then failed printing Polish diagnostics to CP1252. Its skip message is now ASCII and passed with forced CP1252 on an extracted Linux base build. Check the latest Windows and macOS jobs before marking P3 complete.
 
 For a field report use the commit, OS versions, anonymous network types, host-only or STUN mode, selected pair type, elapsed seconds, transfer size, digest match, reconnect outcome and failure category. Omit IPs, real names, IDs, codes and raw logs.
 

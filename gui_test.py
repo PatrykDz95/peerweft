@@ -45,7 +45,7 @@ def direct_trial(w, peer, folder):
     if unavailable():
         assert not a.create.isEnabled() and "NETWORK.md" in a.note.text()
         a.close()
-        print("Direct trial skipped: " + unavailable())
+        print("Direct trial skipped: optional transport unavailable")
         return
 
     class Other:
