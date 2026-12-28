@@ -475,16 +475,16 @@ def native_receiver_stop(binary, mode):
 
 
 def diag(binary):
-    for size in (1000, 262144, 300000, 563456, 1 << 20, 2 << 20):
-        for where in ("rel", "abs", "abs-ascii", "abs-unicode", "long", "slash"):
+    for size in (1000,):
+        for where in ("rel", "abs", "abs-ascii", "abs-unicode", "long", "slash", "dot", "dotback", "up", "upback", "verbatim", "drive-short"):
             with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
                 local, peer, client, _ = pair_folders(tmp)
                 f = {"rel": local / "a.bin", "abs": local / "a.bin", "slash": local / "a.bin",
-                     "long": local / "a.bin", "abs-ascii": Path(tmp) / "x y/a b.bin",
+                     "long": local / "a.bin", "dot": local / "a.bin", "dotback": local / "a.bin", "up": Path(tmp) / "a.bin", "upback": Path(tmp) / "a.bin", "verbatim": local / "a.bin", "drive-short": Path("D:/a.bin"), "abs-ascii": Path(tmp) / "x y/a b.bin",
                      "abs-unicode": Path(tmp) / "wysyłka & kopie/duży plik.bin"}[where]
                 f.parent.mkdir(exist_ok=True)
                 f.write_bytes(os.urandom(size))
-                text = {"rel": "a.bin", "slash": f.as_posix(), "long": os.path.realpath(f)}.get(where, str(f))
+                text = {"rel": "a.bin", "slash": f.as_posix(), "long": os.path.realpath(f), "dot": "./a.bin", "dotback": ".\\a.bin", "up": "../a.bin", "upback": "..\\a.bin", "verbatim": "\\\\?\\" + os.path.realpath(f)}.get(where, str(f))
                 (local / "source").write_text(text, encoding="utf-8")
                 listener.bind(("127.0.0.1", 0)); listener.listen(1); listener.settimeout(5)
                 proc = subprocess.Popen([binary, str(listener.getsockname()[1]), "--send"], cwd=local)
@@ -496,7 +496,7 @@ def diag(binary):
                         try:
                             got = wire.recv(conn, 1)["size"]
                         except Exception as e:
-                            got = repr(e)
+                            got = type(e).__name__
                 print("DIAG", size, where, got, proc.wait(20), flush=True)
 
 
