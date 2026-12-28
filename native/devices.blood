@@ -1,0 +1,55 @@
+namespace peerweft
+
+// Paired devices. `uid` is the permanent ID, `certificate` the ID of `pem`,
+// which differs from it after a renewal.
+@derive(std.Json) struct PairedDevice { uid: str, name: str, ip: str, port: u64, certificate: str, pem: str }
+@derive(std.Json) struct DeviceList { version: u64, devices: Vec<PairedDevice> }
+
+const DEVICES: u64 = 64
+
+fn valid_device(d:PairedDevice) -> bool {
+    hex_id(d.uid,64) && hex_id(d.certificate,64) && valid_label(d.name) && d.port>0 && d.port<=65535 &&
+        d.pem.len()>0 && d.pem.len()<=4096 && (try {std.sys.Ipv4Addr.parse(d.ip)?; true} catch {_ => false})
+}
+
+// An unreadable list is an error, never an empty one. It must not be replaced.
+fn load_devices() -> Vec<PairedDevice> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if missing("devices.json")? {return Vec.new<PairedDevice>()}
+    let raw=std.sys.Fs.read_regular_bounded_nofollow("devices.json",524288)?
+    let list=std.json.decode_bytes<DeviceList>(raw.view_of()) ?? DeviceList {version:0,devices:Vec.new<PairedDevice>()}
+    if list.version!=1 || list.devices.len()>DEVICES {fail std.Malformed {at:0}}
+    for d in list.devices {
+        if !valid_device(d) {fail std.Malformed {at:0}}
+    }
+    list.devices
+}
+
+// Replace the entry of one ID. `None` removes it.
+fn change_device(uid:str,entry:Option<PairedDevice>) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.with_lock("devices.lock",std.os.FlockMode.Exclusive,|| -> bool {
+        let kept=Vec.new<PairedDevice>()
+        let current=try {load_devices()?} catch {_ => return false}
+        for d in current {
+            if d.uid!=uid {kept.push(d.clone())}
+        }
+        if entry is .Some(d) {
+            if !valid_device(d) || d.uid!=uid || kept.len()>=DEVICES {return false}
+            kept.push(d.clone())
+        }
+        try {write_private("devices.json",std.json.encode(DeviceList {version:1,devices:kept}))?; true} catch {_ => false}
+    }) ?? false
+}
+
+fn device_by(field:u8,value:str) -> Option<PairedDevice> needs { std.sys.Fs } {
+    let list=load_devices() ?? Vec.new<PairedDevice>()
+    for d in list {
+        if (if field==0 {d.uid==value} else {d.certificate==value}) {return .Some(d.clone())}
+    }
+    .None
+}
+
+// Trust can end at any time, also in the middle of a file. `pin` is the digest
+// of the certificate that this connection has shown.
+fn permitted(pin:[u8]) -> bool needs { std.sys.Fs } {
+    !stopped() && device_by(1,hex_text(pin)).is_some()
+}

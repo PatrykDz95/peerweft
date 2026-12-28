@@ -37,6 +37,7 @@ Reviewed against [bc0bae8](https://github.com/PatrykDz95/peerweft/commit/bc0bae8
 | Direct connection | Invitation signed by the paired key, then the same mutual TLS inside | `invitation.py`, `direct.py` |
 | Private DNS | Loopback only, private zone only | `private_dns.py` |
 | Identity key | Encrypted at rest, fails closed | `keystore.py` |
+| Native test application | Its own profile and key. The same TLS rules, pairing exchange and message checks. One pairing port that exists only with an invitation | `native/` |
 | Load | Budgets per device, separate places for strangers, whole-message timeouts | `Node.greet`, `Node.enter`, `policy.blood` |
 
 ## Open findings
@@ -50,6 +51,10 @@ Encrypting an existing profile replaces the file. Old blocks on a drive, snapsho
 ### F8 · Low · Received files are not encrypted (S3)
 
 Received files, the names of paired devices and the paths in the queue are readable for someone with a copy of the profile folder. Use full-disk encryption.
+
+### F18 · Low · The native test application serves one caller at a time (S8)
+
+A stranger in the network can hold its data port for two seconds per connection, a paired device for as long as a question or a transfer lasts. Paired devices then see it as unreachable. Nobody gets further by this. Blood 0.0.23 cannot call OpenSSL from several threads. The application also has no renewal, so its certificate ends after one year, and it does not encrypt the list of devices. The daily desktop is not affected.
 
 ## Fixed findings
 

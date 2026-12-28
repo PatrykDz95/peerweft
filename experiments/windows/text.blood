@@ -6,6 +6,7 @@ extern service Wide {
     fn create(ex:u32,@ptr cls:[u16],@ptr title:[u16],style:u32,x:i32,y:i32,w:i32,h:i32,parent:u64,menu:u64,instance:u64,data:u64) -> u64 = "CreateWindowExW"
     fn title(hwnd:u64,@ptr text:[u16]) -> i32 = "SetWindowTextW"
     fn read(hwnd:u64,@ptr mut text:[u16],cap:i32) -> i32 = "GetWindowTextW"
+    fn text(hwnd:u64,msg:u32,w:u64,@ptr text:[u16]) -> u64 = "SendMessageW"
 }
 
 fn wide(text:str) -> Vec<u16> {

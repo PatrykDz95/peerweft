@@ -1,0 +1,32 @@
+PEERWEFT BLOOD - WERSJA TESTOWA
+
+To osobny program obok zwykłego Peerweft. Ma własny profil i własny klucz,
+więc nie zmienia niczego w Twojej codziennej wersji. Nie jest podpisany.
+
+START
+1. Rozpakuj cały folder. Pliki DLL muszą leżeć obok PeerweftBlood.exe.
+2. Uruchom PeerweftBlood.exe. Windows może zapytać o zaporę: zezwól tylko dla
+   sieci prywatnych.
+
+PAROWANIE ZE ZWYKŁYM PEERWEFT 0.4 (na drugim albo na tym samym komputerze)
+A. W Blood kliknij "Zaproś urządzenie". W zwykłym Peerweft wybierz łączenie
+   urządzenia i wpisz adres, który pokazuje Blood.
+B. Albo odwrotnie: w zwykłym Peerweft otwórz zaproszenie, a jego adres
+   wpisz w Blood i kliknij "Połącz".
+Na obu ekranach pojawi się kod. Porównaj cały. Kliknij "Tak" tylko wtedy,
+gdy jest identyczny.
+
+PLIKI
+Zaznacz urządzenie, wybierz plik albo upuść go na okno, kliknij "Wyślij".
+Każdy przychodzący plik wymaga kliknięcia "Tak". Trafia do folderu, który
+otwiera przycisk "Odebrane pliki".
+
+CZEGO JESZCZE NIE MA
+Czatu, schowka, kanałów, telefonu, wykrywania urządzeń w sieci, wznawiania
+przerwanych plików i odnawiania certyfikatu po roku. Program obsługuje jedno
+połączenie naraz: w czasie transferu drugie urządzenie może widzieć ten
+komputer jako niedostępny.
+
+USUNIĘCIE
+Zamknij program, skasuj jego folder i folder %LOCALAPPDATA%\PeerweftBlood.
+W tym drugim są klucz, lista urządzeń i odebrane pliki.

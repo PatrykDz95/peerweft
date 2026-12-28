@@ -2,15 +2,19 @@ name: Native Blood desktop
 on:
   push:
     branches: [main]
-    paths: ['*.blood', 'experiments/windows/**', 'experiments/tls/**', 'wire.py', '.github/workflows/native.yml']
+    paths: ['*.blood', 'experiments/windows/**', 'experiments/tls/**', 'native/**', 'node.py', 'pairing.py', 'wire.py', '.github/workflows/native.yml']
   pull_request:
   workflow_dispatch:
+    inputs:
+      recipient:
+        description: 'Certificate (base64 of DER) that may open the test build'
+        default: ''
 permissions:
   contents: read
 jobs:
   windows:
     runs-on: windows-2025
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -42,6 +46,28 @@ jobs:
           New-Item -ItemType Directory V:\work | Out-Null
           $env:PW_NO_LINKS = 'V:\work'
           ./experiments/tls/check.ps1
+          ./native/build.ps1
+      # Nothing unsigned is published. A test build leaves this public log only
+      # encrypted for the person who asked for it.
+      - name: Encrypt the test build for its recipient
+        if: github.event_name == 'workflow_dispatch' && inputs.recipient != ''
+        shell: pwsh
+        env:
+          RECIPIENT: ${{ inputs.recipient }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $openssl = "$env:ProgramFiles\Git\mingw64\bin\openssl.exe"
+          if (!(Test-Path $openssl)) { $openssl = "$env:ProgramFiles\Git\usr\bin\openssl.exe" }
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\to.der", [Convert]::FromBase64String($env:RECIPIENT))
+          & $openssl x509 -inform DER -in "$env:RUNNER_TEMP\to.der" -out "$env:RUNNER_TEMP\to.pem"
+          if ($LASTEXITCODE) { throw 'Invalid certificate' }
+          Compress-Archive build/PeerweftBlood "$env:RUNNER_TEMP\app.zip"
+          & $openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$env:RUNNER_TEMP\app.zip" -out "$env:RUNNER_TEMP\app.cms" "$env:RUNNER_TEMP\to.pem"
+          if ($LASTEXITCODE) { throw 'Encryption failed' }
+          (Get-FileHash "$env:RUNNER_TEMP\app.zip").Hash
+          'BEGIN app.cms'
+          [Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:RUNNER_TEMP\app.cms")) -split '(.{4096})' | Where-Object { $_ }
+          'END app.cms'
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -71,3 +97,4 @@ jobs:
           sudo mount -o "loop,uid=$(id -u),gid=$(id -g),umask=077" "$RUNNER_TEMP/fat.img" /mnt/fat
           mkdir /mnt/fat/work
           PW_NO_LINKS=/mnt/fat/work sh experiments/tls/check.sh
+          sh native/check.sh

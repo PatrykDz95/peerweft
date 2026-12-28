@@ -1,0 +1,33 @@
+namespace peerweft
+
+// The worker side of a question. The window shows the text and answers with
+// the digest of exactly this text, so an answer fits one question only.
+fn await_answer(slot:str,question:str,limit_ms:u64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let asked="question-${slot}"
+    let given="decision-${slot}"
+    if stopped() {return false}
+    signal(given,false)?
+    let token=checksum(std.bytes.of_str(question),65536)
+    std.sys.Fs.write_atomic(asked,std.bytes.of_str(question))?
+    defer {
+        std.sys.Fs.remove(asked) ?? ()
+        std.sys.Fs.remove(given) ?? ()
+    }
+    let start=clock_ms()
+    while clock_ms()-start<limit_ms {
+        if stopped() {return false}
+        if !missing(given)? {return answer(read_text(given,68),token)==1}
+        std.time.sleep(std.time.millis(50))
+    }
+    false
+}
+
+// Shown by the window, for example "120 4096". Losing it is harmless.
+fn progress(name:str,done:u64,size:u64) needs { std.sys.Fs } {
+    if done!=size && done%4194304!=0 {return}
+    std.sys.Fs.write_atomic(name,std.bytes.of_str("${done} ${size}")) ?? ()
+}
+
+fn tell(text:str) needs { std.sys.Fs } {
+    std.sys.Fs.write_atomic("notice",std.bytes.of_str(text)) ?? ()
+}

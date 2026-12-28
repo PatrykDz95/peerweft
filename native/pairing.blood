@@ -1,0 +1,167 @@
+namespace peerweft
+
+// The exchange of pairing.py: commit to a random nonce, reveal it only after
+// the commitment of the other side, then two people compare one short code.
+struct Side { server: bool, uid: str, name: str, port: u64, certificate: str }
+
+@derive(std.Json) struct PairQuestion { device: str, address: str, code: str, id: str }
+
+fn add_part(mut state:[u8],data:[u8]) {
+    // The length keeps two different lists from giving the same bytes.
+    let size=[0u8;8]
+    for i in 0..8 {size[i]=((data.len()>>(8*(7-i)))&255).to_u8()}
+    hash_step(mut state,1,size)
+    if data.len()>0 {let _=hash_step(mut state,1,data)}
+}
+
+fn unhex(text:str) -> Vec<u8> {
+    let out=Vec.new<u8>()
+    if text.len()%2!=0 || !hex_id(text,text.len()) {return out}
+    for i in 0..text.len()/2 {
+        let n=0u8
+        for j in 0..2 {
+            let c=text.byte(2*i+j)
+            n=n*16+(if c<58 {c-48} else {c-87})
+        }
+        out.push(n)
+    }
+    out
+}
+
+fn commitment(side:Side,nonce:str) -> str {
+    let state=[0u8;104]
+    hash_step(mut state,0,b"")
+    add_part(mut state,b"peerweft-pair-v2 commitment")
+    add_part(mut state,if side.server {b"1"} else {b"0"})
+    add_part(mut state,std.bytes.of_str(side.uid))
+    add_part(mut state,unhex(nonce))
+    hash_step(mut state,2,b"")
+    hex_text(state[..32])
+}
+
+fn add_side(mut state:[u8],side:Side,nonce:str) {
+    add_part(mut state,std.bytes.of_str(side.uid))
+    add_part(mut state,std.bytes.of_str(side.name))
+    add_part(mut state,std.bytes.of_str("${side.port}"))
+    add_part(mut state,unhex(nonce))
+    if side.certificate!=side.uid {add_part(mut state,std.bytes.of_str(side.certificate))}
+}
+
+fn pairing_code(client:Side,client_nonce:str,server:Side,server_nonce:str) -> str {
+    let state=[0u8;104]
+    hash_step(mut state,0,b"")
+    add_part(mut state,b"peerweft-pair-v2 code")
+    add_side(mut state,client,client_nonce)
+    add_side(mut state,server,server_nonce)
+    hash_step(mut state,2,b"")
+    let hex=hex_text(state[..8])
+    let out=""
+    for i in 0..16 {
+        if i>0 && i%4==0 {out.push(" ")}
+        let c=hex.byte(i)
+        out.push_byte(if c>=97 {c-32} else {c})
+    }
+    out
+}
+
+// What the other device calls itself, cut to one safe line.
+fn safe_label(name:str) -> str {
+    let out=""
+    let count=0u64
+    for c in name.chars() {
+        let hidden=c<32 || c>=127 && c<161 || c==0xad || c==0x61c || c>=0x200b && c<=0x200f ||
+            c>=0x2028 && c<=0x202e || c>=0x2060 && c<=0x206f || c==0xfeff || c>=0xfff0 && c<=0xffff ||
+            c>=0xe0000 && c<=0xe0fff
+        if !hidden && count<45 {
+            out.push_scalar(c)
+            count+=1
+        }
+    }
+    let short=out.trim()
+    if valid_label(short) {short} else {"Peer"}
+}
+
+fn read_hello(ssl:u64,mut out:[u8]) -> u64 needs { Tls, std.sys.Fs, std.sys.Clock } { read_control(ssl,1,MESSAGE_MS,mut out) }
+
+// One message of a fixed kind, checked by the shared protocol rules.
+fn read_control(ssl:u64,kind:u8,limit_ms:u64,mut out:[u8]) -> u64 needs { Tls, std.sys.Fs, std.sys.Clock } {
+    let header=[0u8;8]
+    if !tls_read(ssl,mut header,limit_ms) || header[3]!=kind {return 0}
+    let n=size_of_frame(header)
+    if n==0 || n>limit(kind) {return 0}
+    let body=Vec.filled<u8>(n,0)
+    if !tls_read(ssl,mut body,MESSAGE_MS) {return 0}
+    packet(kind,body,mut out)
+}
+
+// Nothing is stored unless both people have said yes.
+fn exchange(ssl:u64,server:bool,own:Identity,port:u64,address:str) -> bool needs { Tls, Pki, std.mem.Arena, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let uid=cert_id(own.cert)
+    let name=load_label(".")?
+    let nonce=random_hex(32)
+    let pem=cert_pem(own.cert)
+    if uid=="" || name=="" || nonce=="" || pem=="" || port==0 {return false}
+    let mine=Side {server:server,uid:uid.clone(),name:name.clone(),port:port,certificate:uid.clone()}
+    let hello=Hello {name:name,pem:pem,port:port,commit:commitment(mine,nonce)}
+    if !send_packet(ssl,1,std.bytes.of_str(std.json.encode(hello))) {return false}
+    let buf=[0u8;8192]
+    let used=read_hello(ssl,mut buf)
+    if used==0 {return false}
+    let blank=RenewedHello {name:"",pem:"",first:"",port:0,commit:""}
+    let other=std.json.decode_bytes<RenewedHello>(buf[0..used]) ?? blank
+    if other.commit=="" {
+        let plain=std.json.decode_bytes<Hello>(buf[0..used]) ?? Hello {name:"",pem:"",port:0,commit:""}
+        // A device without a commitment is refused. The old code could be matched.
+        if plain.commit=="" {return false}
+        other=RenewedHello {name:plain.name.clone(),pem:plain.pem.clone(),first:plain.pem.clone(),port:plain.port,commit:plain.commit.clone()}
+    }
+    let theirs=parse_cert(other.pem)
+    if theirs==0 {return false}
+    defer Pki.drop_cert(theirs)
+    let origin=parse_cert(other.first)
+    if origin==0 {return false}
+    defer Pki.drop_cert(origin)
+    let shown=cert_id(theirs)
+    let id=cert_id(origin)
+    if shown=="" || id=="" || id==uid || !same_key(origin,theirs) || !pairing_dates(theirs) {return false}
+    // The certificate in the message is the one of this TLS session.
+    if !server && cert_id(Tls.peer(ssl))!=shown {return false}
+    // Reveal only now. The other side can no longer choose its nonce.
+    if !send_packet(ssl,1,std.bytes.of_str(std.json.encode(Reveal {nonce:nonce.clone()}))) {return false}
+    let length=read_hello(ssl,mut buf)
+    if length==0 {return false}
+    let reveal=std.json.decode_bytes<Reveal>(buf[0..length]) ?? Reveal {nonce:""}
+    let peer=Side {server:!server,uid:id.clone(),name:other.name.clone(),port:other.port,certificate:shown.clone()}
+    if reveal.nonce=="" || commitment(peer,reveal.nonce)!=other.commit {return false}
+    let code=if server {pairing_code(peer,reveal.nonce,mine,nonce)} else {pairing_code(mine,nonce,peer,reveal.nonce)}
+    let label=safe_label(other.name)
+    let question=PairQuestion {device:label.clone(),address:address.clone(),code:code,id:random_hex(16)}
+    let yes=await_answer("pair",std.json.encode(question),90000) ?? false
+    if !send_packet(ssl,1,std.bytes.of_str(std.json.encode(Answer {ok:yes}))) || !yes {return false}
+    let last=read_control(ssl,1,ANSWER_MS,mut buf)
+    if last==0 || stopped() {return false}
+    let agreed=std.json.decode_bytes<Answer>(buf[0..last]) ?? Answer {ok:false}
+    if !agreed.ok {return false}
+    let pinned=cert_pem(theirs)
+    change_device(id,.Some(PairedDevice {uid:id.clone(),name:label,ip:address.clone(),port:other.port,certificate:shown,pem:pinned}))
+}
+
+test "same commitment and code as pairing.py" {
+    let zero="0000000000000000000000000000000000000000000000000000000000000000"
+    let a=Side {server:false,uid:"ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",name:"Zażółć & 👋",port:40001,certificate:"ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"}
+    let b=Side {server:true,uid:"3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",name:"b",port:2,certificate:"2e7d2c03a9507ae265ecf5b5356885a53393a2029d241394997265a1a25aefc6"}
+    assert commitment(a,"676b8bb84ce7267dd520deca4811c8f10a53e636352f06987f42fe425acedd80")=="0c34f5f2624060b010425536ae54b6d75fae62a0f89e82304386a75cdedfac6c"
+    assert commitment(b,"0480a93d2e9b094b89e08e01976089ac18193af802c66b631cc8d2dc1bae8c88")=="0b902b387cfb3eaed3316e05227a3530be3b0f56a31bb15b687281d1b5dc9a22"
+    assert commitment(a,"0480a93d2e9b094b89e08e01976089ac18193af802c66b631cc8d2dc1bae8c88")!="0c34f5f2624060b010425536ae54b6d75fae62a0f89e82304386a75cdedfac6c" && commitment(a,zero)!="0c34f5f2624060b010425536ae54b6d75fae62a0f89e82304386a75cdedfac6c"
+    assert pairing_code(a,"676b8bb84ce7267dd520deca4811c8f10a53e636352f06987f42fe425acedd80",b,"0480a93d2e9b094b89e08e01976089ac18193af802c66b631cc8d2dc1bae8c88")=="3C66 FF02 6D83 2962"
+    assert pairing_code(a,"0480a93d2e9b094b89e08e01976089ac18193af802c66b631cc8d2dc1bae8c88",b,"676b8bb84ce7267dd520deca4811c8f10a53e636352f06987f42fe425acedd80")!="3C66 FF02 6D83 2962"
+}
+
+test "names from other devices" {
+    assert safe_label("Laptop Łucji")=="Laptop Łucji"
+    assert safe_label("a\u{202e}b\nc")=="abc" && safe_label("\n \t")=="Peer" && safe_label("")=="Peer"
+    let long=""
+    for i in 0..90 {long.push("ą")}
+    assert safe_label(long).len()==90
+    assert unhex("00ff1a").len()==3 && unhex("0g").len()==0 && unhex("abc").len()==0
+}

@@ -1,0 +1,201 @@
+namespace peerweft
+
+// Keys and certificates through OpenSSL 3. Handles are owned by the caller.
+// PEM functions get a passphrase in every call. Without one OpenSSL would ask
+// on a terminal.
+extern service Pki {
+    fn context(kind:i32,engine:u64) -> u64 = "EVP_PKEY_CTX_new_id"
+    fn prepare(ctx:u64) -> i32 = "EVP_PKEY_keygen_init"
+    fn curve(ctx:u64,nid:i32) -> i32 = "EVP_PKEY_CTX_set_ec_paramgen_curve_nid"
+    fn generate(ctx:u64,@ptr mut key:[u64]) -> i32 = "EVP_PKEY_keygen"
+    fn end(ctx:u64) = "EVP_PKEY_CTX_free"
+    fn drop_key(key:u64) = "EVP_PKEY_free"
+    fn equal(a:u64,b:u64) -> i32 = "EVP_PKEY_eq"
+    fn group(key:u64,@ptr mut name:[u8],size:u64,@ptr mut used:[u64]) -> i32 = "EVP_PKEY_get_group_name"
+    fn fresh() -> u64 = "X509_new"
+    fn drop_cert(cert:u64) = "X509_free"
+    fn version(cert:u64,version:std.ffi.CLong) -> i32 = "X509_set_version"
+    fn serial(cert:u64) -> u64 = "X509_get_serialNumber"
+    fn number(target:u64,value:u64) -> i32 = "ASN1_INTEGER_set_uint64"
+    fn begins(cert:u64) -> u64 = "X509_getm_notBefore"
+    fn ends(cert:u64) -> u64 = "X509_getm_notAfter"
+    fn after(time:u64,seconds:std.ffi.CLong) -> u64 = "X509_gmtime_adj"
+    fn between(@ptr mut days:[i32],@ptr mut seconds:[i32],from:u64,to:u64) -> i32 = "ASN1_TIME_diff"
+    fn bind(cert:u64,key:u64) -> i32 = "X509_set_pubkey"
+    fn subject(cert:u64) -> u64 = "X509_get_subject_name"
+    fn entry(name:u64,field:std.ffi.CStr,kind:i32,@ptr text:[u8],size:i32,at:i32,group:i32) -> i32 = "X509_NAME_add_entry_by_txt"
+    fn issuer(cert:u64,name:u64) -> i32 = "X509_set_issuer_name"
+    fn extension(conf:u64,ctx:u64,nid:i32,value:std.ffi.CStr) -> u64 = "X509V3_EXT_conf_nid"
+    fn extend(cert:u64,extension:u64,at:i32) -> i32 = "X509_add_ext"
+    fn drop_extension(extension:u64) = "X509_EXTENSION_free"
+    fn sign(cert:u64,key:u64,digest:u64) -> i32 = "X509_sign"
+    fn verify(cert:u64,key:u64) -> i32 = "X509_verify"
+    fn public(cert:u64) -> u64 = "X509_get0_pubkey"
+    fn matches(cert:u64,key:u64) -> i32 = "X509_check_private_key"
+    fn memory() -> u64 = "BIO_s_mem"
+    fn bio(kind:u64) -> u64 = "BIO_new"
+    fn view_of(@ptr data:[u8],size:i32) -> u64 = "BIO_new_mem_buf"
+    fn take(bio:u64,@ptr mut data:[u8],size:i32) -> i32 = "BIO_read"
+    fn text(bio:u64,address:u64) -> i32 = "BIO_puts"
+    fn pointer(bio:u64,cmd:i32,arg:std.ffi.CLong) -> u64 = "BIO_ptr_ctrl"
+    fn read_cert(bio:u64,out:u64,callback:u64,pass:std.ffi.CStr) -> u64 = "PEM_read_bio_X509"
+    fn write_cert(bio:u64,cert:u64) -> i32 = "PEM_write_bio_X509"
+    fn read_key(bio:u64,out:u64,callback:u64,pass:std.ffi.CStr) -> u64 = "PEM_read_bio_PrivateKey"
+    fn write_key(bio:u64,key:u64,cipher:u64,@ptr pass:[u8],size:i32,callback:u64,data:u64) -> i32 = "PEM_write_bio_PKCS8PrivateKey"
+    fn cipher() -> u64 = "EVP_aes_256_cbc"
+    fn random(@ptr mut out:[u8],size:i32) -> i32 = "RAND_bytes"
+    fn store(ctx:u64) -> u64 = "SSL_CTX_get_cert_store"
+    fn trust(store:u64,cert:u64) -> i32 = "X509_STORE_add_cert"
+    fn use_cert(ctx:u64,cert:u64) -> i32 = "SSL_CTX_use_certificate"
+    fn use_key(ctx:u64,key:u64) -> i32 = "SSL_CTX_use_PrivateKey"
+}
+
+// "" when the system has no randomness. Callers must stop then.
+fn random_hex(bytes:u64) -> str needs { Pki } {
+    let out=Vec.filled<u8>(bytes,0)
+    if bytes==0 || bytes>64 || Pki.random(mut out,bytes.to_i32())!=1 {return ""}
+    hex_text(out)
+}
+
+// OpenSSL keeps the address of a memory BIO. Blood would otherwise free the
+// buffer after its last visible use.
+fn keep<T>(_value:T) {}
+
+fn text_of(data:[u8]) -> str {
+    std.bytes.Bytes.from_vec(data.to_vec()).to_str() ?? ""
+}
+
+fn drain(bio:u64) -> str needs { Pki } {
+    let out=[0u8;8192]
+    let n=Pki.take(bio,mut out,8192)
+    if n<=0 || n>=8192 {return ""}
+    text_of(out[0..n.to_u64()])
+}
+
+fn cert_pem(cert:u64) -> str needs { Pki, Tls } {
+    let bio=Pki.bio(Pki.memory())
+    if bio==0 {return ""}
+    defer Tls.free(bio)
+    if Pki.write_cert(bio,cert)!=1 {return ""}
+    drain(bio)
+}
+
+// SHA-256 of the DER form, as in wire.py.
+fn cert_id(cert:u64) -> str needs { Tls } {
+    let digest=[0u8;64]
+    let size=[0u32;1]
+    let md=Tls.sha256()
+    if cert==0 || md==0 || Tls.digest(cert,md,mut digest,mut size)!=1 || size[0]!=32 {return ""}
+    hex_text(digest[..32])
+}
+
+// A certificate as Peerweft makes them: P-256 and signed with its own key. TLS
+// trusts a pinned certificate without checking who signed its dates. 0 refuses.
+fn parse_cert(pem:str) -> u64 needs { Pki, Tls } {
+    if pem.len()==0 || pem.len()>4096 {return 0}
+    let bytes=std.bytes.of_str(pem)
+    defer keep(bytes)
+    let bio=Pki.view_of(bytes,pem.len().to_i32())
+    if bio==0 {return 0}
+    defer Tls.free(bio)
+    defer Tls.clear()
+    let cert=Pki.read_cert(bio,0,0,c"")
+    if cert==0 {return 0}
+    // The text must contain exactly one certificate and nothing else.
+    let again=Pki.read_cert(bio,0,0,c"")
+    if again!=0 {Pki.drop_cert(again)}
+    let key=Pki.public(cert)
+    let name=[0u8;32]
+    let used=[0u64;1]
+    let curve=if key!=0 && Pki.group(key,mut name,32,mut used)==1 && used[0]<32 {
+        let text=text_of(name[0..used[0]])
+        text=="prime256v1" || text=="P-256"
+    } else {false}
+    if again!=0 || !curve || Pki.verify(cert,key)!=1 {
+        Pki.drop_cert(cert)
+        return 0
+    }
+    cert
+}
+
+// Seconds from now, negative in the past. A failure looks like an old date.
+fn seconds_until(time:u64) -> i64 needs { Pki } {
+    let days=[0i32;1]
+    let seconds=[0i32;1]
+    if time==0 || Pki.between(mut days,mut seconds,0,time)!=1 {return -315360000}
+    days[0].to_i64()*86400+seconds[0].to_i64()
+}
+
+// Valid now and for at most 400 days, as in node.py.
+fn pairing_dates(cert:u64) -> bool needs { Pki } {
+    let start=seconds_until(Pki.begins(cert))
+    let end=seconds_until(Pki.ends(cert))
+    start<=0 && start> -315360000 && end>0 && end<=34560000
+}
+
+fn same_key(a:u64,b:u64) -> bool needs { Pki } {
+    let x=Pki.public(a)
+    let y=Pki.public(b)
+    x!=0 && y!=0 && Pki.equal(x,y)==1
+}
+
+fn new_key() -> u64 needs { Pki } {
+    // EVP_PKEY_EC and NID_X9_62_prime256v1
+    let ctx=Pki.context(408,0)
+    if ctx==0 {return 0}
+    defer Pki.end(ctx)
+    let key=[0u64;1]
+    if Pki.prepare(ctx)!=1 || Pki.curve(ctx,415)!=1 || Pki.generate(ctx,mut key)!=1 {return 0}
+    key[0]
+}
+
+// One year, like the Python application. The name says nothing about its owner.
+fn new_cert(key:u64) -> u64 needs { Pki, Tls } {
+    let cert=Pki.fresh()
+    if cert==0 {return 0}
+    let digits=random_hex(16)
+    let number=[0u8;8]
+    let extension=Pki.extension(0,0,87,c"critical,CA:FALSE")
+    let subject=Pki.subject(cert)
+    let ok=digits!="" && Pki.random(mut number,8)==1 && extension!=0 &&
+        Pki.version(cert,std.ffi.CLong.from_i64(2))==1 &&
+        Pki.number(Pki.serial(cert),std.bytes.load_u64_le(number,0)|1)==1 &&
+        Pki.after(Pki.begins(cert),std.ffi.CLong.from_i64(-300))!=0 &&
+        Pki.after(Pki.ends(cert),std.ffi.CLong.from_i64(31536000))!=0 &&
+        Pki.bind(cert,key)==1 &&
+        // MBSTRING_ASC
+        Pki.entry(subject,c"CN",0x1001,std.bytes.of_str(digits),32,-1,0)==1 &&
+        Pki.issuer(cert,subject)==1 && Pki.extend(cert,extension,-1)==1 &&
+        Pki.sign(cert,key,Tls.sha256())>0
+    if extension!=0 {Pki.drop_extension(extension)}
+    if !ok {
+        Pki.drop_cert(cert)
+        return 0
+    }
+    cert
+}
+
+fn encrypted_key(key:u64,pass:str) -> str needs { Pki, Tls } {
+    let bio=Pki.bio(Pki.memory())
+    if bio==0 || pass.len()<32 {return ""}
+    defer Tls.free(bio)
+    if Pki.write_key(bio,key,Pki.cipher(),std.bytes.of_str(pass),pass.len().to_i32(),0,0)!=1 {return ""}
+    let text=drain(bio)
+    if text.starts_with(ENCRYPTED_KEY) {text} else {""}
+}
+
+const ENCRYPTED_KEY: str = "-----BEGIN ENCRYPTED PRIVATE KEY-----"
+
+// Only an encrypted key is accepted. There is no fallback to a plain one.
+fn open_key(text:str,pass:str) -> u64 needs { Pki, Tls, std.mem.Arena } {
+    if !text.starts_with(ENCRYPTED_KEY) || pass.len()<32 {return 0}
+    let secret=std.ffi.CStr.from_str(pass) ?? c""
+    defer keep(secret)
+    let bytes=std.bytes.of_str(text)
+    defer keep(bytes)
+    let bio=Pki.view_of(bytes,text.len().to_i32())
+    if bio==0 {return 0}
+    defer Tls.free(bio)
+    defer Tls.clear()
+    Pki.read_key(bio,0,0,secret)
+}
