@@ -245,6 +245,7 @@ fn window(home:str) -> u8 needs { Desk, Job, Wide, Drop, Worker, Platform, std.s
     let slot=""
     let token=""
     let asked=""
+    let checked=0u64
     // A click meant for something else must not answer a new question.
     let ready=0u64
     let refusals=0u64
@@ -395,15 +396,19 @@ fn window(home:str) -> u8 needs { Desk, Job, Wide, Drop, Worker, Platform, std.s
         } else if missing("question-${slot}")? {
             // The other side has left or the time is over.
             slot=""
-        } else if checksum((std.sys.Fs.read_regular_bounded_nofollow("question-${slot}",4096) ?? std.bytes.Bytes.new()).view_of(),65536)!=asked {
-            // The next question has already replaced this one. Show it as new.
-            slot=""
-            token=""
-        } else if token!="" && now<ready {
+        } else if token=="" {
+            // Answered. The next question may already have replaced this one.
+            // Look rarely, an open file cannot be replaced on Windows.
+            if now>=checked {
+                checked=now+250
+                let raw=std.sys.Fs.read_regular_bounded_nofollow("question-${slot}",4096) ?? std.bytes.Bytes.new()
+                if raw.len()>0 && checksum(raw.view_of(),65536)!=asked {slot=""}
+            }
+        } else if now<ready {
             if paused {ready=0}
             clicked(yes)
             clicked(no)
-        } else if token!="" {
+        } else {
             // "No" wins if both are pressed.
             let refused=clicked(no) || paused
             let accepted=clicked(yes)

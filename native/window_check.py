@@ -205,12 +205,12 @@ def main(binary):
                 for name, button in (("pierwszy.txt", NO), ("drugi.txt", YES)):
                     temp = window.home / "next"
                     temp.write_text(json.dumps(dict(device="Biurko", name=name, size=1, id="1")))
-                    temp.replace(question)
+                    until(lambda: _replace(temp, question))
                     until(lambda: name in window.read(ASK))
                     window.click(button)
                     until(decision.exists)
                     decision.unlink()
-                question.unlink()
+                until(lambda: _replace(question, window.home / "old"))
                 until(lambda: not window.read(ASK))
             ok("Questions in quick succession")
             got = window.home / "Odebrane" / path.name
@@ -298,6 +298,14 @@ def main(binary):
             if window.proc.poll() is None:
                 window.proc.kill()
             desk.node.close()
+
+
+def _replace(source, target):
+    try:
+        source.replace(target)
+        return True
+    except PermissionError:
+        return False
 
 
 def _ping(desk, peer):
