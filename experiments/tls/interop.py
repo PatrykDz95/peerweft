@@ -474,46 +474,32 @@ def native_receiver_stop(binary, mode):
                 proc.wait()
 
 
+def diag(binary):
+    for size in (1000, 262144, 300000, 563456, 1 << 20, 2 << 20):
+        for where in ("rel", "abs", "abs-ascii", "abs-unicode", "long", "slash"):
+            with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
+                local, peer, client, _ = pair_folders(tmp)
+                f = {"rel": local / "a.bin", "abs": local / "a.bin", "slash": local / "a.bin",
+                     "long": local / "a.bin", "abs-ascii": Path(tmp) / "x y/a b.bin",
+                     "abs-unicode": Path(tmp) / "wysyłka & kopie/duży plik.bin"}[where]
+                f.parent.mkdir(exist_ok=True)
+                f.write_bytes(os.urandom(size))
+                text = {"rel": "a.bin", "slash": f.as_posix(), "long": os.path.realpath(f)}.get(where, str(f))
+                (local / "source").write_text(text, encoding="utf-8")
+                listener.bind(("127.0.0.1", 0)); listener.listen(1); listener.settimeout(5)
+                proc = subprocess.Popen([binary, str(listener.getsockname()[1]), "--send"], cwd=local)
+                got = "?"
+                with listener.accept()[0] as raw:
+                    raw.settimeout(5)
+                    ctx = wire.context(peer, True, client); ctx.num_tickets = 0
+                    with ctx.wrap_socket(raw, server_side=True) as conn:
+                        try:
+                            got = wire.recv(conn, 1)["size"]
+                        except Exception as e:
+                            got = repr(e)
+                print("DIAG", size, where, got, proc.wait(20), flush=True)
+
+
 if __name__ == "__main__":
-    from profile_cases import exercise_profiles
-    exercise_profiles(Path(sys.argv[1]).resolve())
-    for mode, expected in (("trusted", (0,)), ("wrong-pin", (7,)), ("untrusted", (6,)),
-                           ("revoked", (6, 8)), ("truncated", (8,)), ("bad-status", (8,)),
-                           ("wrong-reply", (8,)), ("file-empty", (0,)),
-                           ("file-full", (0,)), ("file-resume", (0,)),
-                           ("file-invalid", (8,)), ("file-deny", (8,)), ("file-nack", (8,))):
-        exercise(Path(sys.argv[1]).resolve(), mode, expected)
-    if sys.platform == "win32":
-        for action in ("send", "pause", "close"):
-            exercise(Path(sys.argv[1]).resolve(), "file-ui-" + action, (0,))
-    desktop(Path(sys.argv[1]).resolve())
-    for mode in ("empty", "full", "corrupt", "interrupt", "collision", "both"):
-        native_inbox(Path(sys.argv[1]).resolve(), mode)
-    for mode in ("accept", "decline", "expire", "pause", "untrust", "other", "prepared", "revoke"):
-        native_consent(Path(sys.argv[1]).resolve(), mode)
-    if sys.platform == "win32":
-        for action, mode in (("yes", "accept"), ("no", "decline"), ("close", "decline"),
-                             ("pause", "decline")):
-            native_consent(Path(sys.argv[1]).resolve(), mode, "--ask-" + action)
-    for mode in ("full", "cancel-waiting", "pause-waiting", "cancel-sending", "shrink", "stalled",
-                 "folder", "missing", *(() if sys.platform == "win32" else ("link",))):
-        native_sender(Path(sys.argv[1]).resolve(), mode)
-    if sys.platform == "win32":
-        native_sender(Path(sys.argv[1]).resolve(), "full", "--ui-drop")
-    for mode in ("listening", "cancel", "pause"):
-        native_receiver_stop(Path(sys.argv[1]).resolve(), mode)
-    native_stream(Path(sys.argv[1]).resolve(), 60)
-    if os.getenv("PW_NO_LINKS"):
-        # A folder on a file system without hard links, prepared by the caller.
-        place = Path(os.environ["PW_NO_LINKS"])
-        (place / "a").touch()
-        try:
-            os.link(place / "a", place / "b")
-            raise SystemExit("This file system has hard links")
-        except OSError:
-            pass
-        tempfile.tempdir = str(place)
-        for mode in ("full", "collision", "corrupt", "interrupt"):
-            native_inbox(Path(sys.argv[1]).resolve(), mode)
-        native_stream(Path(sys.argv[1]).resolve(), 8)
-        print("Without hard links OK")
+    diag(Path(sys.argv[1]).resolve())
+    raise SystemExit(1)
