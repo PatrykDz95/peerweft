@@ -47,6 +47,7 @@ SCANNING = (
 )
 COMPARE = "Czy telefon pokazuje te same cztery grupy? Jeśli nie, ktoś inny użył kodu."
 FAILURES = {
+    "revoked": "Zapis telefonu wygasł, zmienił się lub jest niedostępny. Rozłączono.",
     "permission": "Telefon próbował wykonać niedozwoloną operację. Rozłączono.",
     "pin": "Zaproszenie i certyfikat nie pasują. Sprawdź wybrany telefon oraz tryb połączenia.",
     "save": "Nie zapisano telefonu. Sprawdź nazwę i miejsce na liście (maks. 16).",

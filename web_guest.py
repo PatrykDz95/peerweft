@@ -503,6 +503,7 @@ class GuestLink:
                 base64.urlsafe_b64encode(bytes.fromhex(digest.replace(":", ""))).rstrip(b"=").decode(),
                 self.secret)))
             work = asyncio.ensure_future(connect())
+            next_check = 0.0
             while self.active() and not ended.is_set():
                 phase = self.phase()
                 now = time.monotonic()
@@ -521,6 +522,15 @@ class GuestLink:
                     self.failure = "silent"
                     break
                 if phase == "live":
+                    if self.phone_pin and now >= next_check:
+                        next_check = now + 1
+                        try:
+                            current = self.phones.grants(self.phone_pin)
+                        except sqlite3.Error:
+                            current = 0
+                        if not current or current != self.grants:
+                            self.failure = "revoked"
+                            break
                     silence = 0 if full else now - listener.seen
                     if silence > SILENCE or now - self.used > IDLE:
                         self.failure = "silent" if silence > SILENCE else "idle"

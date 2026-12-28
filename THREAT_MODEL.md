@@ -246,3 +246,10 @@ Check every file packet direction and every local send command in the worker.
 A denied incoming operation ends the session before file creation or display.
 This does not confer directory access, background synchronization or automatic
 file acceptance. Ordinary one-time guest sessions remain separately approved.
+
+The live worker rechecks stored grants approximately once a second.
+Missing, expired, changed or unreadable records close the session. This
+is a polling interval, not a hard deadline. In-flight data may arrive
+before shutdown. The desktop revoke control also signals stop directly.
+Diagnostics keep only fixed local labels and minute in a bounded memory
+queue, never network-provided error text or identifying fields.

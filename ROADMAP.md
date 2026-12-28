@@ -300,3 +300,12 @@ Test unknown input, bounds, duplicate cleanup and deletion.
 Completed local diagnostics. Offscreen GUI passed, including clearing and
 unknown outcome redaction. Previous full Python suite: 277 run, 2 skipped.
 Next: terminate live remembered sessions on pin expiry or changed grants.
+
+In web_guest.py poll the approved grant set once per second while live.
+Exercise removal and permission changes in test_web_guest.py, then rebuild
+the matched Windows and browser trials.
+
+Live checks implemented. blood check, blood test --engine vm (36) and
+python -m unittest test_web_guest (35) passed. The first run exposed
+a test sharing a deleted pin between scenarios. Restored the fixture
+before the second scenario. Next build and verify both trial ZIPs.

@@ -235,8 +235,10 @@ class OneScan(unittest.IsolatedAsyncioTestCase):
             else:
                 await self.event("connected")
                 self.assertEqual(await returning.text(), "ready:1")
+                store.forget(pin)
+                await self.ended("revoked")
                 await returning.close()
-                await self.ended()
+                store.remember(pin, "My phone", 1)
 
     async def test_chat_only_denies_file_frames_and_local_sends(self):
         store = web_guest.Phones(self.node, "https://phone.example/")
@@ -255,6 +257,18 @@ class OneScan(unittest.IsolatedAsyncioTestCase):
         await self.ended("permission")
         self.assertTrue(self.events.empty())
         self.assertFalse((self.node.inbox / "secret.txt").exists())
+
+    async def test_changed_grant_disconnects_live_phone(self):
+        store = web_guest.Phones(self.node, "https://phone.example/")
+        self.link.phones = store
+        phone = self.phone()
+        await phone.connect(first=(phone.code.secret + ".new").encode())
+        await self.event("compare")
+        self.link.outbox.put(("approve", ("Phone", web_guest.CHAT)))
+        await self.event("connected")
+        self.assertEqual(await phone.text(), "ready:1")
+        store.change(self.link.phone_pin, web_guest.DOWNLOAD)
+        await self.ended("revoked")
 
     async def test_upload_only_denies_chat(self):
         self.link.phones = web_guest.Phones(self.node, "https://phone.example/")
