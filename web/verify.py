@@ -1,4 +1,4 @@
-"""Offline check of a seven-file download and per-file HTTP header captures."""
+"""Offline check of a nine-file download and per-file HTTP header captures."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -10,6 +10,7 @@ else:
 
 TYPES = {".html": {"text/html"}, ".css": {"text/css"},
          ".js": {"text/javascript", "application/javascript"},
+         ".webmanifest": {"application/manifest+json"}, ".svg": {"image/svg+xml"},
          ".wasm": {"application/wasm"}}
 
 
@@ -55,4 +56,4 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     check(parser.parse_args().directory)
-    print("All seven static assets and policy headers match this checkout.")
+    print("All nine static assets and policy headers match this checkout.")

@@ -168,3 +168,20 @@ The first full run had a queue restart failure under concurrent loads. Eight
 isolated retries passed. Rerun the whole suite in isolation before handoff.
 Next: inspect Windows, browser and security CI. Keep physical cellular and
 restricted NAT claims open until verified with a dedicated HTTPS origin.
+
+### Hosting preparation and phone recovery · base d484fae
+
+After full ICE, prepare install metadata and a same-origin icon, update both
+asset lists and the offline header verifier, add a fresh-code recovery button
+on HTTPS and clarify network interruptions. Assert that the launch URL is the
+bare root, the manifest contains no user data, and no service worker, storage
+or automatic replay is introduced. Persistent login and ICE restart across
+new addresses require an authenticated rendezvous and remain separate.
+
+The isolated suite passed (261 run, one skipped) after the earlier queue
+failure. Added same-origin manifest and icon, explicit HTTPS restart without
+invitation reuse, offline and online messaging and matching host checks.
+18 targeted build, page, Windows inventory and repository checks passed.
+Node 21/21 and Blood 36 cached passes. Next: verify current browser and
+Windows CI, then verify the dedicated host and test on iOS before enabling
+remote access for personal data. Do not silently add an external service.

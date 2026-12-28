@@ -241,7 +241,7 @@ async def manual_code(browser, computer):
     async def assets(route):
         name = route.request.url.split("/")[-1] or "index.html"
         assert name in ("app.js", "engine.js", "guest.js", "files.js", "style.css",
-                        "peerweft.wasm", "index.html")
+                        "peerweft.wasm", "index.html", "peerweft.svg", "peerweft.webmanifest")
         await route.fulfill(path=(ROOT if name.endswith(".wasm") else ROOT / "web") / name)
 
     await page.route("https://phone.invalid/**", assets)
@@ -282,6 +282,11 @@ async def manual_code(browser, computer):
     await page.click("#resume")
     assert await page.evaluate("window.twoWay")
     assert not await page.input_value("#response")
+    await page.click("#stop")
+    await page.click("#restart")
+    await page.wait_for_selector("#invite", timeout=5000)
+    assert page.url == "https://phone.invalid/" and not await page.input_value("#invite")
+    assert await page.evaluate("window.calls === 0")
     await page.close()
     page = await browser.new_page()
     await page.route("https://phone.invalid/**", assets)

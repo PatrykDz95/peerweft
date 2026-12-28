@@ -63,8 +63,20 @@ function end(reason) {
     if (!row.querySelector("a[href]")) row.remove();
   }
   el("hint").textContent = "Zapisz odebrane pliki, zanim zamkniesz tę kartę.";
+  // Never discard a received download or reuse an invitation during recovery.
+  el("restart").hidden = !!saved || location.protocol !== "https:";
   show(reason);
 }
+el("restart").onclick = () => {
+  if (phase === "ended" && !el("restart").hidden) location.replace("/");
+};
+addEventListener("offline", () => {
+  if (phase === "live") show("Brak sieci. Czekam na powrót połączenia…");
+});
+addEventListener("online", () => {
+  if (phase === "live") show(pc.connectionState === "connected" ?
+    "Połączono bezpośrednio" : "Sprawdzam połączenie. Po zmianie sieci może być potrzebny nowy kod.");
+});
 el("stop").onclick = () => end("Sesja zakończona.");
 // A second code opened in the same tab would otherwise change only the address.
 addEventListener("hashchange", () => { if (location.hash) location.reload(); });
@@ -229,7 +241,7 @@ el("connect").onclick = async () => {
       screen("check");
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "failed") end(phase === "live" ? "Utracono połączenie." : nowhere);
+      if (pc.connectionState === "failed") end(phase === "live" ? "Utracono połączenie. Po zmianie sieci użyj nowego kodu." : nowhere);
       else if (phase === "live") {
         show(pc.connectionState === "connected" ? "Połączono bezpośrednio" : "Wznawiam połączenie…");
       }

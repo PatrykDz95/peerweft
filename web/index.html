@@ -3,7 +3,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#111f2e">
+<link rel="manifest" href="peerweft.webmanifest">
+<link rel="icon" href="peerweft.svg" type="image/svg+xml">
 <title>Peerweft · Połącz telefon</title>
 <link rel="stylesheet" href="style.css">
 <main>
@@ -41,6 +44,7 @@
 <p id="hint">Zostaw tę kartę otwartą i nie wygaszaj ekranu. Odebrane pliki zapisz przed zakończeniem sesji.</p>
 </div>
 <button id="stop" class="quiet" hidden>Zakończ sesję</button>
+<button id="restart" class="quiet" hidden>Użyj nowego kodu</button>
 </section>
 <footer>Sesja gościnna · Bez zapisywania historii</footer>
 </main>

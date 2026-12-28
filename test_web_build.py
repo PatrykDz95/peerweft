@@ -10,7 +10,7 @@ class StaticAssets(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             target = Path(d) / "web"
             hashes = build(target)
-            self.assertEqual(len(hashes), 8)
+            self.assertEqual(len(hashes), 10)
             self.assertEqual(list(verify(target)), hashes)
             with self.assertRaises(FileExistsError):
                 build(target)
@@ -43,6 +43,17 @@ class StaticAssets(unittest.TestCase):
                 elif isinstance(node, ast.ImportFrom):
                     unread.append(node.module or "")
         self.assertEqual(needed, {f for f in stage_desktop.FILES if f.endswith(".py")})
+
+    def test_fresh_launch_and_local_icon(self):
+        import json
+        root = Path(__file__).parent / "web"
+        manifest = json.loads((root / "peerweft.webmanifest").read_text())
+        for key in ("id", "start_url", "scope"):
+            self.assertEqual(manifest[key], "/")
+        self.assertEqual(manifest["display"], "standalone")
+        self.assertEqual([icon["src"] for icon in manifest["icons"]], ["/peerweft.svg"])
+        self.assertIn("manifest-src 'self'", (root / "_headers").read_text())
+        self.assertIn("worker-src 'none'", (root / "_headers").read_text())
 
     def test_policy(self):
         with tempfile.TemporaryDirectory() as d:

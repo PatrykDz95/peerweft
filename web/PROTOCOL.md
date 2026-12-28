@@ -51,7 +51,7 @@ It cannot reveal a changed page, see below.
 
 ## Where the page comes from
 
-**From the computer, the default.** [guest_page.py](../guest_page.py) serves seven
+**From the computer, the default.** [guest_page.py](../guest_page.py) serves nine
 fixed files over plain HTTP on the chosen address and a random port, only while a
 code waits for a phone. The desktop first explains the risk and asks. Someone who
 can change traffic in the same network can replace the page, read the secret and
@@ -157,3 +157,13 @@ service, trickle signaling, automatic downgrade or relay is configured.
 Each attempt uses a single candidate per side. Endpoint-dependent mappings,
 NAT64, IPv6-only networks, UDP filters or expired mappings may still prevent
 a connection. Keep both windows open. There is no unattended reconnection.
+
+## Recovering after an interruption
+
+A short interruption can recover within the existing WebRTC session.
+Network status events do not prove reachability. If the connection ends,
+save pending downloads first. Open the dedicated HTTPS root and obtain a
+new invitation. The recovery button goes to that root when no downloads
+remain. A home screen shortcut also opens the root without an invitation.
+An IP change may need new candidates. This build cannot exchange them in
+the background.
