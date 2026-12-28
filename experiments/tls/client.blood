@@ -1,139 +1,32 @@
 namespace peerweft
 
-// Linux and Windows x64. OpenSSL owns the borrowed peer certificate until SSL_free.
-// The fixture directory contains exactly one trusted peer, no public roots.
-extern service Tls {
-    fn method() -> u64 = "TLS_client_method"
-    fn server() -> u64 = "TLS_server_method"
-    fn listener(address:std.ffi.CStr) -> u64 = "BIO_new_accept"
-    fn accept(bio:u64,cmd:i32,arg:std.ffi.CLong,data:u64) -> std.ffi.CLong = "BIO_ctrl"
-    fn pop(bio:u64) -> u64 = "BIO_pop"
-    fn free(bio:u64) = "BIO_free_all"
-    fn accept_tls(ssl:u64) -> i32 = "SSL_accept"
-    fn context(method:u64) -> u64 = "SSL_CTX_new"
-    fn configure(ctx:u64, cmd:i32, value:std.ffi.CLong, data:u64) -> std.ffi.CLong = "SSL_CTX_ctrl"
-    fn verify(ctx:u64, mode:i32, callback:u64) = "SSL_CTX_set_verify"
-    fn trust(ctx:u64, path:std.ffi.CStr, dir:u64) -> i32 = "SSL_CTX_load_verify_locations"
-    fn certificate(ctx:u64, path:std.ffi.CStr, kind:i32) -> i32 = "SSL_CTX_use_certificate_file"
-    fn key(ctx:u64, path:std.ffi.CStr, kind:i32) -> i32 = "SSL_CTX_use_PrivateKey_file"
-    fn check(ctx:u64) -> i32 = "SSL_CTX_check_private_key"
-    fn open(ctx:u64) -> u64 = "SSL_new"
-    fn socket_bio(address:std.ffi.CStr) -> u64 = "BIO_new_connect"
-    fn attach(ssl:u64, rx:u64, tx:u64) = "SSL_set_bio"
-    fn handshake(ssl:u64) -> i32 = "SSL_connect"
-    fn result(ssl:u64) -> std.ffi.CLong = "SSL_get_verify_result"
-    fn peer(ssl:u64) -> u64 = "SSL_get0_peer_certificate"
-    fn own(ctx:u64) -> u64 = "SSL_CTX_get0_certificate"
-    fn sha256() -> u64 = "EVP_sha256"
-    fn digest(cert:u64, algorithm:u64, @ptr mut out:[u8], @ptr mut length:[u32]) -> i32 = "X509_digest"
-    fn write(ssl:u64, @ptr src:[u8], count:i32) -> i32 = "SSL_write"
-    fn read(ssl:u64, @ptr mut dst:[u8], count:i32) -> i32 = "SSL_read"
-    fn shutdown(ssl:u64) -> i32 = "SSL_shutdown"
-    fn close(ssl:u64) = "SSL_free"
-    fn release(ctx:u64) = "SSL_CTX_free"
-    fn bio(ssl:u64) -> u64 = "SSL_get_rbio"
-    fn error(ssl:u64,result:i32) -> i32 = "SSL_get_error"
-    fn clear() = "ERR_clear_error"
-    fn retry(bio:u64,flags:i32) -> i32 = "BIO_test_flags"
-    fn wait(bio:u64,until:i64,nap:u32) -> i32 = "BIO_wait"
-}
+// Test only. A loopback client and receiver for disposable identities. The
+// fixture directory contains exactly one trusted peer, no public roots.
 
-// Time for a whole message, as in wire.py. A person may take longer to answer.
-const MESSAGE_MS: u64 = 10000
-const ANSWER_MS: u64 = 100000
+fn progress(_name:str,_done:u64,_size:u64) {}
 
-fn clock_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now()/1000000 }
-
-// Sockets never block. The worker looks for a stop signal at least every second.
-fn pause_for(bio:u64) needs { Tls, std.sys.Clock } {
-    let second=std.sys.Clock.wall().ns/1000000000
-    Tls.wait(bio,second+1,20)
-    Tls.clear()
-}
-
-// Repeat a TLS call that waits for the socket, unless the time or the work is over.
-fn again(ssl:u64,result:i32,until:u64) -> bool needs { Tls, std.sys.Fs, std.sys.Clock } {
-    let reason=Tls.error(ssl,result)
-    // WANT_READ, WANT_WRITE, WANT_CONNECT, WANT_ACCEPT
-    if reason!=2 && reason!=3 && reason!=7 && reason!=8 {return false}
-    if stopped() || clock_ms()>=until {return false}
-    pause_for(Tls.bio(ssl))
-    !stopped()
-}
-
-fn tls_read(ssl:u64, mut dst:[u8], limit_ms:u64) -> bool needs { Tls, std.sys.Fs, std.sys.Clock } {
-    let until=clock_ms()+limit_ms
-    let pos=0u64
-    let end=dst.len()
-    while pos<end {
-        Tls.clear()
-        let n=Tls.read(ssl,mut dst[pos..end],(end-pos).to_i32())
-        if n>0 {pos+=n.to_u64()}
-        else if !again(ssl,n,until) {return false}
-    }
-    true
-}
-
-fn tls_write(ssl:u64,data:[u8]) -> bool needs { Tls, std.sys.Fs, std.sys.Clock } {
-    if data.len()==0 {return true}
-    let until=clock_ms()+MESSAGE_MS
-    while true {
-        Tls.clear()
-        // Without partial writes the call returns the whole length or nothing.
-        let n=Tls.write(ssl,data,data.len().to_i32())
-        if n>0 {return n.to_u64()==data.len()}
-        if !again(ssl,n,until) {return false}
-    }
-    false
-}
-
-fn send_packet(ssl:u64,kind:u8,payload:[u8]) -> bool needs { Tls, std.sys.Fs, std.sys.Clock } {
-    let h=[0u8;8]
-    if frame(kind,payload.len(),mut h)==0 {return false}
-    tls_write(ssl,h) && tls_write(ssl,payload)
-}
-
-fn reply(ssl:u64,op:[u8],mut normalized:[u8]) -> u64 needs { Tls, std.sys.Fs, std.sys.Clock } {
+// A limit of 64 MiB. Without a question only one preapproved name is accepted.
+fn receive_file(ssl:u64,question_ms:u64,pin:[u8]) -> bool needs { Tls, std.mem.Arena, MoveFile, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let header=[0u8;8]
-    if !tls_read(ssl,mut header,ANSWER_MS) || allowed(4,header[3])==0 {return 0}
+    if !tls_read(ssl,mut header,MESSAGE_MS) || header[3]!=3 {return false}
     let n=size_of_frame(header)
-    if n==0 || n>65536 {return 0}
+    if n==0 || n>4096 {return false}
     let body=Vec.filled<u8>(n,0)
-    if !tls_read(ssl,mut body,MESSAGE_MS) {return 0}
-    let used=packet(6,body,mut normalized)
-    if used==0 || matches_reply(op,normalized[0..used])==0 {return 0}
-    if (response_type(normalized[0..used]) ?? 0)==1 {return 0}
-    used
-}
-
-fn ping_peer(ssl:u64) -> bool needs { Tls, std.sys.Fs, std.sys.Clock } {
-    let normalized=[0u8;65536]
-    send_packet(ssl,2,b"{\"op\":\"ping\"}") && reply(ssl,"ping",mut normalized)>0
-}
-
-// Send one file in pieces of at most 256 KiB. Any stop leaves the rest unsent.
-fn send_source(ssl:u64,path:str) -> bool needs { Tls, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
-    let fd=std.sys.Fs.open(path,std.sys.OpenHow.ReadNonBlockNoFollow)?
-    defer {std.sys.Fs.close(move fd) ?? ()}
-    let offer=source_offer(fd,path)?
-    if offer.op!="file" || !send_packet(ssl,3,std.json.encode(offer)) {return false}
-    let normalized=[0u8;65536]
-    let used=reply(ssl,"file",mut normalized)
-    if used==0 {return false}
-    let offset=std.json.decode_bytes<Offset>(normalized[0..used]) ?? Offset {offset:std.u64.MAX}
-    let pos=offset.offset
-    let record=[0u8;17]
-    let next=step(mut record,1,offer.size,pos,1)
-    while next>0 && next<=262144 {
-        if stopped() {return false}
-        // A file that shrinks meanwhile fails here. The digest covers the rest.
-        let part=std.sys.Fs.read_exact_at(fd,pos,next)?
-        if part.len()!=next || !send_packet(ssl,4,part) {return false}
-        pos+=next
-        next=step(mut record,2,next,0,1)
+    if !tls_read(ssl,mut body,MESSAGE_MS) {return false}
+    let offer=read_offer(body)
+    if offer.op!="file" || question_ms==0 && offer.name!="fixture.bin" || admit(offer.size,0,67108864,1,1)==0 {return false}
+    // Nothing is opened, created or promised before the answer.
+    if question_ms!=0 && !(ask(offer,pin,question_ms) ?? false) {
+        send_packet(ssl,6,b"{\"error\":\"Odmowa\"}")
+        return false
     }
-    if next!=262145 || reply(ssl,"receipt",mut normalized)==0 {return false}
-    step(mut record,3,1,0,1)==262146
+    store_offer(ssl,offer,pin,"inbox","")?!=""
+}
+
+// Test harness synchronization in the disposable receiver directory.
+fn signal_listening() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("ready","listening")?
+    true
 }
 
 fn connect_peer(address:std.ffi.CStr, pin:[u8], source:str, receive:bool, question_ms:u64) -> u8 needs { Tls, std.mem.Arena, MoveFile, std.sys.Fs, std.sys.Clock } {

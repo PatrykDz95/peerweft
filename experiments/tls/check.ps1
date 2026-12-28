@@ -5,7 +5,7 @@ $work = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath())
 $bin = Join-Path $env:pythonLocation DLLs
 Push-Location $work
 try {
-    Copy-Item "$PSScriptRoot/client.blood","$PSScriptRoot/sink.blood","$PSScriptRoot/consent.blood","$PSScriptRoot/source.blood" .
+    Copy-Item "$PSScriptRoot/client.blood","$PSScriptRoot/tls.blood","$PSScriptRoot/sink.blood","$PSScriptRoot/consent.blood","$PSScriptRoot/source.blood" .
     Copy-Item "$PSScriptRoot/profile.blood","$root/experiments/windows/storage.blood" .
     Copy-Item "$PSScriptRoot/combined.blood.in" entry.blood
     Copy-Item "$PSScriptRoot/publish.windows.blood.in" publish.blood
@@ -22,7 +22,7 @@ try {
     }
     # Generate import libraries from only the functions bound by the client.
     New-Item -ItemType Directory imports | Out-Null
-    $symbols = Select-String -Path client.blood -Pattern '= "([A-Za-z0-9_]+)"$' |
+    $symbols = Select-String -Path tls.blood -Pattern '= "([A-Za-z0-9_]+)"$' |
         ForEach-Object { $_.Matches[0].Groups[1].Value }
     foreach ($lib in 'libssl','libcrypto') {
         $dll = "$lib-3.dll"
