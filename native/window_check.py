@@ -36,7 +36,7 @@ INFO, STATUS, FILE, ASK, CODE, WORK = 101, 102, 104, 105, 106, 107
 def ask(hwnd, message, w=0, buffer=None):
     result = C.c_size_t()
     if not user.SendMessageTimeoutW(hwnd, message, w, buffer, 2, 8000, C.byref(result)):
-        raise OSError("The window does not answer")
+        raise OSError(f"The window {hwnd} does not answer: {C.get_last_error()}")
     return result.value
 
 
@@ -79,7 +79,11 @@ class Window:
         return next((h for h in windows(self.proc.pid) if kind(h) == cls), None)
 
     def item(self, number):
-        return user.GetDlgItem(self.hwnd, number)
+        return until(lambda: user.GetDlgItem(self.hwnd, number) or self.alive())
+
+    def alive(self):
+        if self.proc.poll() is not None:
+            raise AssertionError(f"Ended with {self.proc.returncode}")
 
     def read(self, number):
         return text(self.item(number))

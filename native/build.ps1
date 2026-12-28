@@ -24,8 +24,9 @@ try {
     foreach ($dll in 'libssl-3.dll','libcrypto-3.dll') { Copy-Item "$env:pythonLocation/DLLs/$dll" $out -Force }
     Copy-Item "$env:pythonLocation/vcruntime140.dll" $out -Force
     Copy-Item "$PSScriptRoot/CZYTAJ.txt","$PSScriptRoot/THIRD-PARTY.txt","$root/LICENSE" $out -Force
-    dumpbin.exe /nologo /dependents "$out/PeerweftBlood.exe" | Select-String '\.dll'
-    dumpbin.exe /nologo /headers "$out/PeerweftBlood.exe" | Select-String 'subsystem|Dynamic base|NX compatible|High Entropy'
+    dumpbin.exe /nologo /dependents "$out/PeerweftBlood.exe" | Select-String '\.dll' | ForEach-Object { $_.Line.Trim() }
+    dumpbin.exe /nologo /headers "$out/PeerweftBlood.exe" |
+        Select-String 'subsystem|Dynamic base|NX compatible|High Entropy' | ForEach-Object { $_.Line.Trim() }
     $env:PW_WASM = '1'
     $env:PW_LOOP = '1'
     python "$PSScriptRoot/check.py" "$out/PeerweftBlood.exe"
