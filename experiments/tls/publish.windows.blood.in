@@ -1,16 +1,25 @@
 namespace peerweft
 
 // Without MOVEFILE_REPLACE_EXISTING an existing file makes the move fail.
+// The file functions of the standard library do not open NTFS streams.
 extern service MoveFile {
     fn rename(@ptr from:[u16],@ptr to:[u16],flags:u32) -> i32 = "MoveFileExW"
+    fn open(@ptr path:[u16],access:u32,share:u32,security:u64,how:u32,flags:u32,template:u64) -> u64 = "CreateFileW"
+    fn write(file:u64,@ptr data:[u8],size:u32,@ptr mut done:[u32],overlapped:u64) -> i32 = "WriteFile"
+    fn close(file:u64) -> i32 = "CloseHandle"
 }
 
 // Zone 3 is the internet zone. FAT cannot store it, the file still arrives.
-fn mark_origin(part:str) needs { std.sys.Fs } {
+fn mark_origin(part:str) needs { MoveFile } {
+    // GENERIC_WRITE, CREATE_ALWAYS
+    let file=MoveFile.open(wide("${part}:Zone.Identifier"),0x40000000,0,0,2,0x80,0)
+    if file==0xffffffffffffffff {return}
     let line="[ZoneTransfer]\r\nZoneId=3\r\n"
     let text=Vec.new<u8>()
     for i in 0..line.len() {text.push(line.byte(i))}
-    std.sys.Fs.write("${part}:Zone.Identifier",text) ?? ()
+    let done=[0u32;1]
+    let _ = MoveFile.write(file,text,text.len().to_u32(),mut done,0)
+    let _ = MoveFile.close(file)
 }
 
 fn publish(part:str,target:str) -> bool needs { MoveFile, std.mem.Arena } {

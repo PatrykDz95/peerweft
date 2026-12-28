@@ -9,5 +9,5 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError } {
             if !(probe_storage() ?? false) {return 7}
         }
     }
-    provide { Win, Wide, Worker, std.sys.SystemFs } { window(smoke,0,0)? }
+    provide { Win, Wide, Drop, Worker, std.sys.SystemFs } { window(smoke,0,0)? }
 }

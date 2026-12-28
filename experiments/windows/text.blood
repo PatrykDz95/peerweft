@@ -22,6 +22,11 @@ fn wide(text:str) -> Vec<u16> {
     out
 }
 
+// "" if the text is not valid UTF-16. Windows allows such file names.
+fn narrow(text:[u16]) -> str {
+    std.sys.utf16_slice_to_utf8(text) ?? ""
+}
+
 fn shows(hwnd:u64,text:[u16]) -> bool needs { Wide } {
     let seen=Vec.filled<u16>(2048,0)
     let n=Wide.read(hwnd,mut seen,2048)
@@ -35,5 +40,7 @@ fn shows(hwnd:u64,text:[u16]) -> bool needs { Wide } {
 test "text for Windows is UTF-16" {
     let text=wide("ął👋")
     assert text.len()==5
+    assert narrow(text[0..4])=="ął👋" && narrow(wide("C:\\日本.txt")[0..9])=="C:\\日本.txt"
+    assert narrow([97u16,55357])=="" && narrow([56395u16])=="" && narrow([55357u16,97])==""
     assert text[0]==261 && text[1]==322 && text[2]==55357 && text[3]==56395 && text[4]==0
 }

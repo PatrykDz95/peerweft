@@ -1,0 +1,44 @@
+namespace peerweft
+
+// A person chooses a file by dropping it on the window. WM_DROPFILES is posted,
+// so the message loop sees it without a window procedure of its own.
+extern service Drop {
+    fn accept(hwnd:u64,on:i32) = "DragAcceptFiles"
+    fn file(drop:u64,index:u32,@ptr mut path:[u16],cap:u32) -> u32 = "DragQueryFileW"
+    fn finish(drop:u64) = "DragFinish"
+    // Only for the test, which posts the same message to its own window.
+    fn alloc(flags:u32,size:u64) -> u64 = "GlobalAlloc"
+    fn lock(memory:u64) -> u64 = "GlobalLock"
+    fn unlock(memory:u64) -> i32 = "GlobalUnlock"
+    fn copy(dst:u64,@ptr src:[u8],size:u64) = "RtlMoveMemory"
+    fn post(hwnd:u64,msg:u32,w:u64,l:u64) -> i32 = "PostMessageA"
+}
+
+// Exactly one file, as UTF-8. Anything else gives "".
+fn dropped_path(drop:u64) -> str needs { Drop } {
+    let path=Vec.filled<u16>(32768,0)
+    let count=Drop.file(drop,0xffffffff,mut path,0)
+    let n=if count==1 {Drop.file(drop,0,mut path,32768).to_u64()} else {0u64}
+    Drop.finish(drop)
+    if n==0 || n>=32768 {return ""}
+    narrow(path[0..n])
+}
+
+fn drop_for_test(hwnd:u64,path:str) -> bool needs { Drop } {
+    // DROPFILES: 20 bytes, offset of the list first, fWide last. Two zeros end it.
+    let data=Vec.filled<u8>(20,0)
+    data[0]=20
+    data[16]=1
+    for unit in wide(path) {
+        data.push((unit&255).to_u8())
+        data.push((unit>>8).to_u8())
+    }
+    data.push(0u8)
+    data.push(0u8)
+    let memory=Drop.alloc(0x42,data.len())
+    let place=if memory==0 {0u64} else {Drop.lock(memory)}
+    if place==0 {return false}
+    Drop.copy(place,data,data.len())
+    Drop.unlock(memory)
+    Drop.post(hwnd,0x233,memory,0)!=0
+}

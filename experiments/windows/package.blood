@@ -3,7 +3,7 @@ Package {
     version: "0.1.0"
     entry: "peerweft.main"
     ffi: Ffi {
-        symbols: ["pw_*","CreateWindowExA","DestroyWindow","GetTickCount64","PeekMessageA","TranslateMessage","DispatchMessageA","IsWindow","SendMessageA","EnableWindow","SetWindowTextA","CreateWindowExW","SetWindowTextW","GetWindowTextW","Sleep","GetModuleFileNameW","CreateProcessW","WaitForSingleObject","GetExitCodeProcess","TerminateProcess","CloseHandle"]
-        windows: Link { libs: ["user32","kernel32"] }
+        symbols: ["pw_*","CreateWindowExA","DestroyWindow","GetTickCount64","PeekMessageA","TranslateMessage","DispatchMessageA","IsWindow","SendMessageA","EnableWindow","SetWindowTextA","CreateWindowExW","SetWindowTextW","GetWindowTextW","DragAcceptFiles","DragQueryFileW","DragFinish","GlobalAlloc","GlobalLock","GlobalUnlock","RtlMoveMemory","PostMessageA","Sleep","GetModuleFileNameW","CreateProcessW","WaitForSingleObject","GetExitCodeProcess","TerminateProcess","CloseHandle"]
+        windows: Link { libs: ["user32","kernel32","shell32"] }
     }
 }
