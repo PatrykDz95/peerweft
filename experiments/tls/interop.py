@@ -376,6 +376,9 @@ def native_sender(binary, mode, verb="--send"):
                             got = b"".join(wire.recv(conn, 2) for _ in range(0, len(data), 262144))
                             assert got == data
                             wire.send(conn, 6, {"ok": True})
+                        elif mode == "shrink":
+                            # Windows buffers less than a piece. Without a reader it would wait.
+                            assert wire.recv(conn, 2) == data[:262144]
                         elif mode == "cancel-sending":
                             assert wire.recv(conn, 2) == data[:262144]
                             time.sleep(.3)
