@@ -11,6 +11,7 @@ const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { fatal: t
 let fragment = location.hash.slice(1);
 history.replaceState(null, "", location.pathname);
 let code, engine, pc, channel, files, timer, ticker;
+let grants = 0;
 let phase = "start", mode = "", identity = null;
 const canRemember = location.protocol === "https:" && window.self === window.top &&
   typeof window.RTCPeerConnection?.generateCertificate === "function" && "indexedDB" in window;
@@ -174,7 +175,7 @@ function log(text, mine = false) {
 document.querySelector("form").onsubmit = event => {
   event.preventDefault();
   const field = el("message"), text = field.value;
-  if (phase !== "live" || !text.trim() || channel.readyState !== "open") return;
+  if (phase !== "live" || !(grants & 1) || !text.trim() || channel.readyState !== "open") return;
   send(3, encoder.encode(text));
   log(text, true);
   field.value = "";
@@ -265,7 +266,7 @@ function update(kind, file, value) {
   };
 }
 el("pick").onchange = () => {
-  if (phase === "live") files.add([...el("pick").files]);
+  if (phase === "live" && grants & 2) files.add([...el("pick").files]);
   el("pick").value = "";
 };
 
@@ -279,14 +280,26 @@ function receive({ data }) {
     }
     const body = packet.subarray(8);
     if (packet[3] === 4 && phase === "live") {
+      const incoming = "ODEC".includes(String.fromCharCode(body[0]));
+      if (!(grants & (incoming ? 4 : 2))) throw Error("File permission denied");
       files.receive(body).catch(() => end("Nieprawidłowe dane. Sesja zamknięta."));
       return;
     }
     if (packet[3] !== 3) throw Error("Unexpected frame");
     const text = decoder.decode(body);
-    if (phase === "live") return log(text);
+    if (phase === "live") {
+      if (!(grants & 1)) throw Error("Chat denied");
+      return log(text);
+    }
     if (text === "declined") return end("Komputer odrzucił połączenie.");
-    if (text !== "ready") throw Error("Unexpected reply");
+    if (mode ? !/^ready:[1-7]$/.test(text) : text !== "ready") throw Error("Unexpected reply");
+    grants = mode ? Number(text.at(-1)) : 7;
+    el("choose").hidden = !(grants & 2);
+    el("chat").hidden = !(grants & 1);
+    el("permissions").hidden = !mode;
+    el("permissions").textContent = "Uprawnienia: " + [
+      grants & 1 ? "wiadomości" : "", grants & 2 ? "wysyłanie" : "", grants & 4 ? "odbieranie" : ""
+    ].filter(Boolean).join(", ");
     clearTimeout(timer);
     phase = "live";
     if (mode === ".new") {

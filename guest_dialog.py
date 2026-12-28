@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 from direct import library
 from guest_files import Store
 from guest_page import Page
-from web_guest import Phones, GuestLink, local_addresses
+from web_guest import CHAT, DOWNLOAD, UPLOAD, Phones, GuestLink, local_addresses
 from wire import core
 
 LOCAL = (
@@ -45,6 +45,7 @@ SCANNING = (
 )
 COMPARE = "Czy telefon pokazuje te same cztery grupy? Jeśli nie, ktoś inny użył kodu."
 FAILURES = {
+    "permission": "Telefon próbował wykonać niedozwoloną operację. Rozłączono.",
     "pin": "Zaproszenie i certyfikat nie pasują. Sprawdź wybrany telefon oraz tryb połączenia.",
     "save": "Nie zapisano telefonu. Sprawdź nazwę i miejsce na liście (maks. 16).",
     "response": "Odpowiedź nie pasuje do tego kodu. Utwórz nowy kod.",
@@ -212,6 +213,10 @@ class GuestDialog(QDialog):
                                "Zatwierdzenie zapisze certyfikat. Kolejne sesje nadal wymagają zgody.")
         check.addWidget(self.enrollment)
         check.addWidget(self.alias)
+        self.permissions = {CHAT: QCheckBox("Wiadomości"), UPLOAD: QCheckBox("Pliki z telefonu"),
+                            DOWNLOAD: QCheckBox("Pliki na telefon")}
+        for option in self.permissions.values():
+            check.addWidget(option)
         check.addStretch()
         self.match = button("Kody są zgodne", lambda: self.approve(True), True)
         self.differ = button("Kody są różne", lambda: self.approve(False))
@@ -453,6 +458,12 @@ class GuestDialog(QDialog):
             if not re.fullmatch(r"[\w .-]{1,32}", answer):
                 self.status.setText("Nadaj nazwę. Użyj liter, cyfr, spacji lub znaków . - _")
                 return
+        if answer and self.link and self.link.phone_pin:
+            grants = sum(bit for bit, box in self.permissions.items() if box.isChecked())
+            if not grants:
+                self.status.setText("Wybierz przynajmniej jedno uprawnienie lub odrzuć sesję.")
+                return
+            answer = (self.alias.text().strip(), grants)
         self.match.setEnabled(False)
         self.differ.setEnabled(False)
         self.tell("approve", answer)
@@ -475,7 +486,7 @@ class GuestDialog(QDialog):
         self.files(paths)
 
     def files(self, paths):
-        if self.live and paths:
+        if self.live and self.link.grants & DOWNLOAD and paths:
             self.tell("files", paths)
 
     def folder(self):
@@ -487,7 +498,7 @@ class GuestDialog(QDialog):
             super().keyPressEvent(e)
 
     def dragEnterEvent(self, e):
-        if self.live and e.mimeData().hasUrls():
+        if self.live and self.link.grants & DOWNLOAD and e.mimeData().hasUrls():
             e.acceptProposedAction()
 
     def dropEvent(self, e):
@@ -538,6 +549,14 @@ class GuestDialog(QDialog):
             self.invitation = ""
             self.close_page()
             enrolling = bool(self.link.phone_pin and not self.link.expected_pin)
+            try:
+                grants = self.phones.grants(self.link.expected_pin) if self.link.expected_pin else 0
+            except sqlite3.Error:
+                self.conclude("Nie można odczytać uprawnień.")
+                return
+            for bit, option in self.permissions.items():
+                option.setVisible(bool(self.link.phone_pin))
+                option.setChecked(bool(grants & bit))
             self.alias.setVisible(enrolling)
             self.enrollment.setVisible(enrolling)
             self.code.setText(value)
@@ -551,6 +570,10 @@ class GuestDialog(QDialog):
             self.revoke.setVisible(bool(self.link.phone_pin))
             self.live = True
             self.controls(True)
+            for widget in (self.entry, self.send_button):
+                widget.setEnabled(bool(self.link.grants & CHAT))
+            self.file.setEnabled(bool(self.link.grants & DOWNLOAD))
+            self.interrupt.setEnabled(bool(self.link.grants & (UPLOAD | DOWNLOAD)))
             self.pages.setCurrentIndex(3)
             self.status.setText("Połączono z telefonem")
             self.entry.setFocus()

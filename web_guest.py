@@ -294,6 +294,10 @@ class FullIce:
         return fingerprint
 
 
+CHAT, UPLOAD, DOWNLOAD = 1, 2, 4
+ALL_GRANTS = CHAT | UPLOAD | DOWNLOAD
+
+
 class Phones:
     """Profile-local, origin-scoped certificate pins. No guest data or credentials."""
     LIMIT = 16
@@ -307,6 +311,8 @@ class Phones:
             db.execute("create table if not exists phone_pins("
                        "origin text, pin text, alias text, created integer, "
                        "primary key(origin,pin), unique(origin,alias))")
+            if "grants" not in {row[1] for row in db.execute("pragma table_info(phone_pins)")}:
+                db.execute("alter table phone_pins add column grants integer not null default 0")
 
     def entries(self):
         with self.node.lock:
@@ -316,7 +322,24 @@ class Phones:
                 "and created<=? order by alias limit ?",
                 (self.origin, now - self.LIFETIME, now, self.LIMIT)).fetchall()
 
-    def remember(self, pin, alias):
+    def grants(self, pin):
+        with self.node.lock:
+            if pin not in dict(self.entries()):
+                return 0
+            value = self.node.db.execute(
+                "select grants from phone_pins where origin=? and pin=?", (self.origin, pin)).fetchone()[0]
+            return value if type(value) is int and 0 <= value <= ALL_GRANTS else 0
+
+    def change(self, pin, grants):
+        with self.node.lock, self.node.db as db:
+            if pin not in dict(self.entries()) or type(grants) is not int or not 1 <= grants <= ALL_GRANTS:
+                raise ValueError("Invalid grant")
+            db.execute("update phone_pins set grants=? where origin=? and pin=?",
+                       (grants, self.origin, pin))
+
+    def remember(self, pin, alias, grants=0):
+        if type(grants) is not int or not 0 <= grants <= ALL_GRANTS:
+            raise ValueError("Invalid grant")
         alias = alias.strip()
         if not re.fullmatch(r"[0-9A-F]{64}", pin) or not re.fullmatch(r"[\w .-]{1,32}", alias):
             raise ValueError("Nieprawidłowa nazwa lub certyfikat telefonu.")
@@ -326,7 +349,7 @@ class Phones:
                        (now - self.LIFETIME, now))
             if db.execute("select count(*) from phone_pins").fetchone()[0] >= self.LIMIT:
                 raise ValueError("Lista telefonów jest pełna. Usuń jeden z wpisów.")
-            db.execute("insert into phone_pins values(?,?,?,?)", (self.origin, pin, alias, now))
+            db.execute("insert into phone_pins values(?,?,?,?,?)", (self.origin, pin, alias, now, grants))
 
     def forget(self, pin):
         with self.node.lock, self.node.db as db:
@@ -345,6 +368,7 @@ class GuestLink:
                  phones=None, expected_pin=None):
         self.phones, self.expected_pin = phones, expected_pin
         self.phone_pin = None
+        self.grants = ALL_GRANTS
         self.full = full
         self.response = queue.Queue(maxsize=1)
         self.operator = operator
@@ -560,6 +584,7 @@ class GuestLink:
                 self.failure = "pin"
                 raise ValueError("Wrong invitation mode")
             if persistent or enroll:
+                self.grants = 0
                 self.phone_pin = dtls.phone.replace(":", "").upper()
             if not self.matches():
                 self.failure = "pin"
@@ -571,6 +596,10 @@ class GuestLink:
         if phase != "live":
             raise ValueError("Not approved")
         self.used = time.monotonic()
+        grant = CHAT if data[3] == 3 else UPLOAD if payload[:1] in (b"O", b"D", b"E", b"C") else DOWNLOAD
+        if not self.grants & grant:
+            self.failure = "permission"
+            raise ValueError("Operation denied")
         if data[3] == 4:
             self.files.receive(payload)
             return
@@ -605,28 +634,36 @@ class GuestLink:
                     self.failure = "pin"
                     self.cancel()
                 elif self.step(CONFIRMED, self.ticket):
-                    if self.phone_pin and not self.expected_pin:
-                        if not isinstance(value, str) or not self.active():
-                            self.failure = "save"
+                    if self.phone_pin:
+                        if not self.active():
                             self.cancel()
                             return
                         try:
-                            self.phones.remember(self.phone_pin, value)
+                            if not isinstance(value, tuple) or len(value) != 2:
+                                raise ValueError("Missing permission")
+                            alias, grants = value
+                            if type(grants) is not int or not 1 <= grants <= ALL_GRANTS:
+                                raise ValueError("Invalid permission")
+                            if self.expected_pin:
+                                self.phones.change(self.phone_pin, grants)
+                            else:
+                                self.phones.remember(self.phone_pin, alias, grants)
                         except (sqlite3.Error, ValueError):
                             self.failure = "save"
                             self.cancel()
                             return
-                    self.say("ready")
+                        self.grants = grants
+                    self.say(f"ready:{self.grants}" if self.phone_pin else "ready")
                     self.emit("connected", "")
                 return
             if phase != "live":
                 continue
-            if kind == "chat":
+            if kind == "chat" and self.grants & CHAT:
                 self.say(value)
-            elif kind == "files":
+            elif kind == "files" and self.grants & DOWNLOAD:
                 for path in value:
                     self.files.add(path)
-            elif kind == "decide":
+            elif kind == "decide" and self.grants & UPLOAD:
                 self.files.decide(value)
             elif kind == "stop":
                 self.files.stop()

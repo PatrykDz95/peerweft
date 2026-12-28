@@ -277,3 +277,18 @@ in web/loopback.py enrolled a certificate, reloaded, returned on a new real
 WebRTC connection and deleted the browser record. 48 focused Python tests,
 22 Node tests, the Qt GUI and 36 Blood VM tests passed. No iOS test or
 external deployment. Next exercise permissions and fail-closed revocation.
+
+### Per-phone permissions · base 1392247
+
+Store independent chat, upload and download grants. New phones start unchecked.
+Require desktop approval for every change. Enforce both network frames and
+local commands in web_guest.py, with matching Qt and browser controls. Keep
+guest v2 behavior intact. Test one-way flows, denial and database migration.
+
+Per-phone grants are implemented. 60 focused Python tests, 22 JS tests,
+36 Blood VM tests and Qt GUI passed. The first Chromium attempt timed out
+on loopback and another found an ambiguous chat selector. Fixed the selector
+and verified the complete web/loopback.py chromium run with loopback ICE
+enabled, file transfers both ways, enrollment, return, chat-only controls and
+deletion. Other browser persistence and real devices remain unverified.
+Next: provide bounded local diagnostics without invitation or endpoint data.

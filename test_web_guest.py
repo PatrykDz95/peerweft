@@ -212,9 +212,9 @@ class OneScan(unittest.IsolatedAsyncioTestCase):
         await phone.connect(first=(phone.code.secret + ".new").encode())
         await self.event("compare")
         self.assertFalse(store.entries())
-        self.link.outbox.put(("approve", "My phone"))
+        self.link.outbox.put(("approve", ("My phone", 1)))
         await self.event("connected")
-        self.assertEqual(await phone.text(), "ready")
+        self.assertEqual(await phone.text(), "ready:1")
         pin = phone.own.replace(":", "")
         self.assertEqual(store.entries(), [(pin, "My phone")])
         await phone.close()
@@ -228,15 +228,47 @@ class OneScan(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.event("compare"), comparison(phone.own))
             if revoke:
                 store.forget(pin)
-            self.link.outbox.put(("approve", True))
+            self.link.outbox.put(("approve", ("", 1)))
             if revoke:
                 await self.ended("pin")
                 self.assertTrue(self.events.empty())
             else:
                 await self.event("connected")
-                self.assertEqual(await returning.text(), "ready")
+                self.assertEqual(await returning.text(), "ready:1")
                 await returning.close()
                 await self.ended()
+
+    async def test_chat_only_denies_file_frames_and_local_sends(self):
+        store = web_guest.Phones(self.node, "https://phone.example/")
+        self.link.phones = store
+        phone = self.phone()
+        await phone.connect(first=(phone.code.secret + ".new").encode())
+        await self.event("compare")
+        self.link.outbox.put(("approve", ("Chat", web_guest.CHAT)))
+        await self.event("connected")
+        self.assertEqual(await phone.text(), "ready:1")
+        self.assertEqual(store.grants(self.link.phone_pin), web_guest.CHAT)
+        self.link.outbox.put(("files", [self.node.path / "missing"]))
+        self.link.outbox.put(("chat", "still connected"))
+        self.assertEqual(await phone.text(), "still connected")
+        phone.channel.send(phone.frame(b'O\x01["secret.txt",10]', 4))
+        await self.ended("permission")
+        self.assertTrue(self.events.empty())
+        self.assertFalse((self.node.inbox / "secret.txt").exists())
+
+    async def test_upload_only_denies_chat(self):
+        self.link.phones = web_guest.Phones(self.node, "https://phone.example/")
+        phone = self.phone()
+        await phone.connect(first=(phone.code.secret + ".new").encode())
+        await self.event("compare")
+        self.link.outbox.put(("approve", ("Upload", web_guest.UPLOAD)))
+        await self.event("connected")
+        self.assertEqual(await phone.text(), "ready:2")
+        phone.channel.send(phone.frame(b'O\x01["example.txt",10]', 4))
+        self.assertEqual(await self.event("file"), ("example.txt", 10))
+        phone.channel.send(phone.frame(b"denied"))
+        await self.ended("permission")
+        self.assertTrue(self.events.empty())
 
     async def test_declined(self):
         phone = self.phone()
@@ -589,6 +621,20 @@ class PhonePins(unittest.TestCase):
         self.assertTrue(link.matches())
         self.store.forget(self.pin)
         self.assertFalse(link.matches())
+
+    def test_migration_grants_nothing(self):
+        self.node.db.execute("alter table phone_pins drop column grants")
+        self.node.db.execute("insert into phone_pins values(?,?,?,?)",
+                             (self.origin, self.pin, "Old", int(time.time())))
+        store = web_guest.Phones(self.node, self.origin)
+        self.assertEqual(store.grants(self.pin), 0)
+        for value in (0, 8, -1, True):
+            with self.assertRaises(ValueError):
+                store.change(self.pin, value)
+        store.change(self.pin, web_guest.DOWNLOAD)
+        self.assertEqual(store.grants(self.pin), web_guest.DOWNLOAD)
+        store.forget(self.pin)
+        self.assertEqual(store.grants(self.pin), 0)
 
     def test_bound_and_alias(self):
         import sqlite3

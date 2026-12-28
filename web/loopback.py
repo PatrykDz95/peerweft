@@ -168,7 +168,7 @@ async def conversation(page, computer):
     computer.tell("chat", "pierwsza")
     await page.wait_for_selector("#unread", timeout=5000)
     assert await page.text_content("#unread") == "1"
-    await page.click("summary")
+    await page.click("#chat summary")
     await page.wait_for_selector("#unread", state="hidden", timeout=5000)
     await page.fill("#message", "Zażółć 📱")
     await page.press("#message", "Enter")
@@ -307,12 +307,14 @@ async def remembered_phone(browser, computer):
             assert await computer.event("compare") == await page.text_content("#code")
             if enroll:
                 assert not store.entries()
-                computer.tell("approve", "Test phone")
+                computer.tell("approve", ("Test phone", 1))
             else:
                 assert computer.link.phone_pin == pin
-                computer.tell("approve", True)
+                computer.tell("approve", ("", 1))
             await computer.event("connected")
             await page.wait_for_selector("#live", timeout=5000)
+            assert await page.locator("#choose").is_hidden()
+            assert await page.locator("#chat").is_visible()
             if enroll:
                 await page.get_by_text("Zapamiętano tę przeglądarkę.", exact=False).wait_for(timeout=5000)
                 pin = store.entries()[0][0]

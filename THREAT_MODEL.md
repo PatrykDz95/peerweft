@@ -235,3 +235,14 @@ devices. Clear the browser certificate and remove the desktop entry after
 loss. Active removal in the dialog also ends that session. Desktop enrollment
 and the browser write are separate transactions. A failed write can leave
 an unusable pin and never implicitly switches a restricted invite to guest.
+
+## Remembered device grants
+
+Enrollment has no checked operations by default. Choose chat, upload to the
+desktop and download to the browser independently. Previous grants appear
+on the next approval screen for this pin. Explicit approval is still required.
+Old records migrate with no grants. Reject malformed or zero grant selections.
+Check every file packet direction and every local send command in the worker.
+A denied incoming operation ends the session before file creation or display.
+This does not confer directory access, background synchronization or automatic
+file acceptance. Ordinary one-time guest sessions remain separately approved.

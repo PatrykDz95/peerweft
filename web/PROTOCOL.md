@@ -186,3 +186,12 @@ comparison and again before approval. Neither mode grants unattended
 access. Both v2 and v3 still need fresh signaling. The certificate is
 linkable to anyone it is presented to. Use only your own trusted origin,
 device and computer. Never forward a restricted code to another person.
+
+### Remembered session permissions
+
+Both endpoints need the matching build. After successful .new or .pin approval
+the computer sends ready followed by a colon and one decimal digit from 1 to 7.
+Bit 1 allows chat, bit 2 upload to the desktop and bit 4 download to the phone.
+The browser enforces the selection and hides unavailable controls. Desktop
+enforcement is independent of the UI. File offers still require acceptance.
+The default one-shot exchange uses the original ready message.
