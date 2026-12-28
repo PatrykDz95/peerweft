@@ -114,6 +114,7 @@ class Transfers(Panel):
         for key in [k for k in self.rows if k not in wanted]:
             row = self.rows.pop(key)
             self.column.removeWidget(row)
+            row.hide()
             row.deleteLater()
         for key, values in wanted.items():
             if key not in self.rows:
@@ -144,6 +145,8 @@ class Settings(Panel):
         ui, node = self.ui, self.ui.n
         if self.body:
             self.column.removeWidget(self.body)
+            # It lives until the event loop runs. Do not show it behind the new one.
+            self.body.hide()
             self.body.deleteLater()
         self.buttons = {}
         self.body = QWidget()
