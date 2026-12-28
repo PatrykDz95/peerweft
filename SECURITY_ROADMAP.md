@@ -13,7 +13,7 @@ A module is finished only when its security tests pass. Use maintained libraries
 | S5 | Pairing | Done: commit and reveal, F1 |
 | S6 | File transfers | Done: F2, F3, F5, F13, F15 |
 | S7 | Fuzzing and automatic security tests | Done: F6 and the list below |
-| S8 | Continue networking and the native interface | In progress: approval in the main window, streaming and cancellation are done, see [NATIVE.md](NATIVE.md) |
+| S8 | Continue networking and the native interface | In progress: a native Windows application pairs and exchanges files with the desktop, see [NATIVE.md](NATIVE.md). Open: F18 |
 | S9 | WebRTC, DNS and mesh | Done: F10, F11. Open: review of the WebRTC libraries with every new version |
 | S10 | Review before the first public release | Open |
 
@@ -85,5 +85,7 @@ Not checked: two physical computers, a phone, a signed bundle, an external revie
 
 - #10 closes F9 as planned above. While its checks ran, Windows showed that background work could still open the private key for a moment after the application had closed. `Node.close` now waits for such a reader and refuses later ones, see `test_closed_device_does_not_use_its_key`.
 - #11 continues S8 with one native window, streaming and cancellation. Results and limits are in [NATIVE.md](NATIVE.md).
+
+- #12 adds the first native application for a person, with its own profile. [NATIVE.md](NATIVE.md) lists the checks and what is missing. F18 records its limits.
 
 The renewal was tested with artificial clocks and certificates that were made to end soon. Nobody has yet renewed a real device after a year. The outstanding checks of 2026-12-27 are still outstanding, and so is their next action.
