@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import (
+    QFile,
+    QFileInfo,
     QLockFile,
     QPointF,
     QRectF,
@@ -51,7 +53,7 @@ from PySide6.QtWidgets import (
 
 import keystore
 from direct import unavailable
-from extras import Backup, Outbox, battery, nearby
+from extras import Backup, Outbox, battery, nearby, pack_folder
 from invitation import Refused, export, load
 from node import Node, addresses, bg, label
 from wire import core
@@ -529,6 +531,7 @@ class Window(QWidget):
         self.pair_button = button("＋  Połącz urządzenie", self.pair, True)
         self.phone = button("Połącz telefon", self.phone_dialog)
         self.guest = None
+        self.web_origin = os.getenv("PEERWEFT_WEB_URL", "")
         self.pause = button("Wstrzymaj", self.toggle)
         row(
             base,
@@ -580,7 +583,8 @@ class Window(QWidget):
         right.addWidget(self.details)
         self.transfer = button("Wyślij pliki", self.pick, True)
         self.clip = button("Wyślij schowek", self.clipboard)
-        row(right, self.transfer, self.clip)
+        self.folder = button("Wyślij folder", self.pick_folder)
+        row(right, self.transfer, self.folder, self.clip)
         self.options = button("Dostęp i kopie", self.options_dialog)
         self.ble = button("Bluetooth", self.bluetooth)
         row(right, self.options, self.ble)
@@ -712,7 +716,7 @@ class Window(QWidget):
     def detail(self, *args):
         k = self.key()
         p = self.n.peers.get(k)
-        for b in (self.transfer, self.clip, self.options, self.saybtn, self.chat):
+        for b in (self.transfer, self.folder, self.clip, self.options, self.saybtn, self.chat):
             b.setEnabled(bool(p))
         if not p:
             self.details.setText(
@@ -852,6 +856,8 @@ class Window(QWidget):
                 self.message(str(e))
 
     def queue_status(self, i):
+        if self.outbox.in_progress(i):
+            return "Wysyłanie"
         if self.n.paused:
             return "Wstrzymano"
         delay = self.outbox.retry_seconds(i)
@@ -873,13 +879,38 @@ class Window(QWidget):
         x, ok = QInputDialog.getItem(
             self,
             "Kolejka",
-            "Usuń z kolejki (trwający transfer może się zakończyć)",
+            "Anuluj wysyłanie lub usuń z kolejki. Wysłanych danych nie można cofnąć.",
             names,
             0,
             False,
         )
         if ok:
             self.outbox.remove(items[names.index(x)][0])
+
+    def pick_folder(self):
+        key = self.key()
+        if not key:
+            return
+        peer = self.n.peers[key]
+        source = QFileDialog.getExistingDirectory(self, "Wybierz folder do wysłania")
+        if not source:
+            return
+        target, _ = QFileDialog.getSaveFileName(
+            self, "Zapisz nowy ZIP poza folderem", source + ".zip", "Archiwum (*.zip)")
+        if not target or not self.ask_local(
+                f"Wysłać cały folder {source} wraz z podfolderami do {peer['name']}?"
+                f"\nKopia ZIP pozostanie na dysku: {target}"):
+            return
+
+        def work():
+            pack_folder(source, target, self.profile_root)
+            with self.n.lock:
+                if self.n.closed.is_set() or self.n.peers.get(key) is not peer:
+                    raise ValueError("Urządzenie nie jest już dostępne.")
+                self.outbox.add(key, [target])
+
+        self.message("Pakuję folder…")
+        self.task(work, "Dodano ZIP do kolejki")
 
     def pick(self):
         if self.key():
@@ -965,21 +996,47 @@ class Window(QWidget):
         box.setDefaultButton(QMessageBox.No)
         return box.exec() == QMessageBox.Yes
 
+    def phone_origin(self):
+        from guest_dialog import hosted
+        if self.guest and self.guest.isVisible():
+            return self.message("Najpierw zamknij okno połączenia z telefonem.")
+        value, ok = QInputDialog.getText(
+            self, "Strona telefonu", "Zaufana strona HTTPS z Peerweft Web, np. https://web.example.org/"
+            "\nPuste pole przywraca stronę lokalną. Ustawienie działa do zamknięcia aplikacji.",
+            text=self.web_origin)
+        if not ok:
+            return
+        try:
+            url = hosted(value.strip())
+        except ValueError as exc:
+            return self.message(str(exc))
+        if url and not self.ask_local(
+                f"Ufasz stronie {url}? Jej operator może odczytać kod i przejąć sesję. "
+                "Użyj tylko sprawdzonej strony Peerweft."):
+            return
+        if self.guest:
+            self.guest.deleteLater()
+            self.guest = None
+        self.web_origin = url
+        self.message("Zmieniono stronę telefonu do końca tego uruchomienia.")
+
     def network_settings(self):
         dns = self.n.dns
         status = f"127.0.0.1:{dns.port}" if dns.port else (dns.error or "wyłączony")
         actions = ["Wyłącz DNS" if dns.port else "Włącz DNS", "Znajdź po nazwie DNS",
                    "Serwer STUN do połączeń bezpośrednich",
                    "Pokaż ten komputer w sieci lokalnej" if self.n.hidden else
-                   "Ukryj ten komputer w sieci lokalnej"]
+                   "Ukryj ten komputer w sieci lokalnej", "Strona HTTPS do połączeń z telefonem"]
         choice, ok = QInputDialog.getItem(
             self, "Sieć Peerweft",
-            f"Port danych mTLS: {self.n.port}  •  DNS: {status}\n"
-            "Strefa peerweft.home.arpa · tylko na tym komputerze",
+            f"Telefon poza domem: wybierz stronę HTTPS i serwer STUN.\n"
+            f"DNS: {status} · tylko na tym komputerze · port danych: {self.n.port}",
             actions, 0, False,
         )
         if not ok:
             return
+        if choice == actions[4]:
+            return self.phone_origin()
         if choice == actions[2]:
             return self.stun_settings()
         if choice == actions[3]:
@@ -1095,15 +1152,40 @@ class Window(QWidget):
         except (OSError, ValueError, KeyError) as exc:
             self.message(str(exc))
 
+    def startup(self, exe, shortcut):
+        if os.path.lexists(shortcut):
+            info = QFileInfo(str(shortcut))
+            if not info.isShortcut() or Path(info.symLinkTarget()) != exe:
+                return self.message("W autostarcie istnieje inny skrót. Pozostawiono go bez zmian.")
+            if self.ask_local("Wyłączyć uruchamianie Peerweft po zalogowaniu do Windows?"):
+                try:
+                    shortcut.unlink()
+                except OSError:
+                    return self.message("Nie udało się usunąć skrótu.")
+                self.message("Wyłączono autostart.")
+        elif self.ask_local(f"Uruchamiać {exe} po zalogowaniu do Windows? "
+                            "Wyłącz autostart przed przeniesieniem lub usunięciem aplikacji."):
+            if not QFile.link(str(exe), str(shortcut)):
+                return self.message("Nie udało się utworzyć skrótu.")
+            self.message("Dodano skrót do autostartu.")
+
     def settings(self):
         actions = ["Zmień nazwę", "Otwórz folder odebranych plików", "Utwórz nowy profil", "Sieć i prywatny DNS",
                    "Wyczyść historię"]
+        exe = Path(__file__).resolve().parent.parent / "Peerweft.exe"
+        startup = Path(os.getenv("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs/Startup"
+        if (sys.platform == "win32" and startup.is_absolute() and startup.is_dir()
+                and exe.is_file() and Path(sys.executable).parent == Path(__file__).resolve().parent):
+            shortcut = startup / (QApplication.applicationName() + ".lnk")
+            actions.append("Autostart Windows · " + ("wyłącz" if os.path.lexists(shortcut) else "włącz"))
         choice, ok = QInputDialog.getItem(
             self, "Ustawienia", "Profil · " + self.n.uid[:16] + "\n" + key_status(self.n.path),
             actions, 0, False
         )
         if not ok:
             return
+        if len(actions) == 6 and choice == actions[5]:
+            return self.startup(exe, shortcut)
         if choice == actions[1]:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.n.inbox)))
             return
@@ -1151,7 +1233,7 @@ class Window(QWidget):
         if not self.guest:
             from guest_dialog import GuestDialog
             try:
-                self.guest = GuestDialog(self, os.getenv("PEERWEFT_WEB_URL", ""))
+                self.guest = GuestDialog(self, self.web_origin)
             except ValueError as exc:
                 return self.message(str(exc))
         elif not self.guest.isVisible():

@@ -165,3 +165,22 @@ same DTLS fingerprint, invitation secret, comparison and approval as LAN.
 There is no automatic fallback, saved guest or public deployment. Copying is
 explicit and exposes the invitation to clipboard history and the private
 channel used to forward it. The comparison must use an authenticated channel.
+
+## Desktop convenience controls
+
+Cancellation removes one persistent queue entry and stops its specific worker
+at the next check. A blocked socket, connection or hash may finish first.
+It cannot retract delivered bytes. The receiver treats interruption like a
+disconnect and retains private resumable parts under its normal expiry policy.
+
+Folder sending creates a user-selected new ZIP outside the source and profile.
+Confirm the destination peer and local copy first. Use only a stable trusted
+source. Reject links, reparse points, hidden or ambiguous names, profile data,
+non-regular entries, nested targets, over 10,000 entries, depth over 32 and
+payloads above 4 GiB. Never auto-extract on receipt. The ZIP is unencrypted
+on disk. Concurrent hostile local filesystem changes are outside this model.
+
+The optional Windows shortcut starts only the packaged launcher after consent.
+No service, elevation or background installation. Keep the unpacked application
+in a directory writable only by its owner. Disable startup before moving it.
+The optional web origin entered in the UI lasts for this application run only.
