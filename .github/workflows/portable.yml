@@ -168,7 +168,7 @@ jobs:
           exit 1
       - run: python -m pip install -r requirements.txt
       - name: Test native Blood mTLS against the reference peer
-        run: timeout 120s sh experiments/tls/check.sh
+        run: timeout 240s sh experiments/tls/check.sh
       - name: Exercise the same cases against both engines
         run: |
           test -s libpeerweft.so

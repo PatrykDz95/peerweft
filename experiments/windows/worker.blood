@@ -11,8 +11,6 @@ extern service Worker {
     fn release(handle:u64) -> i32 = "CloseHandle"
 }
 
-fn launch_transfer(port:u16) -> u64 needs { Worker } { launch_worker(port,"--fixture") }
-
 // The verb is a constant of this program, never input.
 fn launch_worker(port:u16,verb:str) -> u64 needs { Worker } {
     if port==0 || verb.len()>32 {return 0}
@@ -31,14 +29,15 @@ fn launch_worker(port:u16,verb:str) -> u64 needs { Worker } {
     proc[0]
 }
 
-fn finish_worker(child:u64) -> u8 needs { Worker } {
+// The exit code of a finished worker, 255 if Windows does not tell.
+fn worker_result(child:u64) -> u8 needs { Worker } {
     let code=[0u32;1]
-    let ok=Worker.result(child,mut code)!=0 && code[0]==0
+    let ok=Worker.result(child,mut code)!=0 && code[0]<255
     Worker.release(child)
-    if ok {return 0}
-    11
+    if ok {code[0].to_u8()} else {255}
 }
 
+// The last resort. A worker that is asked to stop removes its unfinished file.
 fn cancel_worker(child:u64) -> bool needs { Worker } {
     if child==0 {return true}
     if Worker.wait(child,0)==258 {Worker.stop(child,12)}

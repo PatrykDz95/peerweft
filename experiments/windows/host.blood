@@ -15,118 +15,230 @@ extern service Win {
     fn sleep(ms:u32) = "Sleep"
 }
 
-// Scenario 0 is interactive. Scenarios 1-3 drive only the fixture build.
-fn window(smoke:bool,port:u16,scenario:u8) -> u8 needs { std.sys.Env, Win, Worker } {
-    {
-        // Built-in classes keep the window procedure inside user32.
-        let win=Win.create(0,c"STATIC",c"Peerweft | Blood",0x10ca0000,120,120,480,310,0,0,0,0)
-        if win==0 {return 1}
-        let info=Win.create(0,c"STATIC",c"Test lokalny | Bez sieci",0x50000000,24,20,400,28,win,0,0,0)
-        let invite=Win.create(0,c"BUTTON",c"Zaproszenie na 120 sekund",0x50010003,24,60,360,32,win,1,0,0)
-        let pause=Win.create(0,c"BUTTON",c"Pauza",0x50010003,24,100,360,32,win,2,0,0)
-        let label=Win.create(0,c"STATIC",c"Zaproszenie nieaktywne",0x50000000,24,155,400,30,win,0,0,0)
-        if info==0 || invite==0 || pause==0 || label==0 {return 2}
-        let send=0u64
-        if port!=0 {
-            Win.title(info,c"Test lokalny | mTLS | 127.0.0.1")
-            send=Win.create(0,c"BUTTON",c"Transfer testowy",0x50011003,24,202,240,32,win,3,0,0)
-            if send==0 {return 2}
-            if scenario!=0 {Win.send(send,0xf5,0,0)}
-        }
-        let child=0u64
-        let started=0u64
-        let state=[0u8;17]
-        let msg=[0u64;6]
-        let step=0u64
-        let paused=false
-        let opened=false
-        while Win.alive(win)!=0 {
-            while Win.peek(mut msg,0,0,0,1)!=0 {
-                Win.translate(msg)
-                Win.dispatch(msg)
-            }
-            if Win.alive(win)==0 {break}
-            if smoke {
-                if step==0 || step==3 {Win.send(invite,0xf5,0,0)}
-                if step==1 || step==2 {Win.send(pause,0xf5,0,0)}
-            }
-            let now=if smoke {if step==4 {120003u64} else {step}} else {Win.now()}
-            if child!=0 && now-started>=1000 {
-                if scenario==2 {Win.send(pause,0xf5,0,0)}
-                if scenario==3 {Win.close(win); break}
-            }
-            let stop=Win.send(pause,0xf0,0,0)==1
-            if stop!=paused {
-                if stop {
-                    session(mut state,1,now,0)
-                    Win.send(invite,0xf1,0,0)
-                    Win.enable(invite,0)
-                    Win.title(label,c"Wstrzymano")
-                } else {
-                    session(mut state,2,now,0)
-                    Win.enable(invite,1)
-                    Win.title(label,c"Zaproszenie nieaktywne")
-                }
-                paused=stop
-                opened=false
-            }
-            if send!=0 {
-                Win.enable(send,if paused || child!=0 {0} else {1})
-                if paused && child!=0 {
-                    let stopped=cancel_worker(child)
-                    child=0
-                    if !stopped {return 12}
-                    if scenario==2 {Win.close(win); return 0}
-                }
-                if !paused && child==0 && Win.send(send,0xf0,0,0)==1 {
-                    Win.send(send,0xf1,0,0)
-                    child=launch_transfer(port)
-                    if child==0 {return 10}
-                    started=now
-                    Win.title(label,c"Wysylanie pliku testowego...")
-                }
-                if child!=0 {
-                    if Worker.wait(child,0)==0 {
-                        let outcome=finish_worker(child)
-                        child=0
-                        if scenario!=0 {
-                            Win.close(win)
-                            if scenario!=1 {return 13}
-                            return outcome
-                        }
-                        if outcome==0 {Win.title(label,c"Potwierdzono odbior pliku")}
-                        else {Win.title(label,c"Transfer nieudany")}
-                    } else if now-started>8000 {
-                        cancel_worker(child)
-                        return 14
-                    }
-                }
-            }
-            if !paused {
-                if (Win.send(invite,0xf0,0,0)==1)!=opened {session(mut state,3,now,0)}
-                let active=session(mut state,4,now,0)>0
-                if active!=opened {
-                    if active {Win.title(label,c"Zaproszenie aktywne")}
-                    else {
-                        Win.send(invite,0xf1,0,0)
-                        Win.title(label,c"Zaproszenie nieaktywne")
-                    }
-                    opened=active
-                }
-            }
-            if smoke {
-                if opened!=(step==0 || step==3) || paused!=(step==1) {return 3}
-                if step==4 {
-                    if Win.send(invite,0xf0,0,0)!=0 || Win.close(win)==0 {return 4}
-                    break
-                }
-                step+=1
-            } else {Win.sleep(16)}
-        }
-        let running=child!=0
-        if !cancel_worker(child) {return 12}
-        if scenario!=0 && !(scenario==3 && running) {return 15}
-        if smoke && step!=4 {return 5}
+// 0 is interactive. The others drive the real controls of the test build:
+// 1-3 send a file and wait, pause or close, 4-7 receive one and answer yes, no,
+// by closing or by a pause. 8 drops a file on the window and sends it.
+fn window(smoke:bool,port:u16,scenario:u8) -> u8 needs { std.sys.Env, std.sys.Fs, Win, Wide, Drop, Worker } fails { std.sys.IoError } {
+    // Built-in classes keep the window procedure inside user32.
+    let win=Win.create(0,c"STATIC",c"Peerweft | Blood",0x10ca0100,120,120,480,if port==0 {310} else {440},0,0,0,0)
+    if win==0 {return 1}
+    let info=Win.create(0,c"STATIC",c"Test lokalny | Bez sieci",0x50000000,24,20,400,28,win,0,0,0)
+    let invite=Win.create(0,c"BUTTON",c"Zaproszenie na 120 sekund",0x50010003,24,60,360,32,win,1,0,0)
+    let pause=Win.create(0,c"BUTTON",c"Pauza",0x50010003,24,100,360,32,win,2,0,0)
+    let label=Win.create(0,c"STATIC",c"Zaproszenie nieaktywne",0x50000000,24,155,400,30,win,0,0,0)
+    if info==0 || invite==0 || pause==0 || label==0 {return 2}
+    let send=0u64
+    let offer=0u64
+    let yes=0u64
+    let no=0u64
+    if port!=0 {
+        Win.title(info,c"Test lokalny | mTLS | 127.0.0.1")
+        send=Win.create(0,c"BUTTON",c"Wyslij upuszczony plik",0x50011003,24,202,240,32,win,3,0,0)
+        // SS_NOPREFIX, because a file name may contain an ampersand.
+        offer=Wide.create(0,wide("STATIC"),wide(""),0x50000080,24,246,420,76,win,0,0,0)
+        // Disabled until there is a question. Everything except "Przyjmij" refuses.
+        yes=Win.create(0,c"BUTTON",c"Przyjmij",0x58011003,24,334,200,34,win,4,0,0)
+        no=Win.create(0,c"BUTTON",c"Odrzuc",0x58011003,236,334,200,34,win,5,0,0)
+        if send==0 || offer==0 || yes==0 || no==0 {return 2}
+        // Left by a window that crashed. This one starts active.
+        signal("paused",false)?
+        signal("cancel",false)?
+        signal("question",false)?
+        if scenario>=1 && scenario<=3 {Win.send(send,0xf5,0,0)}
+        if scenario>=4 && scenario<=7 {Win.send(invite,0xf5,0,0)}
+        if scenario==0 {signal("source",false)?}
+        Drop.accept(win,1)
+        if scenario==8 {
+            let path=std.sys.Fs.read_regular_bounded_nofollow("source",4096)?
+            signal("source",false)?
+            if !drop_for_test(win,path.to_str() ?? "") {return 18}
+        } else {Wide.title(offer,wide("Upuść plik na okno, aby go wysłać"))}
     }
+    // A file was dropped here, or the test has prepared one.
+    let chosen=scenario>=1 && scenario<=3
+    let child=0u64
+    let receiving=false
+    let started=0u64
+    // When the current worker was asked to stop, 0 if it was not.
+    let stopping=0u64
+    // The question on the screen. Empty without one.
+    let token=""
+    let answered=false
+    let result=255u8
+    let state=[0u8;17]
+    let msg=[0u64;6]
+    let step=0u64
+    let paused=false
+    let opened=false
+    let begun=if smoke {0u64} else {Win.now()}
+    while Win.alive(win)!=0 {
+        while Win.peek(mut msg,0,0,0,1)!=0 {
+            if port!=0 && msg[0]==win && (msg[1]&0xffffffff)==0x233 {
+                let path=dropped_path(msg[2])
+                let name=base_name(path)
+                // The text on the screen belongs to an open question first.
+                if token=="" && check_name(name)!=0 {
+                    std.sys.Fs.write_atomic("source",std.bytes.of_str(path))?
+                    chosen=true
+                    Wide.title(offer,wide("Do wysłania: ${name}"))
+                    if scenario==8 {Win.enable(send,1); Win.send(send,0xf5,0,0)}
+                } else if scenario==8 {return 18}
+            }
+            Win.translate(msg)
+            Win.dispatch(msg)
+        }
+        if Win.alive(win)==0 {break}
+        if smoke {
+            if step==0 || step==3 {Win.send(invite,0xf5,0,0)}
+            if step==1 || step==2 {Win.send(pause,0xf5,0,0)}
+        }
+        let now=if smoke {if step==4 {120003u64} else {step}} else {Win.now()}
+        if scenario!=0 && now-begun>12000 {result=14; break}
+        if child!=0 && !receiving && stopping==0 && now-started>=1000 {
+            if scenario==2 {Win.send(pause,0xf5,0,0)}
+            if scenario==3 {Win.close(win); break}
+        }
+        let stop=Win.send(pause,0xf0,0,0)==1
+        if stop!=paused {
+            if port!=0 {
+                // The worker sees the pause by itself. An open question is a no.
+                signal("paused",stop)?
+                if stop && token!="" && !answered {answered=respond(false,token)?}
+                if stop && child!=0 && stopping==0 {stopping=now}
+            }
+            if stop {
+                session(mut state,1,now,0)
+                Win.send(invite,0xf1,0,0)
+                Win.enable(invite,0)
+                Win.title(label,c"Wstrzymano")
+            } else {
+                session(mut state,2,now,0)
+                Win.enable(invite,1)
+                Win.title(label,c"Zaproszenie nieaktywne")
+            }
+            paused=stop
+            opened=false
+        }
+        if !paused {
+            if (Win.send(invite,0xf0,0,0)==1)!=opened {session(mut state,3,now,0)}
+            let active=session(mut state,4,now,0)>0
+            if active!=opened {
+                if active {Win.title(label,c"Zaproszenie aktywne")}
+                else {
+                    Win.send(invite,0xf1,0,0)
+                    if token=="" {Win.title(label,c"Zaproszenie nieaktywne")}
+                }
+                opened=active
+            }
+        }
+        if port!=0 {
+            Win.enable(send,if paused || child!=0 || !chosen {0} else {1})
+            if !paused && child==0 {
+                if chosen && Win.send(send,0xf0,0,0)==1 {
+                    Win.send(send,0xf1,0,0)
+                    child=launch_worker(port,"--send")
+                    receiving=false
+                    Win.title(label,c"Wysylanie pliku...")
+                } else if opened {
+                    signal("decision",false)?
+                    child=launch_worker(port,"--receive-ask")
+                    receiving=true
+                }
+                if child==0 && (opened || scenario!=0) {result=10; break}
+                started=now
+                stopping=0
+            }
+            // The invitation ran out or was withdrawn, and nobody has called.
+            if child!=0 && receiving && token=="" && !opened && !paused && stopping==0 {
+                signal("cancel",true)?
+                stopping=now
+            }
+            if child!=0 && receiving && token=="" && stopping==0 && !missing("question")? {
+                let raw=std.sys.Fs.read_regular_bounded_nofollow("question",4096)?
+                let empty=Question {device:"",name:"",size:0,id:""}
+                let q=std.json.decode_bytes<Question>(raw.view_of()) ?? empty
+                token=checksum(raw.view_of(),65536)
+                answered=false
+                // One caller for one invitation.
+                let ticket=session(mut state,0,now,0)
+                session(mut state,5,now,ticket)
+                let text=wide(question_text(q))
+                // The worker checked both already. Check again before showing them.
+                if valid_label(q.device) && check_name(q.name)!=0 && Wide.title(offer,text)!=0 && shows(offer,text) {
+                    Win.title(label,c"Przyjac plik?")
+                    Win.enable(yes,1)
+                    Win.enable(no,1)
+                    if scenario==4 {Win.send(yes,0xf5,0,0)}
+                    if scenario==5 {Win.send(no,0xf5,0,0)}
+                    if scenario==6 {Win.close(win); break}
+                    if scenario==7 {Win.send(pause,0xf5,0,0)}
+                } else {
+                    answered=respond(false,token)?
+                    if scenario!=0 {result=16; break}
+                }
+            }
+            if token!="" && !answered {
+                // "No" wins if both are pressed.
+                if Win.send(no,0xf0,0,0)==1 {answered=respond(false,token)?}
+                else if Win.send(yes,0xf0,0,0)==1 {answered=respond(true,token)?}
+            }
+            if answered || token=="" {
+                for button in [yes,no] {
+                    if Win.send(button,0xf0,0,0)==1 {Win.send(button,0xf1,0,0)}
+                    Win.enable(button,0)
+                }
+            }
+            if child!=0 && Worker.wait(child,0)==0 {
+                let code=worker_result(child)
+                child=0
+                token=""
+                answered=false
+                Wide.title(offer,wide(""))
+                if stopping!=0 {
+                    stopping=0
+                    signal("cancel",false)?
+                    // 22 means that the worker cleaned up after itself.
+                    if scenario==2 || scenario==7 {result=if code==22 || code==8 {0} else {17}; break}
+                } else {
+                    if code==0 {Win.title(label,if receiving {c"Odebrano plik"} else {c"Potwierdzono odbior pliku"})}
+                    else {Win.title(label,if receiving {c"Nie odebrano pliku"} else {c"Transfer nieudany"})}
+                    if scenario==1 || scenario==4 || scenario==8 {result=code; break}
+                    if scenario==5 {result=if code==8 {0} else {13}; break}
+                }
+            }
+            if stopping!=0 && now-stopping>2500 {
+                // It did not react, so it cannot clean up either.
+                if !cancel_worker(child) {result=12; break}
+                child=0
+                token=""
+                stopping=0
+                signal("cancel",false)?
+                if scenario!=0 {result=17; break}
+            }
+        }
+        if smoke {
+            if opened!=(step==0 || step==3) || paused!=(step==1) {return 3}
+            if step==4 {
+                if Win.send(invite,0xf0,0,0)!=0 || Win.close(win)==0 {return 4}
+                break
+            }
+            step+=1
+        } else {Win.sleep(16)}
+    }
+    if Win.alive(win)!=0 {Win.close(win)}
+    if child!=0 {
+        // Closing the window refuses an open question and lets the worker clean up.
+        if token!="" && !answered {respond(false,token)?}
+        signal("cancel",true)?
+        let clean=Worker.wait(child,2500)==0
+        if clean {
+            let code=worker_result(child)
+            clean=code==22 || code==8
+        } else if !cancel_worker(child) {return 12}
+        signal("cancel",false)?
+        if scenario==3 || scenario==6 {return if clean {0} else {17}}
+    }
+    if smoke {return if step==4 {0} else {5}}
+    if scenario!=0 {return result}
     0
 }

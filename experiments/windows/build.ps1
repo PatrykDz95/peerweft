@@ -7,7 +7,7 @@ New-Item -ItemType Directory -Force "$root/build" | Out-Null
 Push-Location $work
 try {
     Copy-Item "$PSScriptRoot/*.blood" .
-    foreach ($module in 'engine','main','map','policy','protocol') {
+    foreach ($module in 'engine','main','map','policy','protocol','hash') {
         # Only the shared library needs C exports. In an executable Blood
         # restricts calls to exported symbols from ordinary helper functions.
         $src = Get-Content -Raw -Encoding utf8 "$root/$module.blood"

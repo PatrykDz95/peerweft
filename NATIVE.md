@@ -85,11 +85,26 @@ Local Linux receiver: `sh experiments/tls/check.sh` passed the 20 VM tests, prev
 
 `profiles.claim` gives the Qt desktop the same lock as the native code. `profile_cases.py` checks both startup orders. The native code still refuses to open a real profile.
 
-[approval.blood.in](experiments/tls/approval.blood.in) shows the question in a real Win32 window. It checks the label and the name again, sets them as Unicode text without shortcuts and reads the text back before the buttons work. Only a click on “Przyjmij” accepts. Refusing, closing the window and a missing answer do not. [Windows run 52171280292](https://github.com/PatrykDz95/peerweft/actions/runs/52171280292) passed accept, refuse and close with a file named `zdjęcie & wakacje.jpg`, all eight cases without a window and both orders of the profile lock.
+A separate window, since replaced by the main one, showed the question first. It checks the label and the name again, sets them as Unicode text without shortcuts and reads the text back before the buttons work. Only a click on “Przyjmij” accepts. Refusing, closing the window and a missing answer do not. [Windows run 52171280292](https://github.com/PatrykDz95/peerweft/actions/runs/52171280292) passed accept, refuse and close with a file named `zdjęcie & wakacje.jpg`, all eight cases without a window and both orders of the profile lock.
+
+## One window, streaming and cancellation · 2026-12-28
+
+- **Question in the main window.** [host.blood](experiments/windows/host.blood) shows the offer next to invitation and pause. The buttons work only after the window has read its own text back. “Odrzuc”, pause and closing the window answer "no". One invitation admits one caller.
+- **Choice of a file.** Drop exactly one file on the window. Its path goes to the worker in a file inside the disposable directory, never on a command line. Dropping does not send. A separate button does.
+- **Streaming.** [source.blood](experiments/tls/source.blood) opens the file once, hashes it in pieces of 256 KiB and sends it from the same handle. It refuses links, folders and a file that changes while it is hashed. A later change fails the digest at the receiver.
+- **Cancellation.** The TLS connection no longer blocks. The worker checks for a pause or cancellation at every wait and between pieces, removes its unfinished file and exits with 22. The window ends the process only if it has not reacted for 2.5 seconds.
+- **Name without hard links.** One rename that never replaces a file publishes the result, `renameat2` on Linux and `MoveFileExW` on Windows. It also works on FAT32.
+- **Mark of the web.** On NTFS a received file gets the internet zone, so Windows warns before it runs. FAT cannot store the mark.
+
+[Native run 52254294274](https://github.com/PatrykDz95/peerweft/actions/runs/52254294274) passed on Windows x64 and Linux x64: eight consent cases without a window, eight sender cases, three stops of the receiver, a transfer of 60 MiB and the same inbox cases on a FAT32 volume. A ninth sender case with a symbolic link runs on Linux only. Windows also passed accept, refuse, close and pause in the window and a dropped file. The peak was 8 MiB on each side on Linux. It is not measured on Windows. Dropping was simulated with the message that Windows posts, not by a person.
+
+CI found two faults on Windows that Linux could not show. The standard library did not write the mark, and it took the whole path as the file name when the path used backslashes.
+
+Everything still runs on 127.0.0.1 with disposable identities. The preview from `build.ps1` stays offline.
 
 ## Next action
 
-Bring the question into the main window of `host.blood`, next to invitation and pause, and let the pause button answer "no". Then implement cancellable streaming from a selected source instead of loading the entire file. Test on a filesystem without hard links, preserving existing destinations. The native guest path remains blocked on verified passive ICE and DTLS certificate access. A physical phone trial is still outstanding.
+Open an encrypted disposable profile. Take the password from the system store, pass it to OpenSSL through a callback, read the identity files through stable handles and choose the certificate as [renewal.py](renewal.py) does. Refuse a missing or wrong password without a prompt. The native guest path remains blocked on verified passive ICE and DTLS certificate access. A physical phone trial is still outstanding.
 
 ### Profile increment · 2026-12-27
 

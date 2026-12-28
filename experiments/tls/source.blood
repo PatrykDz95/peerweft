@@ -1,0 +1,35 @@
+namespace peerweft
+
+// A file to send. It is opened once and read in pieces, so its size does not
+// matter for memory. The name in the offer comes from the path, never from the
+// contents of a message.
+fn source_offer(fd:std.os.Fd,path:str) -> Offer needs { std.sys.Fs } fails { std.sys.IoError } {
+    let refused=Offer {op:"",name:"",size:0,hash:""}
+    let before=std.sys.Fs.stat_fd(fd)?
+    let name=base_name(path)
+    if before.kind!=std.sys.FileKind.File || check_name(name)==0 || before.len>1099511627776 {return refused}
+    let digest=[0u8;104]
+    if hash_step(mut digest,0,b"")!=1 {return refused}
+    let pos=0u64
+    while pos<before.len {
+        // Hashing a large file takes a while. It must end with the window.
+        if stopped() {return refused}
+        let n=std.num.min(before.len-pos,262144)
+        let part=std.sys.Fs.read_exact_at(fd,pos,n)?
+        if part.len()!=n || hash_step(mut digest,1,part)!=1 {return refused}
+        pos+=n
+    }
+    let after=std.sys.Fs.stat_fd(fd)?
+    if after.len!=before.len || after.modified!=before.modified || hash_step(mut digest,2,b"")!=1 {return refused}
+    Offer {op:"file",name:name,size:before.len,hash:hex_text(digest[..32])}
+}
+
+// The chosen path, one line of UTF-8 written by the window.
+fn chosen_source() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes=std.sys.Fs.read_regular_bounded_nofollow("source",4096)?
+    let path=bytes.to_str() ?? ""
+    for c in path.chars() {
+        if c<32 || c==127 {return ""}
+    }
+    path
+}
