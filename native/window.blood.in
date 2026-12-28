@@ -419,7 +419,7 @@ fn window(home:str) -> u8 needs { Desk, Job, Wide, Drop, Worker, Platform, std.s
                 if refusals>=3 {quiet=now+60000}
             }
         }
-        let open=slot!="" && token!="" && now>=ready
+        let open=slot!="" && token!="" && now>=ready && !paused
         Desk.enable(yes,if open {1} else {0})
         Desk.enable(no,if open {1} else {0})
         if slot=="" {

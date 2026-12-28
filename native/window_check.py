@@ -243,7 +243,7 @@ def main(binary):
             window.click(PAUSE)
             job["thread"].join(20)
             assert "error" in job, job
-            assert not user.IsWindowEnabled(window.item(YES)) and not user.IsWindowEnabled(window.item(SEND))
+            until(lambda: not any(user.IsWindowEnabled(window.item(x)) for x in (YES, SEND)))
             try:
                 desk.node.ping(peer)
                 raise AssertionError("Answered while paused")
