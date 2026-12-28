@@ -6,6 +6,44 @@
 
 ## Peerweft Web
 
+### Mobile redesign
+
+**Handoff for Claude · 2026-12-28 · base 545ef7e.** Planned, no UI changes yet.
+Start with M1 locally. Hosting is not required for design work. Read
+[guest security](WEB_SECURITY.md) and [the protocol](web/PROTOCOL.md) first.
+Use Polish UI and English documentation. Keep the existing dark navy and mint
+identity. Use AirDrop for device selection cues, Tailscale for connection
+status and Linear for typography and spacing. Keep the artwork original.
+
+- [ ] **M1 — Mobile layout.** In `web/index.html` and `web/style.css`, establish
+  consistent type, spacing, safe areas and touch targets of at least 44 CSS px.
+  Start with the connected screen. Make file transfer the main action, chat
+  secondary and disconnect easy to find. Support the keyboard and large text.
+- [ ] **M2 — Device view.** Show this phone and the connected computer as two
+  icons joined by a line. Use text and shape as well as color for connecting,
+  verifying, connected, interrupted and ended. Animate only during activity
+  and respect reduced motion. Show “Ten komputer” until an approved display
+  name is available. Render names as plain text. Never enumerate mesh peers
+  or infer identity from an IP address. Any new metadata needs separate
+  protocol review, explicit consent and negative tests.
+- [ ] **M3 — Transfer and connection details.** In `web/app.js` and
+  `web/files.js`, show direction, filename, bytes, progress, measured speed,
+  cancel and save. Compute speed from byte deltas over elapsed time. Reset
+  per file and clear stale values on stalls. Use WebRTC stats when available
+  for connection quality, with a neutral fallback for missing samples.
+  Never display invented metrics or log candidate addresses.
+- [ ] **M4 — Pairing and recovery.** Apply the layout to QR, manual entry,
+  full ICE reply and comparison. Keep all four groups readable, STUN consent
+  explicit and rejection available. Preserve pending downloads on disconnect.
+  Do not persist invitations or change trust, approval or transport behavior.
+- [ ] **M5 — Verify and hand off.** Extend `web/loopback.py` and browser unit
+  tests. Run `node --test web/*.test.mjs`, `python -m unittest test_web_build test_guest_page`
+  and `python web/loopback.py` in Chromium, Firefox and WebKit. Check widths
+  320, 390 and 430 CSS px, long filenames, offline state and reduced motion.
+  Capture before/after screenshots of entry, comparison and live transfer
+  with disposable fixtures only. Label simulations and keep real iPhone
+  testing separate. Record the tested commit, failures and next unchecked item.
+
 Planning baseline [f58263d](https://github.com/PatrykDz95/peerweft/commit/f58263db4a5ed93a3cb6c136f6881655f6b27b7a), 2026-12-27. Guest mode is experimental. Physical device compatibility is unverified. Start at the first unchecked item. Update the checklist and test evidence after each increment.
 
 **First usable result:** on the same Wi-Fi, a Windows user opens “Połącz telefon”, approves one foreground browser session and receives a photo from an iPhone. The phone receives a file back. No account, app install, terminal or user-operated VPS. Quick Connect v2 replaces manual phone signaling. Use Polish UI and English repository prose.
