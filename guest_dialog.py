@@ -1,5 +1,6 @@
 """One phone, one foreground session. The network part runs on its own thread."""
 
+from collections import deque
 import asyncio
 import contextlib
 import queue
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFileDialog,
+    QMessageBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -124,6 +126,9 @@ class GuestDialog(QDialog):
         super().__init__(window)
         self.url = hosted(url)
         self.node = window.n
+        if not hasattr(self.node, "phone_history"):
+            self.node.phone_history = deque(maxlen=20)
+        self.route = None
         try:
             self.phones = Phones(self.node, self.url) if self.url else None
         except sqlite3.Error as exc:
@@ -167,6 +172,7 @@ class GuestDialog(QDialog):
         self.remote.toggled.connect(self.full.setEnabled)
         self.remote.toggled.connect(lambda _: self.full.setChecked(False))
         intro.addWidget(self.full)
+        intro.addWidget(button("Historia połączeń", self.history))
         intro.addStretch()
         self.consent = QCheckBox("Ufam tej sieci i zgadzam się na stronę bez szyfrowania.")
         self.consent.setVisible(not self.url)
@@ -361,9 +367,12 @@ class GuestDialog(QDialog):
         self.generation = self.node._transition(0)
         if not self.generation:
             return self.offer()
+        self.route = (("Pełne ICE" if self.full.isChecked() else "STUN")
+                      if operator else "HTTPS · LAN" if self.url else "LAN")
         try:
             self.page = None if self.url else Page(host)
         except OSError:
+            self.record("network")
             self.status.setText(FAILURES["network"])
             return
         turn, active = self.turn, threading.Event()
@@ -394,8 +403,30 @@ class GuestDialog(QDialog):
         with contextlib.suppress(RuntimeError):
             self.event.emit(turn, kind, value)
 
+    def history(self):
+        box = QMessageBox(self)
+        box.setWindowTitle("Ostatnie próby połączenia telefonu")
+        box.setTextFormat(Qt.PlainText)
+        box.setText("Do 20 prób w pamięci programu · wybrany tryb i wynik")
+        box.setInformativeText("\n".join(self.node.phone_history) or "Brak prób.")
+        clear = box.addButton("Wyczyść", QMessageBox.DestructiveRole)
+        box.addButton(QMessageBox.Close)
+        box.exec()
+        if box.clickedButton() is clear:
+            self.node.phone_history.clear()
+
+    def record(self, outcome):
+        if self.route is None:
+            return
+        phase = "połączono" if self.live else "bez połączenia"
+        message = FAILURES.get(outcome, "Zakończono." if self.live else "Przerwano.")
+        self.node.phone_history.appendleft(
+            f"{time.strftime('%H:%M')} · {self.route} · {phase} · {message}")
+        self.route = None
+
     def stop(self):
         """End the session, forget its code and ignore everything it still reports."""
+        self.record(None)
         self.turn += 1
         self.timer.stop()
         if self.link:
@@ -436,7 +467,7 @@ class GuestDialog(QDialog):
 
     def tick(self):
         if self.link and not self.node.active(self.generation):
-            return self.conclude(FAILURES["paused"])
+            return self.conclude(FAILURES["paused"], "paused")
         left = max(0, int(self.deadline - time.monotonic())) if self.pages.currentIndex() == 1 else 0
         if self.link and self.link.full and not self.apply.isEnabled():
             self.scanning.setText("Na telefonie wybierz teraz „Kontynuuj”.")
@@ -505,7 +536,8 @@ class GuestDialog(QDialog):
         self.files([u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()])
         e.acceptProposedAction()
 
-    def conclude(self, reason):
+    def conclude(self, reason, outcome=None):
+        self.record(outcome)
         live = self.live
         self.stop()
         if live:
@@ -599,4 +631,4 @@ class GuestDialog(QDialog):
             elif not value and not self.live and time.monotonic() >= self.deadline:
                 value = "expired"
             self.conclude(FAILURES.get(value, "Telefon zakończył sesję." if self.live
-                                       else "Nie połączono. Pokaż nowy kod."))
+                                       else "Nie połączono. Pokaż nowy kod."), value)

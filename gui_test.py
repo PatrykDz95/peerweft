@@ -349,6 +349,22 @@ def guest_trial(w, folder):
     assert hosted.allowed.currentData() == "A" * 64
     hosted.remove_pin.click()
     assert hosted.allowed.count() == 1 and not hosted.phones.entries()
+    for _ in range(21):
+        hosted.route = "LAN"
+        hosted.record("secret.example/123456")
+    hosted.stop()
+    assert len(w.n.phone_history) == 20
+    assert all(row.endswith("Przerwano.") for row in w.n.phone_history)
+    hosted.route = "STUN"
+    hosted.conclude("secret", "mapping")
+    assert w.n.phone_history[0].endswith(guest_dialog.FAILURES["mapping"])
+    from PySide6.QtCore import QTimer as HistoryTimer
+    def clear_history():
+        box = hosted.findChild(guest_dialog.QMessageBox)
+        next(b for b in box.buttons() if b.text() == "Wyczyść").click()
+    HistoryTimer.singleShot(0, clear_history)
+    hosted.history()
+    assert not w.n.phone_history
     hosted.deleteLater()
     codes, draw = [], guest_dialog.qr
 

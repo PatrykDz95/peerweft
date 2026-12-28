@@ -292,3 +292,11 @@ and verified the complete web/loopback.py chromium run with loopback ICE
 enabled, file transfers both ways, enrollment, return, chat-only controls and
 deletion. Other browser persistence and real devices remain unverified.
 Next: provide bounded local diagnostics without invitation or endpoint data.
+
+Desktop diagnostics: record up to 20 completed attempts in memory per Node.
+Only keep minute, requested route, connected flag and a fixed outcome.
+Test unknown input, bounds, duplicate cleanup and deletion.
+
+Completed local diagnostics. Offscreen GUI passed, including clearing and
+unknown outcome redaction. Previous full Python suite: 277 run, 2 skipped.
+Next: terminate live remembered sessions on pin expiry or changed grants.
