@@ -1155,7 +1155,13 @@ class Window(QWidget):
     def startup(self, exe, shortcut):
         if os.path.lexists(shortcut):
             info = QFileInfo(str(shortcut))
-            if not info.isShortcut() or Path(info.symLinkTarget()) != exe:
+            # The shell may expand an 8.3 path or change drive-letter case.
+            target = info.symLinkTarget() if info.isShortcut() else ""
+            try:
+                ours = bool(target) and Path(target).samefile(exe)
+            except OSError:
+                ours = False
+            if not ours:
                 return self.message("W autostarcie istnieje inny skrót. Pozostawiono go bez zmian.")
             if self.ask_local("Wyłączyć uruchamianie Peerweft po zalogowaniu do Windows?"):
                 try:
@@ -1175,7 +1181,7 @@ class Window(QWidget):
         exe = Path(__file__).resolve().parent.parent / "Peerweft.exe"
         startup = Path(os.getenv("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs/Startup"
         if (sys.platform == "win32" and startup.is_absolute() and startup.is_dir()
-                and exe.is_file() and Path(sys.executable).parent == Path(__file__).resolve().parent):
+                and exe.is_file() and Path(sys.executable).resolve().parent == Path(__file__).resolve().parent):
             shortcut = startup / (QApplication.applicationName() + ".lnk")
             actions.append("Autostart Windows · " + ("wyłącz" if os.path.lexists(shortcut) else "włącz"))
         choice, ok = QInputDialog.getItem(

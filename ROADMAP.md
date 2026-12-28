@@ -146,3 +146,8 @@ First increment: added optional STUN, HTTPS-only manual invitation entry and exp
 - Added per-entry cancellation, folder snapshots, explicit Windows login shortcut and session-only origin choice. Local checks: 34 node tests including cancel after first chunk, 3 archive tests and offscreen gui_test.py passed. Windows shortcut creation/removal is tested in a temporary directory on Windows CI only.
 - Field test: on a clean Windows profile enable and disable login launch, verify a nested ZIP and interrupt a multi-chunk upload. Confirm the next file arrives and no incomplete file appears in the inbox. Private resumable parts follow the existing retention policy.
 - Remote trial: use Settings > Network > HTTPS phone page, confirm the verified origin, select STUN and opt in on the phone dialog. Open that same origin over cellular and paste the invitation from a private channel. Reject a mismatch and retry with a fresh code. Compare messages and file bytes both ways. Record NAT failures separately. Do not mark persistent pairing, full ICE, independent review or signing complete.
+
+Windows trial 52300091003 failed when switching off a temporary shortcut.
+The runner uses a short profile path. Compare filesystem identity after Qt
+resolves the shortcut and keep refusing unknown or missing targets. Recheck
+the Windows create/remove cycle before distributing the preview.
