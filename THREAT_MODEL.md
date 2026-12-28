@@ -163,17 +163,26 @@ channel used to forward it. The comparison must use an authenticated channel.
 
 ## Desktop convenience controls
 
-Cancellation removes one persistent queue entry and stops its specific worker
-at the next check. A blocked socket, connection or hash may finish first.
-It cannot retract delivered bytes. The receiver treats interruption like a
-disconnect and retains private resumable parts under its normal expiry policy.
+Either side can end one transfer. The sender removes its queue entry, the
+receiver deletes its unfinished file. Both close the connection at once, also
+while the other person still decides. Only a running hash finishes first.
+Delivered bytes cannot be retracted. The receiver answers the next automatic
+attempt for the same file within ten minutes with a refusal, without a question.
+After a lost connection the receiver keeps the private part for a resume.
 
-Folder sending creates a user-selected new ZIP outside the source and profile.
-Confirm the destination peer and local copy first. Use only a stable trusted
-source. Reject links, reparse points, hidden or ambiguous names, profile data,
-non-regular entries, nested targets, over 10,000 entries, depth over 32 and
-payloads above 4 GiB. Never auto-extract on receipt. The ZIP is unencrypted
-on disk. Concurrent hostile local filesystem changes are outside this model.
+Another thread ends a TLS connection only through `wire.hang_up`. Python's
+`SSLSocket.shutdown` drops the encryption before it closes the socket, so the
+transfer thread could have sent or accepted plain bytes in between.
+
+Folder sending first lists the folder and asks with the number of files, the
+size and the device. It then packs exactly the listed files into a ZIP in the
+profile, readable only by the user, and deletes it with the queue entry or at
+the next start. Hidden and system files are skipped and counted, for example
+`.env`, `.git` or `desktop.ini`. Links, reparse points, other volumes, special
+files, ambiguous names, the profile itself, over 10,000 entries, depth over 32
+and more than 4 GB are refused. A file that changes meanwhile ends the packing.
+The receiver never unpacks by itself. The ZIP is unencrypted on disk like the
+source. Concurrent hostile local filesystem changes are outside this model.
 
 The optional Windows shortcut starts only the packaged launcher after consent.
 No service, elevation or background installation. Keep the unpacked application

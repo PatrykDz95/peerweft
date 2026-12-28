@@ -69,6 +69,9 @@ jobs:
             echo disposable | gnome-keyring-daemon --unlock --components=secrets
             python -m unittest -v test_keystore.System'
       - run: python gui_test.py
+        env:
+          # A manual run prints pictures of the disposable test profile.
+          PW_SHOTS: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
   ice-loopback:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

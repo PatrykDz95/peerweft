@@ -57,7 +57,7 @@ See the [standalone Blood GTK experiment](experiments/gtk/README.md) for a Linux
 | [renewal.py](renewal.py) | Yearly certificates and their confirmed renewal |
 | [pairing.py](pairing.py) | Commitment and code that two people compare while pairing |
 | [node.py](node.py) | IPv4 sockets, discovery, pairing, messaging and file I/O |
-| [desktop.py](desktop.py), [guest_dialog.py](guest_dialog.py) and [extras.py](extras.py) | Qt desktop, the phone window, persistent queue, folder copies and BLE battery readings |
+| [desktop.py](desktop.py), [dialogs.py](dialogs.py), [guest_dialog.py](guest_dialog.py) and [extras.py](extras.py) | Qt desktop, the phone window, persistent queue, folder copies and BLE battery readings |
 
 Each request opens a TLS connection. An eight-byte header carries the PW marker, version, kind and big-endian payload length. Control frames contain UTF-8 JSON. Binary chunks are at most 256 KiB. Blood operates on session buffers owned by the host.
 

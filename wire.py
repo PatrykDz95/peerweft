@@ -1,12 +1,15 @@
 """Binary framing and certificate-backed transports for Peerweft."""
 
+import contextlib
 import ctypes as C
 import datetime as dt
 import hashlib
 import json
 import os
+import socket
 import ssl
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -114,6 +117,41 @@ def recv(s, phase, operation=None):
         # Shown to the user. The other device chose the text.
         raise ValueError("".join(c if c.isprintable() else " " for c in result["error"][:200]))
     return result
+
+
+def hang_up(s):
+    """End a connection that another thread may be using.
+
+    SSLSocket.shutdown drops the encryption before it closes the socket. In
+    between the other thread could send or accept plain bytes.
+    """
+    with contextlib.suppress(OSError):
+        socket.socket.shutdown(s, socket.SHUT_RDWR)
+
+
+class Halt(threading.Event):
+    """Ends one transfer, also while it waits for the other side."""
+
+    def __init__(self):
+        super().__init__()
+        self.guard, self.sock, self.job = threading.Lock(), None, None
+
+    def attach(self, s):
+        with self.guard:
+            self.sock = s
+            if self.is_set():
+                raise ConnectionAbortedError("Przerwano")
+
+    def detach(self):
+        # A closed descriptor may soon belong to another connection.
+        with self.guard:
+            self.sock = None
+
+    def set(self):
+        with self.guard:
+            super().set()
+            if self.sock is not None:
+                hang_up(self.sock)
 
 
 def fingerprint(der):

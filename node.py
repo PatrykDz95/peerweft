@@ -27,6 +27,7 @@ from origin import mark
 from renewal import Renewal, owner, parse, same_key, trust
 from private_dns import PrivateDNS
 from wire import (
+    Halt,
     Transfer,
     canonical,
     context,
@@ -42,6 +43,7 @@ from wire import (
 
 SERVICE = "_peerweft._tcp.local."
 BUSY = "Transfer już trwa"
+STOPPED = 600
 ANNOUNCE = 5
 # Connections that have not proved a paired identity: per address, and together
 # for all addresses that never proved one.
@@ -265,6 +267,8 @@ class Node(Discovery):
         self.expected = {}
         self.onepair = threading.Lock()
         self.near, self.up, self.jobs, self.busy, self.feeds = {}, {}, {}, set(), {}
+        # Incoming files that a person can stop, and those that were stopped.
+        self.incoming, self.stopped = {}, {}
         self._session = ctypes.create_string_buffer(17)
         self.invites = {}
         self.z = self.info = None
@@ -832,10 +836,15 @@ class Node(Discovery):
         if not re.fullmatch("[a-f0-9]{64}", token) or not 0 <= size <= 2**40:
             raise ValueError("Błędny plik")
 
+        stop = Halt()
         with self.lock:
             if token in self.busy:
                 return dict(error=BUSY)
+            # The sender tries again by itself. One answer ends that.
+            if time.monotonic() - self.stopped.pop((k, token), -STOPPED) < STOPPED:
+                return dict(error="Odbiorca przerwał transfer")
             self.busy.add(token)
+            self.incoming[token] = stop
         try:
             tmp = self.path / (k + token + ".part")
             missing = size - min(size, tmp.stat().st_size if tmp.exists() else 0)
@@ -859,8 +868,11 @@ class Node(Discovery):
                 ):
                     return dict(error="Brak miejsca lub uprawnień")
                 self.expected[token] = size - pos
-            flow = Transfer(size, pos, lambda: self.active(generation) and self.peers.get(k) is p)
+            flow = Transfer(size, pos, lambda: not stop.is_set() and self.active(generation)
+                            and self.peers.get(k) is p)
             send(s, 6, dict(offset=pos))
+            stop.attach(s)
+            self.jobs[token] = ("↓ " + name, pos, size, k)
             with tmp.open("ab") as out:
                 while flow.remaining_chunk:
                     if not flow.authorized():
@@ -871,6 +883,8 @@ class Node(Discovery):
                     pos += len(chunk)
                     self.expected[token] = size - pos
                     self.jobs[token] = ("↓ " + name, pos, size, k)
+            # All bytes are here. From now on the file is complete or refused.
+            stop.detach()
             verified = digest(tmp) == token
             if not verified:
                 tmp.unlink()
@@ -891,12 +905,28 @@ class Node(Discovery):
             self.log(p["name"], "↓ " + dest.name)
             return dict(ok=True)
         finally:
+            stop.detach()
             self.jobs.pop(token, None)
             with self.lock:
+                if self.incoming.pop(token).is_set():
+                    # The person does not want it. Keep nothing for a resume.
+                    (self.path / (k + token + ".part")).unlink(missing_ok=True)
                 self.busy.remove(token)
                 self.expected.pop(token, None)
                 if k not in self.peers:
                     self.discard_parts(k)
+
+    def stop_receiving(self, token):
+        """End one incoming file and refuse the next attempt of its sender."""
+        with self.lock:
+            stop, job = self.incoming.get(token), self.jobs.get(token)
+            if not stop or not job or stop.sock is None:
+                return False
+            while len(self.stopped) >= 256:
+                self.stopped.pop(next(iter(self.stopped)))
+            self.stopped[job[3], token] = time.monotonic()
+            stop.set()
+            return True
 
     def room(self, reserve):
         """Free space after the reserve and the rest of files on their way."""
@@ -918,11 +948,8 @@ class Node(Discovery):
         return token
 
     def push(self, k, path, stop=None):
-        def running():
-            return stop is None or not stop.is_set()
-
-        if not running():
-            raise ConnectionAbortedError("Anulowano")
+        stop = stop or Halt()
+        stop.attach(None)
         if k not in self.peers:
             k = self.dns.lookup(k) or k
         generation = self._transition(0)
@@ -930,13 +957,10 @@ class Node(Discovery):
         path = Path(path)
         size = path.stat().st_size
         token = self.file_hash(path)
-        if not running():
-            raise ConnectionAbortedError("Anulowano")
-        job = secrets.token_hex(8)
+        job = stop.job = secrets.token_hex(8)
         try:
             with self.connect(k) as s, path.open("rb") as f:
-                if not running():
-                    raise ConnectionAbortedError("Anulowano")
+                stop.attach(s)
                 send(
                     s,
                     3,
@@ -950,7 +974,7 @@ class Node(Discovery):
                         raise ConnectionRefusedError(BUSY) from None
                     raise
                 pos = int(result["offset"])
-                flow = Transfer(size, pos, lambda: running() and self.active(generation)
+                flow = Transfer(size, pos, lambda: not stop.is_set() and self.active(generation)
                                 and self.peers.get(k) is p)
                 f.seek(pos)
                 while flow.remaining_chunk:
@@ -973,6 +997,7 @@ class Node(Discovery):
             self.hashes.pop(path, None)
             raise
         finally:
+            stop.detach()
             self.jobs.pop(job, None)
 
     def subscribe(self, topic):

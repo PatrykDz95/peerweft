@@ -13,7 +13,7 @@ from collections import OrderedDict
 from typing import NamedTuple, Protocol
 
 from renewal import owner
-from wire import recv, send
+from wire import hang_up, recv, send
 
 
 def endpoint(value):
@@ -148,8 +148,7 @@ class Mesh:
                     transport.close()
             for uid, sock in self.idle.copy().items():
                 if key is None or uid == key:
-                    with contextlib.suppress(OSError):
-                        sock.shutdown(socket.SHUT_RDWR)
+                    hang_up(sock)
 
     def maintain(self):
         n = self.node

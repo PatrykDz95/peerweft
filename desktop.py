@@ -52,8 +52,9 @@ from PySide6.QtWidgets import (
 )
 
 import keystore
+from dialogs import Settings, Transfers
 from direct import unavailable
-from extras import Backup, Outbox, battery, nearby, pack_folder
+from extras import Backup, Outbox, battery, nearby, survey
 from invitation import Refused, export, load
 from node import Node, addresses, bg, label
 from wire import core
@@ -82,6 +83,12 @@ QComboBox{border:1px solid #343e51;border-radius:9px;padding:8px 14px;background
 QListWidget{outline:0;background:#161c28;border-radius:13px;border:1px solid #283142;padding:6px}
 QListWidget::item{border-radius:8px;padding:12px}
 QListWidget::item:selected{background:#23413f;color:#90f7d8}
+QFrame#card{background:#161c28;border-radius:13px;border:1px solid #283142}
+QFrame#card QLabel{background:transparent}
+QLabel#name{font-weight:600}
+QProgressBar{border:0;border-radius:3px;background:#283142}
+QProgressBar::chunk{border-radius:3px;background:#82ebce}
+QScrollArea{border:0}
 QMenu::item{padding:10px}
 QMenu::item:selected{background:#25413f}
 """
@@ -126,8 +133,8 @@ def pace(previous, now, pos):
     return now, pos, latest if not rate else rate * 0.7 + latest * 0.3
 
 
-def progress(name, pos, size, rate):
-    text = f"{name}   {pos * 100 / max(size, 1):.0f}%"
+def measured(pos, size, rate):
+    text = f"{pos * 100 / max(size, 1):.0f}%"
     if rate < 1 or pos >= size:
         return text
     speed = f"{rate / 1e6:.1f} MB/s" if rate >= 1e5 else f"{rate / 1e3:.0f} kB/s"
@@ -136,6 +143,18 @@ def progress(name, pos, size, rate):
                  else f"{left / 3600:.1f} h")
     # Polish decimal comma. The file name keeps its dots.
     return f"{text}   " + speed.replace(".", ",") + "   ok. " + remaining.replace(".", ",")
+
+
+def progress(name, pos, size, rate):
+    return f"{name}   {measured(pos, size, rate)}"
+
+
+def amount(size):
+    """A size for people, with a Polish decimal comma."""
+    for unit, limit in (("B", 1000), ("kB", 1e6), ("MB", 1e9), ("GB", float("inf"))):
+        if size < limit:
+            value = size / (limit / 1000 if unit != "GB" else 1e9)
+            return (f"{value:.0f} {unit}" if unit in ("B", "kB") else f"{value:.1f} {unit}").replace(".", ",")
 
 
 class Map(QWidget):
@@ -521,6 +540,7 @@ class Window(QWidget):
         self.backup = Backup(self.n)
         self.outbox = Outbox(self.n)
         self.dialogs = {}
+        self.panel = None
         self.paces = {}
         self.prev = None
         self.until = 0
@@ -551,6 +571,7 @@ class Window(QWidget):
         self.info.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.reveal = button("Zezwól na parowanie", self.unlock)
         row(base, self.info, None, self.reveal)
+        self.transfers_button = button("Transfery", self.transfers)
         body = QHBoxLayout()
         body.setSpacing(18)
         base.addLayout(body, 5)
@@ -561,11 +582,8 @@ class Window(QWidget):
             txt("Moja sieć", "title"),
             None,
             button("Powiększ ↗", lambda: self.map.expand()),
-            button("Kolejka", self.queue),
-            button(
-                "Odebrane ↗",
-                lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.n.inbox))),
-            ),
+            self.transfers_button,
+            button("Odebrane ↗", self.open_inbox),
         )
         self.map = Map(self)
         left.addWidget(self.map, 5)
@@ -812,6 +830,11 @@ class Window(QWidget):
                 self.activity.addItem("Tutaj pojawią się wiadomości i transfery.")
         jobs = n.jobs.copy()
         self.paces = {job: pace(self.paces.get(job), now, item[1]) for job, item in jobs.items()}
+        waiting = len(self.outbox.items()) + len(self.n.incoming)
+        self.transfers_button.setText(f"Transfery ({waiting})" if waiting else "Transfery")
+        if self.panel and self.panel.isVisible():
+            self.panel.refresh(self.paces, lambda pos, size, rate: measured(
+                pos, size, rate[2] if rate else 0))
         if now > self.until:
             self.footer.setText(
                 "      ".join(
@@ -848,6 +871,12 @@ class Window(QWidget):
             self.task(lambda: self.n.pair(host, port), "Połączono")
 
     def files(self, k, paths):
+        folders = [p for p in paths if Path(p).is_dir()]
+        paths = [p for p in paths if p not in folders]
+        for folder in folders[:1] if k else []:
+            self.send_folder(k, folder)
+        if len(folders) > 1:
+            self.message("Wyślij foldery pojedynczo")
         if k and paths:
             try:
                 self.outbox.add(k, paths)
@@ -855,62 +884,50 @@ class Window(QWidget):
             except Exception as e:
                 self.message(str(e))
 
+    def peer_name(self, k):
+        return self.n.peers.get(k, {}).get("name", "?")
+
     def queue_status(self, i):
         if self.outbox.in_progress(i):
-            return "Wysyłanie"
+            return "Czeka na drugą stronę"
         if self.n.paused:
             return "Wstrzymano"
         delay = self.outbox.retry_seconds(i)
         return f"Ponowna próba za ok. {delay} s" if delay else "W kolejce"
 
-    def queue(self):
-        items = self.outbox.items()
-        if not items:
-            return self.message("Kolejka jest pusta")
-        names = [
-            str(i)
-            + "  ·  "
-            + Path(path).name
-            + "  →  "
-            + self.n.peers.get(k, {}).get("name", "?")
-            + "  ·  " + self.queue_status(i)
-            for i, k, path, *_ in items
-        ]
-        x, ok = QInputDialog.getItem(
-            self,
-            "Kolejka",
-            "Anuluj wysyłanie lub usuń z kolejki. Wysłanych danych nie można cofnąć.",
-            names,
-            0,
-            False,
-        )
-        if ok:
-            self.outbox.remove(items[names.index(x)][0])
+    def transfers(self):
+        self.panel = self.panel or Transfers(self)
+        self.panel.show()
+        self.panel.raise_()
+        self.refresh()
 
     def pick_folder(self):
         key = self.key()
-        if not key:
-            return
-        peer = self.n.peers[key]
-        source = QFileDialog.getExistingDirectory(self, "Wybierz folder do wysłania")
-        if not source:
-            return
-        target, _ = QFileDialog.getSaveFileName(
-            self, "Zapisz nowy ZIP poza folderem", source + ".zip", "Archiwum (*.zip)")
-        if not target or not self.ask_local(
-                f"Wysłać cały folder {source} wraz z podfolderami do {peer['name']}?"
-                f"\nKopia ZIP pozostanie na dysku: {target}"):
+        source = key and QFileDialog.getExistingDirectory(self, "Wybierz folder do wysłania")
+        if source:
+            self.send_folder(key, source)
+
+    def send_folder(self, key, source):
+        peer = self.n.peers.get(key)
+        if not peer:
             return
 
         def work():
-            pack_folder(source, target, self.profile_root)
-            with self.n.lock:
-                if self.n.closed.is_set() or self.n.peers.get(key) is not peer:
-                    raise ValueError("Urządzenie nie jest już dostępne.")
-                self.outbox.add(key, [target])
+            entries, total, skipped = survey(source, self.profile_root)
+            count = sum(not folder for _, _, folder, _ in entries)
+            note = f"\nPominięto ukryte pozycje: {skipped}." if skipped else ""
+            if not self.ask(f"Wysłać folder „{entries[0][1]}” do {peer['name']}?\n"
+                            f"Pliki: {count}, razem {amount(total)}.{note}\n"
+                            "Druga strona dostanie jeden plik ZIP."):
+                return "Nie wysłano folderu"
+            if self.n.peers.get(key) is not peer:
+                raise ValueError("Urządzenie nie jest już dostępne")
+            self.notice.emit("Pakuję folder…")
+            self.outbox.add_folder(key, entries, total)
+            return "Dodano folder do kolejki"
 
-        self.message("Pakuję folder…")
-        self.task(work, "Dodano ZIP do kolejki")
+        self.message("Sprawdzam folder…")
+        self.task(work, None)
 
     def pick(self):
         if self.key():
@@ -1020,46 +1037,29 @@ class Window(QWidget):
         self.web_origin = url
         self.message("Zmieniono stronę telefonu do końca tego uruchomienia.")
 
-    def network_settings(self):
+    def toggle_visible(self):
+        if self.n.hidden:
+            self.n.show(True)
+            return self.message("Sparowane komputery znów wykryją zmianę adresu")
+        if self.ask_local(
+            "Nie ogłaszać tego komputera w sieci lokalnej? Ten komputer nadal wykryje "
+            "inne. Nowe urządzenie trzeba będzie połączyć przez wpisanie adresu, a po "
+            "zmianie adresu połączenie musi zacząć ten komputer."
+        ):
+            self.n.show(False)
+            self.message("Ten komputer nie ogłasza się w sieci lokalnej")
+
+    def find_by_dns(self):
+        name, ok = QInputDialog.getText(self, "Prywatny DNS", "Pełna nazwa urządzenia")
+        if ok:
+            key = self.n.dns.lookup(name)
+            if key:
+                self.select(key)
+            else:
+                self.message("Nie znaleziono sparowanego urządzenia")
+
+    def toggle_dns(self):
         dns = self.n.dns
-        status = f"127.0.0.1:{dns.port}" if dns.port else (dns.error or "wyłączony")
-        actions = ["Wyłącz DNS" if dns.port else "Włącz DNS", "Znajdź po nazwie DNS",
-                   "Serwer STUN do połączeń bezpośrednich",
-                   "Pokaż ten komputer w sieci lokalnej" if self.n.hidden else
-                   "Ukryj ten komputer w sieci lokalnej", "Strona HTTPS do połączeń z telefonem"]
-        choice, ok = QInputDialog.getItem(
-            self, "Sieć Peerweft",
-            f"Telefon poza domem: wybierz stronę HTTPS i serwer STUN.\n"
-            f"DNS: {status} · tylko na tym komputerze · port danych: {self.n.port}",
-            actions, 0, False,
-        )
-        if not ok:
-            return
-        if choice == actions[4]:
-            return self.phone_origin()
-        if choice == actions[2]:
-            return self.stun_settings()
-        if choice == actions[3]:
-            if self.n.hidden:
-                self.n.show(True)
-                return self.message("Sparowane komputery znów wykryją zmianę adresu")
-            if self.ask_local(
-                "Nie ogłaszać tego komputera w sieci lokalnej? Ten komputer nadal wykryje "
-                "inne. Nowe urządzenie trzeba będzie połączyć przez wpisanie adresu, a po "
-                "zmianie adresu połączenie musi zacząć ten komputer."
-            ):
-                self.n.show(False)
-                self.message("Ten komputer nie ogłasza się w sieci lokalnej")
-            return
-        if choice == actions[1]:
-            name, ok = QInputDialog.getText(self, "Prywatny DNS", "Pełna nazwa urządzenia")
-            if ok:
-                key = dns.lookup(name)
-                if key:
-                    self.select(key)
-                else:
-                    self.message("Nie znaleziono sparowanego urządzenia")
-            return
         try:
             if dns.port:
                 dns.close(disable=True)
@@ -1175,36 +1175,31 @@ class Window(QWidget):
                 return self.message("Nie udało się utworzyć skrótu.")
             self.message("Dodano skrót do autostartu.")
 
-    def settings(self):
-        actions = ["Zmień nazwę", "Otwórz folder odebranych plików", "Utwórz nowy profil", "Sieć i prywatny DNS",
-                   "Wyczyść historię"]
+    def autostart(self):
+        """The packaged launcher and its shortcut, or None outside a Windows package."""
         exe = Path(__file__).resolve().parent.parent / "Peerweft.exe"
-        startup = Path(os.getenv("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs/Startup"
-        if (sys.platform == "win32" and startup.is_absolute() and startup.is_dir()
-                and exe.is_file() and Path(sys.executable).resolve().parent == Path(__file__).resolve().parent):
-            shortcut = startup / (QApplication.applicationName() + ".lnk")
-            actions.append("Autostart Windows · " + ("wyłącz" if os.path.lexists(shortcut) else "włącz"))
-        choice, ok = QInputDialog.getItem(
-            self, "Ustawienia", "Profil · " + self.n.uid[:16] + "\n" + key_status(self.n.path),
-            actions, 0, False
-        )
-        if not ok:
-            return
-        if len(actions) == 6 and choice == actions[5]:
-            return self.startup(exe, shortcut)
-        if choice == actions[1]:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.n.inbox)))
-            return
-        if choice == actions[3]:
-            return self.network_settings()
-        if choice == actions[2]:
-            return self.fresh_profile()
-        if choice == actions[4]:
-            if self.ask_local("Usunąć wszystkie wiadomości i wpisy o transferach z tego "
-                              "komputera? Odebrane pliki pozostaną."):
-                self.n.clear_history()
-                self.message("Wyczyszczono historię")
-            return
+        folder = Path(os.getenv("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs/Startup"
+        if (sys.platform == "win32" and folder.is_absolute() and folder.is_dir() and exe.is_file()
+                and Path(sys.executable).resolve().parent == Path(__file__).resolve().parent):
+            return exe, folder / (QApplication.applicationName() + ".lnk")
+        return None
+
+    def settings(self):
+        Settings(self).exec()
+
+    def key_text(self):
+        return key_status(self.n.path)
+
+    def open_inbox(self):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.n.inbox)))
+
+    def clear_history(self):
+        if self.ask_local("Usunąć wszystkie wiadomości i wpisy o transferach z tego "
+                          "komputera? Odebrane pliki pozostaną."):
+            self.n.clear_history()
+            self.message("Wyczyszczono historię")
+
+    def rename(self):
         name, ok = QInputDialog.getText(
             self,
             "Ustawienia",

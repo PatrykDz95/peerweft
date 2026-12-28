@@ -1,0 +1,223 @@
+"""Transfers and settings windows of the desktop."""
+
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+
+def words(text, kind="muted"):
+    # Names and texts of other devices are never markup.
+    w = QLabel(text)
+    w.setObjectName(kind)
+    w.setTextFormat(Qt.PlainText)
+    w.setWordWrap(True)
+    return w
+
+
+class Panel(QDialog):
+    """A titled window with a scrolling column."""
+
+    def __init__(self, owner, title, width, height):
+        super().__init__(owner)
+        self.ui = owner
+        self.setWindowTitle("Peerweft · " + title)
+        self.resize(width, height)
+        base = QVBoxLayout(self)
+        base.setContentsMargins(24, 20, 24, 20)
+        base.setSpacing(14)
+        base.addWidget(words(title, "title"))
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        base.addWidget(area, 1)
+        inside = QWidget()
+        area.setWidget(inside)
+        self.column = QVBoxLayout(inside)
+        self.column.setContentsMargins(0, 0, 8, 0)
+        self.column.setSpacing(12)
+        self.base = base
+
+
+class Entry(QFrame):
+    """One transfer. The button always belongs to this transfer."""
+
+    def __init__(self, stop):
+        super().__init__()
+        self.setObjectName("card")
+        line = QHBoxLayout(self)
+        line.setContentsMargins(16, 12, 12, 12)
+        text = QVBoxLayout()
+        text.setSpacing(6)
+        line.addLayout(text, 1)
+        self.name, self.state = words("", "name"), words("")
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(6)
+        self.bar.setRange(0, 1000)
+        for w in (self.name, self.state, self.bar):
+            text.addWidget(w)
+        self.button = QPushButton()
+        self.button.clicked.connect(lambda: stop())
+        line.addWidget(self.button)
+
+    def show_state(self, name, state, done, size, action):
+        self.name.setText(name)
+        self.state.setText(state)
+        self.bar.setVisible(done is not None)
+        if done is not None:
+            self.bar.setValue(done * 1000 // max(size, 1))
+        self.button.setText(action)
+
+
+class Transfers(Panel):
+    def __init__(self, owner):
+        super().__init__(owner, "Transfery", 640, 460)
+        self.rows = {}
+        self.empty = words("Nic nie jest wysyłane ani odbierane.")
+        self.column.addWidget(self.empty)
+        self.column.addStretch()
+        self.base.addWidget(words("Przerwanie nie cofa danych, które druga strona już odebrała."))
+
+    def refresh(self, paces, describe):
+        ui, wanted = self.ui, {}
+        jobs = ui.n.jobs.copy()
+        for token in list(ui.n.incoming):
+            job = jobs.get(token)
+            if job:
+                name, done, size, key = job
+                wanted["in", token] = (
+                    name, f"Od {ui.peer_name(key)} · " + describe(done, size, paces.get(token)),
+                    done, size, "Przerwij")
+        for i, key, path, size, *_ in ui.outbox.items():
+            stop = ui.outbox.sending.get(i)
+            job = jobs.get(getattr(stop, "job", None))
+            to = f"Do {ui.peer_name(key)} · "
+            if job:
+                state = to + describe(job[1], job[2], paces.get(stop.job))
+                wanted["out", i] = "↑ " + Path(path).name, state, job[1], job[2], "Przerwij"
+            else:
+                wanted["out", i] = (
+                    "↑ " + Path(path).name, to + ui.queue_status(i), None, size,
+                    "Przerwij" if stop else "Usuń")
+        for key in [k for k in self.rows if k not in wanted]:
+            row = self.rows.pop(key)
+            self.column.removeWidget(row)
+            row.deleteLater()
+        for key, values in wanted.items():
+            if key not in self.rows:
+                self.rows[key] = Entry(lambda key=key: self.stop(*key))
+                self.column.insertWidget(self.column.count() - 1, self.rows[key])
+            self.rows[key].show_state(*values)
+        self.empty.setVisible(not wanted)
+
+    def stop(self, direction, ident):
+        if direction == "in":
+            self.ui.n.stop_receiving(ident)
+        else:
+            self.ui.outbox.remove(ident)
+        self.ui.refresh()
+
+
+class Settings(Panel):
+    """Everyday settings first. Network details stay folded."""
+
+    def __init__(self, owner):
+        super().__init__(owner, "Ustawienia", 660, 560)
+        self.advanced = False
+        self.buttons = {}
+        self.body = None
+        self.build()
+
+    def build(self):
+        ui, node = self.ui, self.ui.n
+        if self.body:
+            self.column.removeWidget(self.body)
+            self.body.deleteLater()
+        self.buttons = {}
+        self.body = QWidget()
+        box = QVBoxLayout(self.body)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(10)
+        self.column.addWidget(self.body)
+
+        self.head(box, "Ten komputer")
+        self.line(box, "name", "Nazwa", node.name + ". Zmiana działa po ponownym otwarciu.",
+                  "Zmień", ui.rename)
+        self.line(box, "inbox", "Odebrane pliki", str(node.inbox), "Otwórz", ui.open_inbox)
+        autostart = ui.autostart()
+        if autostart:
+            on = autostart[1].is_symlink() or autostart[1].exists()
+            self.line(box, "startup", "Start razem z Windows", "Włączony" if on else "Wyłączony",
+                      "Wyłącz" if on else "Włącz", lambda: ui.startup(*autostart))
+
+        self.head(box, "Prywatność")
+        self.line(box, "visible", "Widoczność w sieci lokalnej",
+                  "Ukryty. Nowe urządzenie trzeba połączyć przez adres." if node.hidden else
+                  "Inne urządzenia w sieci widzą ten komputer.",
+                  "Pokaż" if node.hidden else "Ukryj", ui.toggle_visible)
+        self.line(box, "history", "Historia", "Wiadomości i transfery zapisane na tym komputerze.",
+                  "Wyczyść", ui.clear_history)
+        box.addWidget(words(ui.key_text()))
+
+        self.line(box, "advanced", "Zaawansowane", "DNS, STUN, strona telefonu i nowy profil.",
+                  "Zwiń" if self.advanced else "Rozwiń", self.fold)
+        if self.advanced:
+            dns = node.dns
+            self.line(box, "dns", "Prywatny DNS",
+                      f"Działa na 127.0.0.1:{dns.port}" if dns.port else (dns.error or "Wyłączony"),
+                      "Wyłącz" if dns.port else "Włącz", ui.toggle_dns)
+            self.line(box, "find", "Szukaj po nazwie DNS", "Zaznacza sparowane urządzenie.",
+                      "Szukaj", ui.find_by_dns)
+            stun = node.direct.stun
+            self.line(box, "stun", "Serwer STUN", "Połączenia bezpośrednie między sieciami. "
+                      + (f"Wybrany: {stun[0]}:{stun[1]}" if stun else "Nie wybrano."),
+                      "Ustaw", ui.stun_settings)
+            self.line(box, "origin", "Strona HTTPS telefonu",
+                      ui.web_origin or "Telefon otwiera stronę z tego komputera.",
+                      "Ustaw", ui.phone_origin)
+            self.line(box, "fresh", "Nowy profil", "Nowy klucz. Wszystkie urządzenia trzeba "
+                      "sparować od nowa.", "Utwórz", ui.fresh_profile)
+            box.addWidget(words(f"Profil {node.uid[:16]} · port danych {node.port}"))
+        box.addStretch()
+
+    def head(self, box, text):
+        box.addWidget(words(text, "status"))
+
+    def line(self, box, ident, title, about, action, slot):
+        card = QFrame()
+        card.setObjectName("card")
+        line = QHBoxLayout(card)
+        line.setContentsMargins(16, 10, 12, 10)
+        text = QVBoxLayout()
+        text.setSpacing(3)
+        text.addWidget(words(title, "name"))
+        text.addWidget(words(about))
+        line.addLayout(text, 1)
+        button = QPushButton(action)
+        button.setAccessibleName(f"{title}: {action}")
+
+        def run():
+            slot()
+            # The slot may have closed the application or this window.
+            if not self.ui.n.closed.is_set():
+                self.build()
+
+        button.clicked.connect(run)
+        line.addWidget(button)
+        box.addWidget(card)
+        self.buttons[ident] = button
+
+    def fold(self):
+        self.advanced = not self.advanced
