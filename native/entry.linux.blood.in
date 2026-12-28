@@ -1,0 +1,13 @@
+namespace peerweft
+
+// Tests only. The harness takes the place of the window.
+pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError } {
+    let args=std.os.args()
+    if args.len()!=1 {return 9}
+    // A caller that leaves would otherwise end the process on Linux.
+    provide { std.sys.SystemProcess } {std.sys.Process.ignore_sigpipe()}
+    provide { Tls, Pki, Platform, MoveFile, std.mem.Arena, std.sys.SystemFs, std.sys.Clock.Live } {
+        if args[0]=="--create" {return if create_identity()? {0} else {21}}
+        run_worker(args[0])
+    }
+}

@@ -1,0 +1,62 @@
+namespace peerweft
+
+// DPAPI encrypts the password for the signed-in user, in the format of
+// keystore.py. Structures with pointers live in memory of the system.
+const STORE: str = "dpapi"
+// On Windows reuse would let another program take over the port.
+const REUSE: i64 = 0
+
+extern service Platform {
+    fn protect(@ptr input:[u64],about:u64,@ptr entropy:[u64],reserved:u64,prompt:u64,flags:u32,@ptr mut output:[u64]) -> i32 = "CryptProtectData"
+    fn unprotect(@ptr input:[u64],about:u64,@ptr entropy:[u64],reserved:u64,prompt:u64,flags:u32,@ptr mut output:[u64]) -> i32 = "CryptUnprotectData"
+    fn alloc(flags:u32,size:u64) -> u64 = "LocalAlloc"
+    fn free(memory:u64) -> u64 = "LocalFree"
+    fn give(target:u64,@ptr source:[u8],size:u64) = "RtlCopyMemory"
+    fn take(@ptr mut target:[u8],source:u64,size:u64) = "RtlMoveMemory"
+    fn space(@ptr path:[u16],@ptr mut free:[u64],total:u64,all:u64) -> i32 = "GetDiskFreeSpaceExW"
+}
+
+fn dpapi(protect:bool,data:[u8],ident:str) -> Vec<u8> needs { Platform } {
+    let none=Vec.new<u8>()
+    let label=Vec.from(std.bytes.of_str("peerweft:${ident}"))
+    if data.len()==0 || data.len()>8192 {return none}
+    // LPTR, zeroed
+    let input=Platform.alloc(0x40,data.len())
+    let entropy=Platform.alloc(0x40,label.len())
+    let output=[0u64;2]
+    let done=input!=0 && entropy!=0 && {
+        Platform.give(input,data,data.len())
+        Platform.give(entropy,label,label.len())
+        // CRYPTPROTECT_UI_FORBIDDEN. Never bind to the machine, which would let
+        // every local account decrypt the key.
+        if protect {Platform.protect([data.len(),input],0,[label.len(),entropy],0,0,1,mut output)!=0}
+        else {Platform.unprotect([data.len(),input],0,[label.len(),entropy],0,0,1,mut output)!=0}
+    }
+    let zero=Vec.filled<u8>(data.len(),0)
+    if input!=0 {
+        Platform.give(input,zero,zero.len())
+        Platform.free(input)
+    }
+    if entropy!=0 {Platform.free(entropy)}
+    let size=output[0]&0xffffffff
+    let out=if done && size<=8192 {Vec.filled<u8>(size,0)} else {none}
+    if done {
+        if out.len()>0 {Platform.take(mut out,output[1],size)}
+        Platform.free(output[1])
+    }
+    out
+}
+
+fn seal(pass:str,ident:str) -> str needs { Platform } {
+    hex_text(dpapi(true,std.bytes.of_str(pass),ident))
+}
+
+fn unseal(blob:str,ident:str) -> str needs { Platform } {
+    text_of(dpapi(false,unhex(blob),ident))
+}
+
+fn free_space(path:str) -> u64 needs { Platform, std.mem.Arena } {
+    let free=[0u64;1]
+    if Platform.space(wide(path),mut free,0,0)==0 {return 0}
+    free[0]
+}
