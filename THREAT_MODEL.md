@@ -211,3 +211,18 @@ below pages.dev. The input cannot supply a URL, port, fragment or path.
 It contacts only nine fixed paths over verified HTTPS. Unexpected responses
 fail verification. Keep deployment credentials and invitation text out of
 this tool. The operator's IP is visible to the hosting service.
+
+## Attended browser recognition
+
+A dedicated HTTPS origin may request enrollment with a fresh WebRTC
+certificate. The desktop stores only a validated local alias, origin, full
+SHA-256 DTLS fingerprint and creation time in its profile database. A saved
+pin expires after 30 days. A rollback before creation invalidates the lookup.
+An invitation restricted to one pin rejects ordinary guests, enrollment,
+other certificates and missing records. The engine rechecks before approval.
+No fallback or automatic approval. A known fingerprint is linkable, and its
+short comparison is stable. Never treat a displayed prefix as proof. Trust
+depends on possession of the full browser certificate and fresh session
+credentials. A hostile origin or compromised browser profile could use the
+certificate. Keep an independent comparison and explicit approval. Removing
+a pin does not block a person who receives a new unrestricted guest invite.

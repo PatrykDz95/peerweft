@@ -252,3 +252,22 @@ either archive. Check pending portable and security jobs by revision.
 The next external dependency is a reviewed dedicated origin with owner
 approval for deployment. Until then keep auto-reconnect across IP changes,
 unattended identity and durable privileges disabled. Do not retain codes.
+
+## Remembered phones · base 47c0b98
+
+1. Add a profile-local store for explicitly approved HTTPS browser certificates.
+   Match the complete SHA-256 digest and origin. Allow a named-phone-only
+   invitation and removal. Test expiry, capacity, wrong origin, replay across
+   profiles, failed writes and malformed input. No ambient permissions.
+2. Add opt-in WebRTC certificate persistence through IndexedDB in web/guest.js
+   and web/app.js. Keep one-use sessions the default. Use fresh ICE credentials,
+   invitations and manual approval. Reject a mismatched phone before chat or
+   file exchange. Add Polish desktop controls and disposable integration tests.
+3. Exercise restart and forgetting in browser CI. Record limitations. Durable
+   recognition does not locate a computer. No unattended login, public service
+   or automatic connection to new endpoints.
+
+Pin store and admission checks implemented in web_guest.py. Four targeted
+registry and WebRTC tests passed including rejection of another certificate,
+wrong mode and removal. Blood check and all 36 VM tests passed. No UI enables
+pins yet. Next implement attended enrollment and browser-side deletion.

@@ -183,6 +183,27 @@ class OneScan(unittest.IsolatedAsyncioTestCase):
         self.task = asyncio.ensure_future(self.link.run(direct.library()))
         self.code = await self.event("code")
 
+    async def test_phone_pin_requires_explicit_mode_and_full_match(self):
+        store = web_guest.Phones(self.node, "https://phone.example/")
+        self.link.phones = store
+        phone = self.phone()
+        await phone.connect(first=(phone.code.secret + ".new").encode())
+        await self.event("compare")
+        self.assertEqual(self.link.phone_pin, phone.own.replace(":", ""))
+        self.assertFalse(store.entries())
+        self.link.outbox.put(("approve", False))
+        await self.ended("declined")
+        self.assertFalse(store.entries())
+        pin = self.link.phone_pin
+        store.remember(pin, "Test")
+        for suffix, expected in (("", pin), (".new", pin), (".pin", None), (".pin", pin)):
+            await self.again()
+            self.link.phones, self.link.expected_pin = store, expected
+            other = self.phone()
+            await other.connect(first=(other.code.secret + suffix).encode())
+            await self.ended("pin")
+            self.assertTrue(self.events.empty())
+
     async def test_declined(self):
         phone = self.phone()
         await phone.connect()
@@ -499,3 +520,53 @@ class ReturnCode(unittest.TestCase):
                 web_guest.phone_answer(bad, secret)
         with self.assertRaises(ValueError):
             web_guest.phone_answer(valid, "X" * 22)
+
+
+class PhonePins(unittest.TestCase):
+    def setUp(self):
+        import sqlite3
+        import threading
+        from types import SimpleNamespace
+        self.node = SimpleNamespace(lock=threading.RLock(), db=sqlite3.connect(":memory:"))
+        self.addCleanup(self.node.db.close)
+        self.origin = "https://phone.example/"
+        self.store = web_guest.Phones(self.node, self.origin)
+        self.pin = "AB" * 32
+
+    def test_scope_and_expiry(self):
+        with self.assertRaises(ValueError):
+            web_guest.Phones(self.node, "http://phone.example/")
+        with patch("web_guest.time.time", return_value=100):
+            self.store.remember(self.pin, "Mój telefon")
+            self.assertEqual(web_guest.Phones(self.node, self.origin).entries(),
+                             [(self.pin, "Mój telefon")])
+            self.assertFalse(web_guest.Phones(self.node, "https://other.example/").entries())
+        for now in (99, 100 + self.store.LIFETIME):
+            with patch("web_guest.time.time", return_value=now):
+                self.assertFalse(self.store.entries())
+
+    def test_pin_only_and_removal(self):
+        link = GuestLink(core, None, None, None, [], phones=self.store, expected_pin=self.pin)
+        self.store.remember(self.pin, "Phone")
+        self.assertFalse(link.matches())
+        link.phone_pin = self.pin[:-1] + "C"
+        self.assertFalse(link.matches())
+        link.phone_pin = self.pin
+        self.assertTrue(link.matches())
+        self.store.forget(self.pin)
+        self.assertFalse(link.matches())
+
+    def test_bound_and_alias(self):
+        import sqlite3
+        for bad in ("", "a" * 33, "a\u202eb", "<img>"):
+            with self.assertRaises(ValueError):
+                self.store.remember(self.pin, bad)
+        for i in range(self.store.LIMIT):
+            self.store.remember(f"{i:064X}", str(i))
+        with self.assertRaises(ValueError):
+            self.store.remember(self.pin, "extra")
+        self.assertEqual(len(self.store.entries()), self.store.LIMIT)
+        self.node.db.execute("pragma query_only=ON")
+        with self.assertRaises(sqlite3.OperationalError):
+            self.store.forget("0" * 64)
+        self.assertEqual(len(self.store.entries()), self.store.LIMIT)

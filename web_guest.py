@@ -16,6 +16,7 @@ import queue
 import re
 import secrets
 import socket
+import sqlite3
 import string
 import time
 
@@ -293,6 +294,45 @@ class FullIce:
         return fingerprint
 
 
+class Phones:
+    """Profile-local, origin-scoped certificate pins. No guest data or credentials."""
+    LIMIT = 16
+    LIFETIME = 30 * 86400
+
+    def __init__(self, node, origin):
+        if not re.fullmatch(r"https://[a-z0-9.-]{1,253}/", origin):
+            raise ValueError("A dedicated HTTPS origin is required")
+        self.node, self.origin = node, origin
+        with node.lock, node.db as db:
+            db.execute("create table if not exists phone_pins("
+                       "origin text, pin text, alias text, created integer, "
+                       "primary key(origin,pin), unique(origin,alias))")
+
+    def entries(self):
+        with self.node.lock:
+            now = int(time.time())
+            return self.node.db.execute(
+                "select pin,alias from phone_pins where origin=? and created>? "
+                "and created<=? order by alias limit ?",
+                (self.origin, now - self.LIFETIME, now, self.LIMIT)).fetchall()
+
+    def remember(self, pin, alias):
+        alias = alias.strip()
+        if not re.fullmatch(r"[0-9A-F]{64}", pin) or not re.fullmatch(r"[\w .-]{1,32}", alias):
+            raise ValueError("Nieprawidłowa nazwa lub certyfikat telefonu.")
+        with self.node.lock, self.node.db as db:
+            now = int(time.time())
+            db.execute("delete from phone_pins where created<=? or created>?",
+                       (now - self.LIFETIME, now))
+            if db.execute("select count(*) from phone_pins").fetchone()[0] >= self.LIMIT:
+                raise ValueError("Lista telefonów jest pełna. Usuń jeden z wpisów.")
+            db.execute("insert into phone_pins values(?,?,?,?)", (self.origin, pin, alias, now))
+
+    def forget(self, pin):
+        with self.node.lock, self.node.db as db:
+            db.execute("delete from phone_pins where origin=? and pin=?", (self.origin, pin))
+
+
 class GuestLink:
     """One QR code and at most one browser session on a private event loop.
 
@@ -301,7 +341,10 @@ class GuestLink:
     Reports: code, compare, connected, quiet, chat, and those from guest_files.
     """
 
-    def __init__(self, engine, emit, active, store, hosts, operator=None, full=False):
+    def __init__(self, engine, emit, active, store, hosts, operator=None, full=False,
+                 phones=None, expected_pin=None):
+        self.phones, self.expected_pin = phones, expected_pin
+        self.phone_pin = None
         self.full = full
         self.response = queue.Queue(maxsize=1)
         self.operator = operator
@@ -497,7 +540,7 @@ class GuestLink:
                 return
             try:
                 self.received(data, dtls)
-            except (ValueError, OSError, RecursionError, ConnectionError):
+            except (ValueError, OSError, RecursionError, ConnectionError, sqlite3.Error):
                 self.failure = self.failure or "protocol"
                 ended.set()
 
@@ -507,8 +550,20 @@ class GuestLink:
             raise ValueError("Invalid frame")
         phase, payload = self.phase(), data[8:]
         if phase == "waiting":
-            if data[3] != 3 or not hmac.compare_digest(payload, self.secret.encode()):
+            persistent = self.phones is not None and hmac.compare_digest(
+                payload, self.secret.encode() + b".pin")
+            enroll = self.phones is not None and hmac.compare_digest(
+                payload, self.secret.encode() + b".new")
+            if data[3] != 3 or not (persistent or enroll or hmac.compare_digest(payload, self.secret.encode())):
                 raise ValueError("Wrong secret")
+            if persistent != (self.expected_pin is not None):
+                self.failure = "pin"
+                raise ValueError("Wrong invitation mode")
+            if persistent or enroll:
+                self.phone_pin = dtls.phone.replace(":", "").upper()
+            if not self.matches():
+                self.failure = "pin"
+                raise ValueError("Phone not allowed")
             if not self.step(CONSUMED, self.ticket):
                 raise ValueError("Too late")
             self.emit("compare", comparison(dtls.phone))
@@ -524,6 +579,13 @@ class GuestLink:
         self.recent.append(self.used)
         self.emit("chat", payload.decode())
 
+    def matches(self):
+        if self.expected_pin is None:
+            return True
+        return bool(self.phones and self.phone_pin and
+                    hmac.compare_digest(self.phone_pin, self.expected_pin) and
+                    self.expected_pin in dict(self.phones.entries()))
+
     async def commands(self):
         phase = self.phase()
         if phase not in ("deciding", "live"):
@@ -538,6 +600,9 @@ class GuestLink:
                 if not value:
                     self.failure = "declined"
                     self.say("declined")
+                    self.cancel()
+                elif not self.matches():
+                    self.failure = "pin"
                     self.cancel()
                 elif self.step(CONFIRMED, self.ticket):
                     self.say("ready")
