@@ -1,5 +1,6 @@
 """Transfers and settings windows of the desktop."""
 
+import re
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -16,9 +17,14 @@ from PySide6.QtWidgets import (
 )
 
 
+def soft(text):
+    """Let a long name or path break. It would push the buttons out of the window."""
+    return re.sub(r"\S{29,}", lambda m: "\u200b".join(re.findall(".{1,14}", m[0])), text)
+
+
 def words(text, kind="muted"):
     # Names and texts of other devices are never markup.
-    w = QLabel(text)
+    w = QLabel(soft(text))
     w.setObjectName(kind)
     w.setTextFormat(Qt.PlainText)
     w.setWordWrap(True)
@@ -73,8 +79,8 @@ class Entry(QFrame):
         line.addWidget(self.button)
 
     def show_state(self, name, state, done, size, action):
-        self.name.setText(name)
-        self.state.setText(state)
+        self.name.setText(soft(name))
+        self.state.setText(soft(state))
         self.bar.setVisible(done is not None)
         if done is not None:
             self.bar.setValue(done * 1000 // max(size, 1))

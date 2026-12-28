@@ -202,6 +202,14 @@ class Browser:
         self.loop.call_soon_threadsafe(self.loop.stop)
 
 
+def inside(panel, buttons):
+    """No text is long enough to push a button out of its window."""
+    app.processEvents()
+    for b in buttons:
+        right = b.mapTo(panel, b.rect().topRight()).x()
+        assert b.isVisible() and 0 < right < panel.width(), (b.accessibleName() or b.text(), right)
+
+
 def transfer_trial(app, w, peer, folder):
     """The transfers window: a waiting file, a stopped one in each direction, a folder."""
     release = threading.Event()
@@ -216,6 +224,8 @@ def transfer_trial(app, w, peer, folder):
     row, = w.panel.rows.values()
     assert kind == "out" and row.name.textFormat() == Qt.PlainText and first.name in row.name.text()
     assert "Czeka na drugą stronę" in row.state.text() and "(1)" in w.transfers_button.text()
+    row.show_state("↑ " + "bardzo_długa_nazwa" * 12 + ".mp4", "Od " + "x" * 45, 1, 2, "Przerwij")
+    inside(w.panel, [row.button])
     row.button.click()
     wait(lambda: not w.outbox.sending)
     w.refresh()
@@ -533,6 +543,7 @@ with tempfile.TemporaryDirectory() as d:
         assert "dns" not in settings.buttons
         settings.show()
         app.processEvents()
+        inside(settings, settings.buttons.values())
         assert settings.grab().save(str(Path(tempfile.gettempdir()) / "settings.png"))
         settings.close()
         transfer_trial(app, w, peers[0], path)
