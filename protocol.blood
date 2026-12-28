@@ -4,7 +4,10 @@ namespace peerweft
 // Pairing sends Hello, then Reveal, then Answer. A sender without `commit`
 // speaks the exchange from before 0.4, whose code could be matched in advance.
 @derive(std.Json) struct Hello { name: str, pem: str, port: u64, commit: str }
+// `first` is the certificate that gave a renewed device its permanent ID.
+@derive(std.Json) struct RenewedHello { name: str, pem: str, first: str, port: u64, commit: str }
 @derive(std.Json) struct Reveal { nonce: str }
+@derive(std.Json) struct Renewal { op: str, pem: str }
 @derive(Copy, std.Json) struct Answer { ok: bool }
 @derive(std.Json) struct Failure { error: str }
 @derive(std.Json) struct Status { system: str, services: Vec<str> }
@@ -48,6 +51,11 @@ fn control(kind: u8, src: [u8]) -> str fails { std.json.Bad } {
             if !hex_id(reveal.nonce,64) { return "" }
             return std.json.encode(reveal)
         }
+        if c.get_field("first")?.is_some() {
+            let hello = std.json.decode_bytes<RenewedHello>(src)?
+            if hello.port == 0 || hello.port > 65535 || hello.name.len() > 180 || hello.first.is_empty() || !hex_id(hello.commit,64) { return "" }
+            return std.json.encode(hello)
+        }
         let hello = std.json.decode_bytes<Hello>(src)?
         if hello.port == 0 || hello.port > 65535 || hello.name.len() > 180 || !hex_id(hello.commit,64) { return "" }
         return std.json.encode(hello)
@@ -66,6 +74,11 @@ fn control(kind: u8, src: [u8]) -> str fails { std.json.Bad } {
         }
         if op == "ping" || op == "topics" || op == "standby" { return std.json.encode(std.json.decode_bytes<Call>(src)?) }
         if op == "text" || op == "clip" { return std.json.encode(std.json.decode_bytes<TextCall>(src)?) }
+        if op == "renew" {
+            let renewal = std.json.decode_bytes<Renewal>(src)?
+            if renewal.pem.is_empty() || renewal.pem.len() > 4096 { return "" }
+            return std.json.encode(renewal)
+        }
         if op == "feed" { return std.json.encode(std.json.decode_bytes<Feed>(src)?) }
         if op == "event" && (c.get_field("author")?.is_some() || c.get_field("sig")?.is_some()) {
             let event = std.json.decode_bytes<SignedEvent>(src)?
@@ -130,6 +143,19 @@ test "pairing messages" {
     assert packet(1,"{\"nonce\":\"${id}0\"}",mut out) == 0
     assert packet(1,"{\"nonce\":\"0011\"}",mut out) == 0
     assert packet(1,"{\"nonce\":1}",mut out) == 0
+}
+
+test "renewal messages" {
+    let out = [0u8; 400]
+    let id = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+    assert packet(1,"{\"name\":\"a\",\"pem\":\"b\",\"first\":\"c\",\"port\":1,\"commit\":\"${id}\"}",mut out) == 119
+    assert packet(1,"{\"name\":\"a\",\"pem\":\"b\",\"first\":\"\",\"port\":1,\"commit\":\"${id}\"}",mut out) == 0
+    assert packet(1,"{\"name\":\"a\",\"pem\":\"b\",\"first\":\"c\",\"port\":1}",mut out) == 0
+    assert packet(2,"{\"op\":\"renew\",\"pem\":\"x\"}",mut out) == 24
+    assert packet(2,"{\"op\":\"renew\",\"pem\":\"\"}",mut out) == 0
+    assert packet(2,"{\"op\":\"renew\"}",mut out) == 0
+    assert matches_reply("renew","{\"ok\":true}") == 1
+    assert matches_reply("renew","{\"value\":1}") == 0
 }
 
 fn reserved(s: [u8]) -> bool {
@@ -209,7 +235,7 @@ pub fn matches_reply(operation:[u8], src:[u8]) -> u8 {
     if op=="topics" && tag==5 {return 1}
     if op=="feed" && tag==6 {return 1}
     if op=="file" && tag==3 {return 1}
-    if tag==2 && (op=="text" || op=="clip" || op=="event" || op=="receipt" || op=="tunnel" || op=="standby") {
+    if tag==2 && (op=="text" || op=="clip" || op=="event" || op=="receipt" || op=="renew" || op=="tunnel" || op=="standby") {
         let answer=std.json.decode_bytes<Answer>(src) ?? Answer {ok:false}
         if answer.ok {return 1}
     }

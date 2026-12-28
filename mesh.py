@@ -12,7 +12,8 @@ import time
 from collections import OrderedDict
 from typing import NamedTuple, Protocol
 
-from wire import context, fingerprint, recv, send
+from renewal import owner
+from wire import recv, send
 
 
 def endpoint(value):
@@ -34,6 +35,11 @@ def endpoint(value):
 
 def worker(fn, *args):
     threading.Thread(target=fn, args=args, daemon=True).start()
+
+
+def shown_by(key, peer, s):
+    """Is this paired device at the other end of the TLS session?"""
+    return owner({key: peer}, s.getpeercert(True)) == key
 
 
 def bridge(a, b, allowed):
@@ -220,9 +226,9 @@ class Mesh:
                 raise ConnectionAbortedError()
             try:
                 with socket.create_connection(address, timeout=3) as raw:
-                    s = context(n.path, False, p["pem"]).wrap_socket(raw)
+                    s = n.context_for(p).wrap_socket(raw)
                 try:
-                    if fingerprint(s.getpeercert(True)) != key or n.peers.get(key) is not p:
+                    if not shown_by(key, p, s) or n.peers.get(key) is not p:
                         raise ConnectionAbortedError("Niezgodny certyfikat")
                     s.settimeout(100)
                     s.peer_ip = s.getpeername()[0]
@@ -373,11 +379,11 @@ class Mesh:
                 try:
                     raw = stack.enter_context(transport.open_stream())
                     raw.settimeout(10)
-                    s = stack.enter_context(context(n.path, False, peer["pem"]).wrap_socket(raw))
+                    s = stack.enter_context(n.context_for(peer).wrap_socket(raw))
                     with n.lock:
                         if (not n.active(gen) or n.peers.get(key) is not peer
                                 or self.trials.get(key) is not transport
-                                or fingerprint(s.getpeercert(True)) != key):
+                                or not shown_by(key, peer, s)):
                             raise ConnectionAbortedError()
                         s.settimeout(100)
                         self.routes[key] = Route(None, None, time.monotonic(), "ice")
@@ -413,8 +419,8 @@ class Mesh:
             worker(bridge, pipe, link, allowed)
             with local:
                 local.settimeout(10)
-                with context(n.path, False, peer["pem"]).wrap_socket(local) as s:
-                    if fingerprint(s.getpeercert(True)) != key or not allowed():
+                with n.context_for(peer).wrap_socket(local) as s:
+                    if not shown_by(key, peer, s) or not allowed():
                         raise ConnectionAbortedError("Niezgodny certyfikat")
                     with n.lock:
                         if not allowed():

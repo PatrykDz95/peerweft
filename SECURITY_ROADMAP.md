@@ -9,7 +9,7 @@ A module is finished only when its security tests pass. Use maintained libraries
 | S1 | [Threat model](THREAT_MODEL.md) for the whole architecture | Done |
 | S2 | Private keys in the system key store | Done |
 | S3 | Profile isolation and local data | Done: F8, F12, one lock for the Qt and native desktops |
-| S4 | Audit of mTLS and trust | Done: F4, F14. Open: F9 |
+| S4 | Audit of mTLS and trust | Done: F4, F9, F14 |
 | S5 | Pairing | Done: commit and reveal, F1 |
 | S6 | File transfers | Done: F2, F3, F5, F13, F15 |
 | S7 | Fuzzing and automatic security tests | Done: F6 and the list below |
@@ -70,6 +70,13 @@ The complete Git history was searched once with the patterns of `test_repository
 
 Not checked: two physical computers, a phone, a signed bundle, an external review. All results come from tests by the author of the changes.
 
-**Decision for the owner, F9:** a certificate ends after one year and then every device must be paired again. The end date limits how long a forgotten, stolen computer stays trusted. Either keep it and add a renewal that a device sends to its paired devices, or use a long period as Syncthing does and show devices that have not connected for months.
+**Decided by the owner on 2026-12-28, F9:** keep one year and add a renewal.
 
 **Next action:** pair two physical computers with 0.4 on both and follow [TRIAL.md](TRIAL.md). Check that the key stores do not ask for anything unexpected after a restart. Then continue at the next action in [NATIVE.md](NATIVE.md).
+
+## F9 plan · 2026-12-28
+
+1. `protocol.blood`: the request `renew`, and `first` in the `Hello` of a renewed device. `policy.blood`: the window and the longest period.
+2. `renewal.py`: certificates of this computer, the choice of the one to show, requests, the question and the change at the end.
+3. `node.py`, `mesh.py`: an ID is looked up from any accepted certificate. A record in `peers.json` must match its ID through the first certificate and the same key.
+4. `test_renewal.py`: renewal, restart, expiry, refusal, a device that never answers, a wrong clock. Attacks: foreign key, forged or long dates, renewal in advance, removal during the question, pairing under a foreign ID.

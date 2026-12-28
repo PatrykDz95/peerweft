@@ -10,7 +10,6 @@ import json
 import os
 import re
 import secrets
-import ssl
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -25,7 +24,8 @@ from cryptography.hazmat.primitives.asymmetric import utils
 from cryptography.hazmat.primitives.hashes import SHA256
 
 import keystore
-from wire import certificate_dates, core, fingerprint
+from renewal import current
+from wire import certificate_dates, core
 
 LIMIT = 32768
 LIFETIME = 600
@@ -105,7 +105,7 @@ def canonical(body):
     return out[:size] if size else None
 
 
-def verify(text, key, pem, header=HEADER, limit=LIMIT):
+def verify(text, pem, header=HEADER, limit=LIMIT):
     """Return the signed bytes. The pinned certificate is the only trust root."""
     if len(text) > limit:
         raise Refused("size")
@@ -118,8 +118,7 @@ def verify(text, key, pem, header=HEADER, limit=LIMIT):
     signature = utils.encode_dss_signature(
         int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big"))
     public = x509.load_pem_x509_certificate(pem.encode("ascii")).public_key()
-    if (fingerprint(ssl.PEM_cert_to_DER_cert(pem)) != key
-            or core.pw_validity(int(time.time()), *certificate_dates(pem)) > 1
+    if (core.pw_validity(int(time.time()), *certificate_dates(pem)) > 1
             or not isinstance(public, ec.EllipticCurvePublicKey)
             or not isinstance(public.curve, ec.SECP256R1)):
         raise Refused("identity")
@@ -229,7 +228,11 @@ class Invitations:
     def _open(self, key, text, role):
         """Every check that needs no live attempt. Runs before any transport call."""
         text = text.strip(" \t\r\n")
-        data = verify(text, key, self.node.peers[key]["pem"])
+        try:
+            pem = current(key, self.node.peers[key])
+        except ValueError:
+            raise Refused("identity") from None
+        data = verify(text, pem)
         if canonical(data) != data:
             raise Refused("format")
         claims = json.loads(data)

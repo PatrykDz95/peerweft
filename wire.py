@@ -125,42 +125,45 @@ def certificate_dates(pem):
     return int(cert.not_valid_before_utc.timestamp()), int(cert.not_valid_after_utc.timestamp())
 
 
+def certify(key, start, end):
+    """A self-signed certificate. Trust comes from pairing, never from its name."""
+    subject = x509.Name(
+        [x509.NameAttribute(x509.NameOID.COMMON_NAME, os.urandom(16).hex())]
+    )
+    return (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .serial_number(x509.random_serial_number())
+        .public_key(key.public_key())
+        .not_valid_before(start)
+        .not_valid_after(end)
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), False)
+        .sign(key, SHA256())
+        .public_bytes(ser.Encoding.PEM)
+        .decode("ascii")
+    )
+
+
 def identity(folder, store=None):
     """Create the certificate on first use. A store name encrypts the new key."""
     cert = folder / keystore.CERTIFICATE
     if not cert.exists():
         sk = ec.generate_private_key(ec.SECP256R1())
-        subject = x509.Name(
-            [x509.NameAttribute(x509.NameOID.COMMON_NAME, os.urandom(16).hex())]
-        )
         now = dt.datetime.now(dt.timezone.utc)
-        signed = (
-            x509.CertificateBuilder()
-            .subject_name(subject)
-            .issuer_name(subject)
-            .serial_number(x509.random_serial_number())
-            .public_key(sk.public_key())
-            .not_valid_before(now - dt.timedelta(minutes=5))
-            .not_valid_after(now + dt.timedelta(days=365))
-            .add_extension(
-                x509.BasicConstraints(ca=False, path_length=None), critical=True
-            )
-            .add_extension(
-                x509.SubjectKeyIdentifier.from_public_key(sk.public_key()), False
-            )
-            .sign(sk, SHA256())
-        )
+        pem = certify(sk, now - dt.timedelta(minutes=5), now + dt.timedelta(days=365))
         keystore.create(folder, sk, store)
-        cert.write_bytes(signed.public_bytes(ser.Encoding.PEM))
+        cert.write_bytes(pem.encode("ascii"))
     return cert.read_text()
 
 
-def context(folder, server, trust=None):
+def context(folder, server, trust=None, certificate=keystore.CERTIFICATE):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER if server else ssl.PROTOCOL_TLS_CLIENT)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     ctx.check_hostname = False
     # Ask first. OpenSSL would otherwise prompt for a password on a terminal.
-    ctx.load_cert_chain(folder / keystore.CERTIFICATE, folder / keystore.KEY,
+    ctx.load_cert_chain(folder / certificate, folder / keystore.KEY,
                         password=keystore.password(folder))
     if trust is None:  # isolated pairing listener only
         ctx.verify_mode = ssl.CERT_NONE

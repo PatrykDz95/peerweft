@@ -88,6 +88,13 @@ another computer. “Utwórz nowy profil” then creates a new identity. Pair ag
 A profile from an earlier version had an unencrypted key. Old backups may
 still contain it. If someone else could read them, create a new profile.
 
+Once a year
+
+Trust ends after one year. In the last 30 days each computer asks its paired
+devices for another year. The question names the device. Accept it only if you
+still have that device. Keep both computers running for a moment in that month.
+A device without a confirmation must be paired again.
+
 Optional networking
 
 Select a paired computer and open “Dostęp i kopie” → “Internet, mesh i DNS”.

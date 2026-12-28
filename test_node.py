@@ -501,7 +501,9 @@ class Local(unittest.TestCase):
         (self.b.path / "port").unlink()
         with socket.create_server(("127.0.0.1", 0)) as busy:
             old = self.a.peers[self.key]["port"]
-            self.b = self.start("b")
+            # The system may hand out the old port again.
+            with socket.create_server(("127.0.0.1", old)):
+                self.b = self.start("b")
             self.assertNotEqual(self.b.port, old)
             # A wrong announcement is never stored.
             self.a.near[self.key] = ("b", "127.0.0.1", busy.getsockname()[1])

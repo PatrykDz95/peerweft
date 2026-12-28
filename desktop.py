@@ -737,16 +737,10 @@ class Window(QWidget):
         n = self.n
         now = time.monotonic()
         left = n.invitation_seconds()
-        status = core.pw_validity(int(time.time()), *n.validity)
-        if status:
-            expiry = time.strftime("%Y-%m-%d", time.gmtime(n.validity[1]))
-            self.certificate_warning.setText((
-                "",
-                f"Certyfikat wygasa {expiry} UTC. Przygotuj nowy profil i ponowne parowanie.",
-                "Certyfikat wygasł. Sprawdź zegar i przygotuj nowy profil.",
-                "Certyfikat nie jest jeszcze ważny. Sprawdź datę i godzinę urządzenia.",
-            )[status])
-        self.certificate_warning.setVisible(bool(status))
+        notice = n.renewal.notice()
+        if notice:
+            self.certificate_warning.setText(notice[1])
+        self.certificate_warning.setVisible(bool(notice))
         level = n.feeds.get("BLE")
         self.ble.setText("Bluetooth" if level is None else f"BLE {level}% · Wyłącz")
         self.reveal.setEnabled(not n.paused)
