@@ -195,36 +195,34 @@ fn clear_signals() needs { std.sys.Fs } fails { std.sys.IoError } {
 fn window(home:str) -> u8 needs { Desk, Job, Wide, Drop, Worker, Platform, std.sys.Fs, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     let look=new_look()
     let s=look.scale
-    // WS_OVERLAPPED with caption, system menu, minimize box and clipped children.
-    let win=Desk.create(0,wide("STATIC"),wide("Peerweft Blood (wersja testowa)"),0x12ca0100,80*s/96,60*s/96,618*s/96,694*s/96,0,0,0,0)
+    // The dialog class of Windows paints the background. WS_OVERLAPPED with caption, system menu, minimize box and clipped children.
+    let win=Desk.create(0,wide("#32770"),wide("Peerweft Blood (wersja testowa)"),0x12ca0000,80*s/96,60*s/96,618*s/96,694*s/96,0,0,0,0)
     if win==0 {return 1}
-    // A STATIC window paints its title into the corner. Cover it.
-    place(look,win,"STATIC","",0x80,99,0,0,618,18)
-    let title=note(look,win,"Peerweft Blood",100,18,28)
+    let title=note(look,win,"Peerweft Blood",100,14,28)
     Desk.send(title,0x30,look.bold,1)
     let me=load_label(".")?
     let info=note(look,win,"Ten komputer: ${me}",101,46,22)
-    let invite=button(look,win,"Zaproś urządzenie",1,20,76,180)
-    let pause=button(look,win,"Pauza",2,210,76,110)
-    let stop=button(look,win,"Przerwij transfer",3,330,76,150)
-    let edit=place(look,win,"EDIT","",0x10080,4,20,118,300,30)
+    let invite=button(look,win,"Zaproś urządzenie",21,20,76,180)
+    let pause=button(look,win,"Pauza",22,210,76,110)
+    let stop=button(look,win,"Przerwij transfer",23,330,76,150)
+    let edit=place(look,win,"EDIT","",0x10080,24,20,118,300,30)
     // EM_SETCUEBANNER
     Wide.text(edit,0x1501,1,wide("albo wpisz adres z drugiego ekranu"))
-    let call=button(look,win,"Połącz",5,330,117,150)
+    let call=button(look,win,"Połącz",25,330,117,150)
     let status=note(look,win,"Uruchamianie...",102,158,44)
     note(look,win,"Sparowane urządzenia",103,206,20)
     // LBS_NOINTEGRALHEIGHT, WS_VSCROLL, WS_TABSTOP
-    let list=place(look,win,"LISTBOX","",0x210100,6,20,228,560,110)
-    let choose=button(look,win,"Wybierz plik...",7,20,348,130)
-    let send=button(look,win,"Wyślij",8,160,348,110)
-    let folder=button(look,win,"Odebrane pliki",9,280,348,140)
-    let forget=button(look,win,"Usuń urządzenie",10,430,348,150)
+    let list=place(look,win,"LISTBOX","",0x210100,26,20,228,560,110)
+    let choose=button(look,win,"Wybierz plik...",27,20,348,130)
+    let send=button(look,win,"Wyślij",28,160,348,110)
+    let folder=button(look,win,"Odebrane pliki",29,280,348,140)
+    let forget=button(look,win,"Usuń urządzenie",30,430,348,150)
     let file=note(look,win,"Upuść plik na okno albo wybierz go przyciskiem",104,388,40)
     let ask=note(look,win,"",105,436,66)
     let code=note(look,win,"",106,506,40)
     Desk.send(code,0x30,look.code,1)
-    let yes=button(look,win,"Tak",11,20,556,180)
-    let no=button(look,win,"Nie",12,210,556,180)
+    let yes=button(look,win,"Tak",31,20,556,180)
+    let no=button(look,win,"Nie",32,210,556,180)
     let work=note(look,win,"",107,604,22)
     for hwnd in [title,info,invite,pause,stop,edit,call,status,list,choose,send,folder,forget,file,ask,code,yes,no,work] {
         if hwnd==0 {return 2}
@@ -259,6 +257,11 @@ fn window(home:str) -> u8 needs { Desk, Job, Wide, Drop, Worker, Platform, std.s
                 let path=dropped_path(msg[2])
                 if path!="" {chosen=path.clone()}
                 show(file,if path=="" {"Upuść dokładnie jeden plik"} else {"Do wysłania: ${base_name(path)}"})
+            }
+            // The class answers the close button with a posted IDCANCEL.
+            if msg[0]==win && (msg[1]&0xffffffff)==0x111 && (msg[2]&0xffff)==2 {
+                Desk.close(win)
+                break
             }
             if Desk.navigate(win,mut msg)==0 {
                 Desk.translate(msg)

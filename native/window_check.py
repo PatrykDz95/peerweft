@@ -29,7 +29,7 @@ kernel.GlobalLock.argtypes, kernel.GlobalLock.restype = [C.c_void_p], C.c_void_p
 kernel.GlobalUnlock.argtypes = [C.c_void_p]
 VISITOR = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
 
-INVITE, PAUSE, STOP, EDIT, CALL, LIST, CHOOSE, SEND, FOLDER, FORGET, YES, NO = range(1, 13)
+INVITE, PAUSE, STOP, EDIT, CALL, LIST, CHOOSE, SEND, FOLDER, FORGET, YES, NO = range(21, 33)
 INFO, STATUS, FILE, ASK, CODE, WORK = 101, 102, 104, 105, 106, 107
 
 
@@ -68,15 +68,15 @@ def kind(hwnd):
 
 class Window:
     def __init__(self, binary, home):
-        self.home = home / "PeerweftBlood"
+        self.home, self.hwnd = home / "PeerweftBlood", None
         self.proc = subprocess.Popen([binary], env=dict(os.environ, LOCALAPPDATA=str(home)))
-        self.hwnd = until(lambda: self.find("Static"), 20)
+        self.hwnd = until(lambda: self.find("#32770"), 20)
         until(lambda: text(self.item(STATUS)) == "Gotowe", 20)
 
     def find(self, cls):
         if self.proc.poll() is not None:
             raise AssertionError(f"Ended with {self.proc.returncode}")
-        return next((h for h in windows(self.proc.pid) if kind(h) == cls), None)
+        return next((h for h in windows(self.proc.pid) if kind(h) == cls and h != self.hwnd), None)
 
     def item(self, number):
         return until(lambda: user.GetDlgItem(self.hwnd, number) or self.alive())
@@ -216,8 +216,9 @@ def main(binary):
                 until(lambda: name in window.read(FILE))
                 assert not (desk.node.inbox / name).exists(), "Sent without a click"
                 window.click(SEND)
-                until(lambda: "potwierdziła" in window.read(WORK), 20)
-                assert (desk.node.inbox / name).read_bytes() == path.read_bytes()
+                got_file = desk.node.inbox / name
+                until(lambda: got_file.exists() and "potwierdziła" in window.read(WORK), 20)
+                assert got_file.read_bytes() == path.read_bytes()
             picture(window, "sent.png")
             ok("Sending: dialog and drop")
 
