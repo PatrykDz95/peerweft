@@ -3,6 +3,7 @@
 import datetime as dt
 import socket
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -189,6 +190,40 @@ class Devices(Renewal):
         (a.path / ("certificate-" + "0" * 16 + ".pem")).write_text(identity(other))
         with self.assertRaises(ValueError):
             self.start("a")
+
+    def test_closed_device_does_not_use_its_key(self):
+        a, b = self.aged("a", days=20), self.start("b")
+        self.pair(a, b)
+        entered, release = threading.Event(), threading.Event()
+        real = node.context
+
+        def slow(*args):
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return real(*args)
+
+        with patch.object(node, "context", slow):
+            reader = threading.Thread(target=a.context_for, args=(a.peers[b.uid],))
+            reader.start()
+            self.assertTrue(entered.wait(5))
+            closing = threading.Thread(target=a.close)
+            closing.start()
+            closing.join(.3)
+            # Closing waits for the reader that already has the key open.
+            self.assertTrue(closing.is_alive())
+            release.set()
+            for t in (reader, closing):
+                t.join(5)
+                self.assertFalse(t.is_alive())
+        before = sorted(p.name for p in a.path.iterdir())
+        with patch.object(node, "context") as opened, patch.object(keystore, "load") as loaded:
+            for use in (lambda: a.context(False), lambda: a.context_for(a.peers[b.uid])):
+                with self.assertRaises(OSError):
+                    use()
+            self.assertEqual(a.renewal.tick()[1], [])
+            opened.assert_not_called()
+            loaded.assert_not_called()
+        self.assertEqual(sorted(p.name for p in a.path.iterdir()), before)
 
 
 class Attacks(Renewal):

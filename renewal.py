@@ -168,6 +168,8 @@ class Renewal:
         n, now = self.node, time.time()
         with n.lock:
             newest = self.all[-1]
+            if n.closed.is_set():
+                return newest, []
             if newest.status(now) == 3 and len(self.all) > 1 and not self.told(newest):
                 # Made while the clock was ahead, and nobody has accepted it.
                 (self.folder / newest.name).unlink(missing_ok=True)

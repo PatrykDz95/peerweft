@@ -252,6 +252,8 @@ class Node(Discovery):
         self.uid = self.renewal.first.id
         self.lock = threading.RLock()
         self.closed = threading.Event()
+        # Held while a connection reads the private key.
+        self.key_use = threading.Lock()
         self.gate = threading.BoundedSemaphore(SESSIONS)
         self.sessions = {}
         # Connections per address that have not proved a paired identity yet.
@@ -334,11 +336,18 @@ class Node(Discovery):
         return self.renewal.active().pem
 
     def context(self, server, trusted=None):
-        return context(self.path, server, trusted, self.renewal.active().name)
+        return self._context(server, trusted, self.renewal.active())
 
     def context_for(self, peer):
         """A connection to one paired device. No other certificate is trusted."""
-        return context(self.path, False, trust([peer]), self.renewal.shown_to(peer).name)
+        return self._context(False, trust([peer]), self.renewal.shown_to(peer))
+
+    def _context(self, server, trusted, certificate):
+        # Nothing here takes self.lock, so a caller may hold it.
+        with self.key_use:
+            if self.closed.is_set():
+                raise ConnectionAbortedError("Aplikacja zamknięta")
+            return context(self.path, server, trusted, certificate.name)
 
     @property
     def paused(self):
@@ -373,6 +382,9 @@ class Node(Discovery):
             self.beacon.set()
             self.db.close()
             self.dns.close()
+        # After this no background task opens the private key again.
+        with self.key_use:
+            pass
         self.direct.close()
         for s in self.listeners:
             try:
