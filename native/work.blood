@@ -285,6 +285,8 @@ fn send_file(own:Identity) -> u8 needs { Tls, Pki, std.mem.Arena, std.sys.Fs, st
 }
 
 fn run_worker(verb:str) -> u8 needs { Tls, Pki, Platform, MoveFile, std.mem.Arena, std.sys.Fs, std.sys.Clock } {
+    // For the tests. The window creates its identity itself. Never replaces one.
+    if verb=="--create" {return if create_identity() ?? false {0} else {21}}
     let own=open_identity()
     if own.cert==0 {return 21}
     defer close_identity(own)

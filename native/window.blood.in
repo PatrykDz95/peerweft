@@ -1,0 +1,501 @@
+namespace peerweft
+
+// The main window. Controls are standard classes, so their code stays inside
+// Windows. Buttons are check boxes that look like buttons: a click leaves a
+// mark that the loop reads and clears.
+extern service Desk {
+    fn create(ex:u32,@ptr cls:[u16],@ptr title:[u16],style:u32,x:i32,y:i32,w:i32,h:i32,parent:u64,menu:u64,instance:u64,data:u64) -> u64 = "CreateWindowExW"
+    fn close(hwnd:u64) -> i32 = "DestroyWindow"
+    fn alive(hwnd:u64) -> i32 = "IsWindow"
+    fn peek(@ptr mut msg:[u64],hwnd:u64,low:u32,high:u32,remove:u32) -> i32 = "PeekMessageW"
+    fn navigate(hwnd:u64,@ptr mut msg:[u64]) -> i32 = "IsDialogMessageW"
+    fn translate(@ptr msg:[u64]) -> i32 = "TranslateMessage"
+    fn dispatch(@ptr msg:[u64]) -> u64 = "DispatchMessageW"
+    fn send(hwnd:u64,msg:u32,w:u64,l:u64) -> u64 = "SendMessageW"
+    fn enable(hwnd:u64,on:i32) -> i32 = "EnableWindow"
+    fn sleep(ms:u32) = "Sleep"
+    fn font(h:i32,w:i32,esc:i32,ori:i32,weight:i32,italic:u32,under:u32,strike:u32,set:u32,out:u32,clip:u32,quality:u32,pitch:u32,@ptr face:[u16]) -> u64 = "CreateFontW"
+    fn aware() -> i32 = "SetProcessDPIAware"
+    fn dpi() -> u32 = "GetDpiForSystem"
+    fn message(hwnd:u64,@ptr text:[u16],@ptr title:[u16],kind:u32) -> i32 = "MessageBoxW"
+    fn chdir(@ptr path:[u16]) -> i32 = "SetCurrentDirectoryW"
+    fn choose(open:u64) -> i32 = "GetOpenFileNameW"
+    fn show(hwnd:u64,verb:u64,@ptr file:[u16],args:u64,dir:u64,how:i32) -> u64 = "ShellExecuteW"
+    fn flash(hwnd:u64,on:i32) -> i32 = "FlashWindow"
+    fn computer(@ptr mut name:[u16],@ptr mut size:[u32]) -> i32 = "GetComputerNameW"
+}
+
+// Workers end with the window, also when it crashes.
+extern service Job {
+    fn create(security:u64,name:u64) -> u64 = "CreateJobObjectW"
+    fn limit(job:u64,kind:i32,@ptr info:[u64],size:u32) -> i32 = "SetInformationJobObject"
+    fn add(job:u64,process:u64) -> i32 = "AssignProcessToJobObject"
+}
+
+fn new_job() -> u64 needs { Job } {
+    let job=Job.create(0,0)
+    // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    let info=[0u64;18]
+    info[2]=0x2000
+    if job==0 || Job.limit(job,9,info,144)==0 {return 0}
+    job
+}
+
+fn start(job:u64,verb:str) -> u64 needs { Job, Worker } {
+    let child=launch(verb)
+    if child==0 {return 0}
+    if Job.add(job,child)==0 {
+        cancel_worker(child)
+        return 0
+    }
+    child
+}
+
+// 255 while the worker is running.
+fn finished(child:u64) -> bool needs { Worker } { child!=0 && Worker.wait(child,0)==0 }
+
+struct Look { scale: i32, font: u64, bold: u64, code: u64 }
+
+fn new_look() -> Look needs { Desk } {
+    Desk.aware()
+    let dpi=Desk.dpi().to_i32()
+    let scale=if dpi<96 || dpi>480 {96} else {dpi}
+    let face=wide("Segoe UI")
+    Look {scale:scale,
+        font:Desk.font(-(15*scale/96),0,0,0,400,0,0,0,1,0,0,5,0,face),
+        bold:Desk.font(-(20*scale/96),0,0,0,600,0,0,0,1,0,0,5,0,face),
+        code:Desk.font(-(30*scale/96),0,0,0,700,0,0,0,1,0,0,5,0,wide("Consolas"))}
+}
+
+fn place(look:Look,parent:u64,cls:str,text:str,style:u32,id:u64,x:i32,y:i32,w:i32,h:i32) -> u64 needs { Desk } {
+    let s=look.scale
+    let hwnd=Desk.create(if cls=="LISTBOX" || cls=="EDIT" {0x200} else {0},wide(cls),wide(text),0x50000000|style,x*s/96,y*s/96,w*s/96,h*s/96,parent,id,0,0)
+    if hwnd!=0 {Desk.send(hwnd,0x30,look.font,1)}
+    hwnd
+}
+
+// WS_TABSTOP, BS_PUSHLIKE, BS_AUTOCHECKBOX
+fn button(look:Look,parent:u64,text:str,id:u64,x:i32,y:i32,w:i32) -> u64 needs { Desk } {
+    place(look,parent,"BUTTON",text,0x11003,id,x,y,w,32)
+}
+
+fn note(look:Look,parent:u64,text:str,id:u64,y:i32,h:i32) -> u64 needs { Desk } {
+    // SS_NOPREFIX, because names may contain an ampersand.
+    place(look,parent,"STATIC",text,0x80,id,20,y,560,h)
+}
+
+// True once per click.
+fn clicked(hwnd:u64) -> bool needs { Desk } {
+    if Desk.send(hwnd,0xf0,0,0)!=1 {return false}
+    Desk.send(hwnd,0xf1,0,0)
+    true
+}
+
+fn show(hwnd:u64,text:str) needs { Wide } {
+    let line=wide(text)
+    if !shows(hwnd,line) {let _=Wide.title(hwnd,line)}
+}
+
+fn typed(hwnd:u64) -> str needs { Wide } {
+    let out=Vec.filled<u16>(128,0)
+    let n=Wide.read(hwnd,mut out,128)
+    if n<=0 || n>=127 {return ""}
+    narrow(out[0..n.to_u64()])
+}
+
+fn alert(hwnd:u64,text:str) needs { Desk } {
+    let _=Desk.message(hwnd,wide(text),wide("Peerweft Blood"),0x30)
+}
+
+// The dialog of Windows. It changes the working directory, so restore it.
+fn pick_file(owner:u64,home:str) -> str needs { Desk, Platform, Wide } {
+    // OPENFILENAMEW, 152 bytes. The buffer for the path has 32768 characters.
+    let info=Platform.alloc(0x40,152)
+    let path=Platform.alloc(0x40,65536)
+    let result=""
+    if info!=0 && path!=0 {
+        let fields=[0u64;19]
+        fields[0]=152
+        fields[1]=owner
+        fields[6]=path
+        fields[7]=32768
+        // OFN_EXPLORER, FILEMUSTEXIST, PATHMUSTEXIST, HIDEREADONLY, DONTADDTORECENT
+        fields[12]=0x02081804
+        let bytes=[0u8;152]
+        for i in 0..19 {
+            for j in 0..8 {bytes[i*8+j]=((fields[i]>>(8*j))&255).to_u8()}
+        }
+        Platform.give(info,bytes,152)
+        if Desk.choose(info)!=0 {
+            let raw=Vec.filled<u8>(65536,0)
+            Platform.take(mut raw,path,65536)
+            let text=Vec.new<u16>()
+            for i in 0..32767 {
+                let unit=raw[2*i].to_u16()|(raw[2*i+1].to_u16()<<8)
+                if unit==0 {break}
+                text.push(unit)
+            }
+            result=narrow(text)
+        }
+    }
+    if info!=0 {Platform.free(info)}
+    if path!=0 {Platform.free(path)}
+    if Desk.chdir(wide(home))==0 {return ""}
+    result
+}
+
+fn outcome(verb:str,code:u8) -> str {
+    let pairing=verb!="--send"
+    match code {
+        0 => if pairing {"Sparowano urządzenie"} else {"Wysłano. Druga strona potwierdziła cały plik"},
+        5 => "Brak połączenia. Sprawdź, czy drugi komputer działa i czy zapora go przepuszcza",
+        6 => "Nie udało się nawiązać bezpiecznego połączenia",
+        7 => "Pod tym adresem jest inne urządzenie. Nic nie wysłano",
+        22 => "Przerwano",
+        9 => if pairing {"Nieprawidłowy adres"} else {"Nie można odczytać pliku lub urządzenia"},
+        _ => if pairing {"Nie sparowano. Odmowa, inny kod albo minął czas"} else {"Nie wysłano. Odmowa albo zerwane połączenie"}
+    }
+}
+
+fn percent(name:str) -> str needs { std.sys.Fs } {
+    let parts=read_text(name,50).split(" ")
+    if parts.len()!=2 {return ""}
+    let done=std.num.parse_u64(parts[0]) ?? 0
+    let size=std.num.parse_u64(parts[1]) ?? 0
+    if size==0 || done>size || size>1099511627776 {return ""}
+    "${done*100/size}%"
+}
+
+fn reachable() -> str needs { std.sys.Net } {
+    let out=""
+    for ip in std.sys.Net.local_addrs() ?? Vec.new<std.sys.Ipv4Addr>() {
+        let text="${ip}"
+        if text.starts_with("127.") || text.starts_with("169.254.") {continue}
+        if out.len()>0 {out.push("  ")}
+        if out.len()<60 {out.push(text)}
+    }
+    out
+}
+
+fn addresses_with(port:str) -> str needs { std.sys.Net } {
+    let out=""
+    for ip in reachable().split("  ") {
+        if ip.len()==0 {continue}
+        if out.len()>0 {out.push("  lub  ")}
+        out.push("${ip}:${port}")
+    }
+    out
+}
+
+fn clear_signals() needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in ["paused","cancel","quit","inviting","notice","source","progress-send","progress-receive",
+        "question-file","question-pair","decision-file","decision-pair"] {signal(name,false)?}
+}
+
+fn window(home:str) -> u8 needs { Desk, Job, Wide, Drop, Worker, Platform, std.sys.Fs, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let look=new_look()
+    let s=look.scale
+    // WS_OVERLAPPED with caption, system menu, minimize box and clipped children.
+    let win=Desk.create(0,wide("STATIC"),wide("Peerweft Blood (wersja testowa)"),0x12ca0100,80*s/96,60*s/96,618*s/96,694*s/96,0,0,0,0)
+    if win==0 {return 1}
+    let title=note(look,win,"Peerweft Blood",100,14,28)
+    Desk.send(title,0x30,look.bold,1)
+    let me=load_label(".")?
+    let info=note(look,win,"Ten komputer: ${me}",101,46,22)
+    let invite=button(look,win,"Zaproś urządzenie",1,20,76,180)
+    let pause=button(look,win,"Pauza",2,210,76,110)
+    let stop=button(look,win,"Przerwij transfer",3,330,76,150)
+    let edit=place(look,win,"EDIT","",0x10080,4,20,118,300,30)
+    // EM_SETCUEBANNER
+    Wide.text(edit,0x1501,1,wide("Adres z drugiego ekranu, np. 192.168.1.5:50000"))
+    let call=button(look,win,"Połącz",5,330,117,150)
+    let status=note(look,win,"Uruchamianie...",102,158,44)
+    note(look,win,"Sparowane urządzenia",103,206,20)
+    // LBS_NOINTEGRALHEIGHT, WS_VSCROLL, WS_TABSTOP
+    let list=place(look,win,"LISTBOX","",0x210100,6,20,228,560,110)
+    let choose=button(look,win,"Wybierz plik...",7,20,348,130)
+    let send=button(look,win,"Wyślij",8,160,348,110)
+    let folder=button(look,win,"Odebrane pliki",9,280,348,140)
+    let forget=button(look,win,"Usuń urządzenie",10,430,348,150)
+    let file=note(look,win,"Upuść plik na okno albo wybierz go przyciskiem",104,388,40)
+    let ask=note(look,win,"",105,436,66)
+    let code=note(look,win,"",106,506,40)
+    Desk.send(code,0x30,look.code,1)
+    let yes=button(look,win,"Tak",11,20,556,180)
+    let no=button(look,win,"Nie",12,210,556,180)
+    let work=note(look,win,"",107,604,22)
+    for hwnd in [title,info,invite,pause,stop,edit,call,status,list,choose,send,folder,forget,file,ask,code,yes,no,work] {
+        if hwnd==0 {return 2}
+    }
+    Desk.enable(yes,0)
+    Desk.enable(no,0)
+    Drop.accept(win,1)
+    let job=new_job()
+    let server=if job==0 {0u64} else {start(job,"--serve")}
+    if server==0 {return 10}
+    let started=clock_ms()
+    // One pairing and one outgoing file at a time.
+    let pairing=0u64
+    let pairing_verb=""
+    let sender=0u64
+    let paused=false
+    let stop_until=0u64
+    let chosen=""
+    // The question on the screen, its slot and the digest that the answer needs.
+    let slot=""
+    let token=""
+    let refusals=0u64
+    let quiet=0u64
+    let shown=Vec.new<str>()
+    let listed="?"
+    let refreshed=0u64
+    let msg=[0u64;6]
+    let failure=0u8
+    while Desk.alive(win)!=0 {
+        while Desk.peek(mut msg,0,0,0,1)!=0 {
+            if msg[0]==win && (msg[1]&0xffffffff)==0x233 {
+                let path=dropped_path(msg[2])
+                if path!="" {chosen=path.clone()}
+                show(file,if path=="" {"Upuść dokładnie jeden plik"} else {"Do wysłania: ${base_name(path)}"})
+            }
+            if Desk.navigate(win,mut msg)==0 {
+                Desk.translate(msg)
+                Desk.dispatch(msg)
+            }
+        }
+        if Desk.alive(win)==0 {break}
+        let now=clock_ms()
+
+        // Pause closes everything. The workers notice the file by themselves.
+        let wanted=Desk.send(pause,0xf0,0,0)==1
+        if wanted!=paused {
+            signal("paused",wanted)?
+            paused=wanted
+            show(status,if paused {"Wstrzymano. Nikt nie może się połączyć"} else {"Gotowe"})
+        }
+        if clicked(stop) {
+            signal("cancel",true)?
+            stop_until=now+2500
+        }
+        if stop_until!=0 && now>=stop_until {
+            signal("cancel",false)?
+            stop_until=0
+        }
+        let free=!paused && stop_until==0
+
+        // Pairing.
+        if clicked(invite) && free && pairing==0 {
+            pairing_verb="--invite"
+            pairing=start(job,pairing_verb)
+            show(status,"Przygotowuję zaproszenie...")
+        }
+        if clicked(call) && free && pairing==0 {
+            let (host,port)=split_address(typed(edit))
+            if port==0 {show(status,"Wpisz adres i port z drugiego ekranu, na przykład 192.168.1.5:50000")}
+            else {
+                std.sys.Fs.write_atomic("address",std.bytes.of_str("${host}:${port}"))?
+                pairing_verb="--pair"
+                pairing=start(job,pairing_verb)
+                show(status,"Łączę z ${host}...")
+            }
+        }
+        Desk.enable(invite,if free && pairing==0 {1} else {0})
+        Desk.enable(call,if free && pairing==0 {1} else {0})
+        if finished(pairing) {
+            show(status,outcome(pairing_verb,worker_result(pairing)))
+            pairing=0
+            refreshed=0
+        }
+
+        // A file goes out only after a click, never by dropping it.
+        if clicked(choose) {
+            let path=pick_file(win,home)
+            if missing("public.pem")? {return 11}
+            if path!="" {
+                chosen=path.clone()
+                show(file,"Do wysłania: ${base_name(path)}")
+            }
+        }
+        let row=Desk.send(list,0x188,0,0)
+        let target=if row<shown.len() {shown[row].clone()} else {""}
+        if clicked(send) && free && sender==0 {
+            if chosen=="" {show(work,"Najpierw wybierz plik")}
+            else if target=="" {show(work,"Najpierw zaznacz urządzenie na liście")}
+            else {
+                std.sys.Fs.write_atomic("source",std.bytes.of_str(chosen))?
+                std.sys.Fs.write_atomic("target",std.bytes.of_str(target))?
+                signal("progress-send",false)?
+                sender=start(job,"--send")
+                show(work,"Wysyłam. Druga osoba musi przyjąć plik...")
+            }
+        }
+        Desk.enable(send,if free && sender==0 {1} else {0})
+        if sender!=0 {
+            let part=percent("progress-send")
+            if part!="" {show(work,"Wysyłam: ${part}")}
+        }
+        if finished(sender) {
+            show(work,outcome("--send",worker_result(sender)))
+            sender=0
+        }
+        if clicked(folder) {Desk.show(win,0,wide(std.path.join(home,"Odebrane")),0,0,1)}
+        if clicked(forget) && target!="" {
+            // MB_YESNO, MB_ICONWARNING, MB_DEFBUTTON2. 6 is "yes".
+            if Desk.message(win,wide("Usunąć zaznaczone urządzenie? Aby znów wymieniać pliki, trzeba będzie je sparować."),wide("Peerweft Blood"),0x134)==6 {
+                if !change_device(target,.None) {alert(win,"Nie można zapisać listy urządzeń")}
+                refreshed=0
+            }
+        }
+
+        // Questions. Everything except a click on "Tak" is a refusal.
+        if slot=="" {
+            for name in ["pair","file"] {
+                if slot!="" || missing("question-${name}")? {continue}
+                let raw=std.sys.Fs.read_regular_bounded_nofollow("question-${name}",4096) ?? std.bytes.Bytes.new()
+                if raw.len()==0 {continue}
+                let digest=checksum(raw.view_of(),65536)
+                let text=""
+                let big=""
+                if name=="pair" {
+                    let q=std.json.decode_bytes<PairQuestion>(raw.view_of()) ?? PairQuestion {device:"",address:"",code:"",id:""}
+                    if valid_label(q.device) && q.code.len()==19 {
+                        text="Porównaj cały kod na obu ekranach.\nCzy „${q.device}” (${q.address}) pokazuje ten sam kod?"
+                        big=q.code.clone()
+                    }
+                } else {
+                    let q=std.json.decode_bytes<Question>(raw.view_of()) ?? Question {device:"",name:"",size:0,id:""}
+                    if valid_label(q.device) && check_name(q.name)!=0 {text="Przyjąć plik?\n${question_text(q)}"}
+                }
+                // Nobody should click "yes" only to get rid of questions.
+                if text=="" || now<quiet {
+                    reply_to(name,false,digest)?
+                    continue
+                }
+                Wide.title(ask,wide(text))
+                Wide.title(code,wide(big))
+                // The buttons work only for the text that is really displayed.
+                if shows(ask,wide(text)) && (big=="" || shows(code,wide(big))) {
+                    slot=name.clone()
+                    token=digest.clone()
+                    clicked(yes)
+                    clicked(no)
+                    Desk.flash(win,1)
+                } else {reply_to(name,false,digest)?}
+            }
+        } else if missing("question-${slot}")? {
+            // The other side has left or the time is over.
+            slot=""
+        } else if token!="" {
+            // "No" wins if both are pressed.
+            let refused=clicked(no) || paused
+            let accepted=clicked(yes)
+            if refused || accepted {
+                reply_to(slot,!refused,token)?
+                token=""
+                refusals=if refused && slot=="file" {refusals+1} else {0}
+                if refusals>=3 {quiet=now+60000}
+            }
+        }
+        let open=slot!="" && token!=""
+        Desk.enable(yes,if open {1} else {0})
+        Desk.enable(no,if open {1} else {0})
+        if slot=="" {
+            show(ask,"")
+            show(code,"")
+        }
+
+        if now>=refreshed {
+            refreshed=now+1000
+            if pairing!=0 && pairing_verb=="--invite" && !missing("inviting")? {
+                let port=read_text("invite-port",5)
+                show(status,"Zaproszenie działa 120 sekund. Na drugim komputerze wpisz:\n${addresses_with(port)}")
+            }
+            let port=read_text("port",5)
+            show(info,if missing("port")? {"Ten komputer: ${me}"} else {"Ten komputer: ${me}   |   ${reachable()}   |   port danych ${port}"})
+            if !missing("notice")? {
+                show(work,read_text("notice",1024))
+                signal("notice",false)?
+            } else if sender==0 {
+                let part=percent("progress-receive")
+                if part!="" {show(work,"Odbieram: ${part}")}
+            }
+            let summary=""
+            let entries=Vec.new<PairedDevice>()
+            let readable=true
+            for d in (load_devices() ?? {readable=false; Vec.new<PairedDevice>()}) {
+                summary.push("${d.uid} ${d.name} ${d.ip}\n")
+                entries.push(d.clone())
+            }
+            if summary!=listed {
+                listed=summary
+                shown.clear()
+                // LB_RESETCONTENT, LB_ADDSTRING, LB_SETCURSEL
+                Desk.send(list,0x184,0,0)
+                let mark=0u64
+                for d in entries {
+                    if d.uid==target {mark=shown.len()}
+                    Wide.text(list,0x180,0,wide("${d.name}   |   ${d.ip}"))
+                    shown.push(d.uid.clone())
+                }
+                if shown.len()>0 {Desk.send(list,0x186,mark,0)}
+            }
+            if !readable {show(status,"Lista urządzeń jest uszkodzona. Nikt nie może się połączyć")}
+        }
+
+        // The receiver must run as long as the window.
+        if finished(server) {
+            let code=worker_result(server)
+            server=0
+            if now-started<3000 {
+                failure=if code==21 {21} else {12}
+                break
+            }
+            server=start(job,"--serve")
+            started=now
+            if server==0 {
+                failure=12
+                break
+            }
+        }
+        if status!=0 && now-started>400 && shows(status,wide("Uruchamianie...")) {show(status,"Gotowe")}
+        Desk.sleep(16)
+    }
+    // Closing refuses an open question and gives the workers time to clean up.
+    if slot!="" && token!="" {reply_to(slot,false,token)?}
+    signal("cancel",true)?
+    signal("quit",true)?
+    if Desk.alive(win)!=0 {Desk.close(win)}
+    for child in [server,pairing,sender] {
+        if child!=0 && Worker.wait(child,2500)!=0 {let _=cancel_worker(child)}
+    }
+    clear_signals()?
+    failure
+}
+
+fn reply_to(slot:str,yes:bool,token:str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let word=if yes {"yes"} else {"no"}
+    std.sys.Fs.write_atomic("decision-${slot}",std.bytes.of_str("${word} ${token}"))?
+    true
+}
+
+// The profile is separate from the one of the Python application.
+fn profile_folder() -> str needs { std.sys.Env } {
+    let base=std.sys.Env.var("LOCALAPPDATA") ?? ""
+    if base.len()<4 || base.len()>200 {return ""}
+    std.path.join(base,"PeerweftBlood")
+}
+
+fn first_name() -> str needs { Desk } {
+    let name=Vec.filled<u16>(64,0)
+    let size=[64u32;1]
+    let ok=Desk.computer(mut name,mut size)!=0 && size[0]>0 && size[0]<64
+    safe_label(if ok {"${narrow(name[0..size[0].to_u64()])} (Blood)"} else {"Komputer (Blood)"})
+}
+
+fn run_window(home:str) -> u8 needs { Desk, Job, Wide, Drop, Worker, Platform, Pki, Tls, std.mem.Arena, std.sys.Fs, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    clear_signals()?
+    std.sys.Fs.make_dir_all("Odebrane")?
+    if missing("name")? {save_label(".",first_name())?}
+    if missing("public.pem")? && !create_identity()? {return 21}
+    window(home)?
+}
