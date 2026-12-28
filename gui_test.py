@@ -252,7 +252,8 @@ def transfer_trial(app, w, peer, folder):
     w.n.stopped.clear()
 
     # A dropped folder asks once and arrives as one ZIP.
-    album = folder / "Album"
+    place = tempfile.TemporaryDirectory()
+    album = Path(place.name) / "Album"
     album.mkdir()
     (album / "a.txt").write_text("a")
     (album / ".ukryty").write_text("b")
@@ -264,6 +265,11 @@ def transfer_trial(app, w, peer, folder):
     with patch.object(w, "ask", lambda text: False):
         w.send_folder(peer.uid, album)
         wait(lambda: "Nie wysłano folderu" in w.footer.text())
+    # The profile itself is never packed.
+    with patch.object(w, "ask", side_effect=AssertionError("Asked")):
+        w.send_folder(peer.uid, folder)
+        wait(lambda: "zawiera profil" in w.footer.text())
+    place.cleanup()
     w.panel.close()
     wait(lambda: not w.outbox.items())
 

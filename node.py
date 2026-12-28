@@ -877,7 +877,7 @@ class Node(Discovery):
                 while flow.remaining_chunk:
                     if not flow.authorized():
                         raise ConnectionAbortedError("Wstrzymano")
-                    chunk = recv(s, 2)
+                    chunk = recv(s, 2, stop=stop)
                     flow.accepted(len(chunk))
                     out.write(chunk)
                     pos += len(chunk)
@@ -967,7 +967,7 @@ class Node(Discovery):
                     dict(op="file", name=filename(path.name), size=size, hash=token),
                 )
                 try:
-                    result = recv(s, 4, "file")
+                    result = recv(s, 4, "file", stop)
                 except ValueError as error:
                     # The receiver may still wait on a connection that broke.
                     if str(error) == BUSY:
@@ -989,7 +989,7 @@ class Node(Discovery):
                     still_open(s)
                     pos += count
                     self.jobs[job] = ("↑ " + path.name, pos, size, k)
-                recv(s, 4, "receipt")
+                recv(s, 4, "receipt", stop)
                 flow.finish(True)
                 self.direct.record_file(k, p, size, sent=True)
                 self.log(self.peers[k]["name"], "↑ " + path.name)

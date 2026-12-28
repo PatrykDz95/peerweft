@@ -35,23 +35,34 @@ else:
     core = native(Path(__file__).with_name(LIB))
 
 
-def read(sock, n):
+def read(sock, n, stop=None):
     """The socket timeout covers all n bytes, not each piece of them.
 
     Otherwise a sender of one byte every few seconds would hold a worker, or the
-    only pairing exchange, for as long as it likes.
+    only pairing exchange, for as long as it likes. On Windows a blocked reader
+    does not notice that another thread hangs up, so it looks at `stop` itself.
     """
     timeout = sock.gettimeout()
     end = None if timeout is None else time.monotonic() + timeout
     buf = bytearray()
     try:
         while len(buf) < n:
-            if buf and end is not None:
+            left = timeout
+            if end is not None and (buf or stop):
                 left = end - time.monotonic()
                 if left <= 0:
                     raise TimeoutError("Przekroczono czas oczekiwania")
-                sock.settimeout(left)
-            part = sock.recv(n - len(buf))
+            if stop:
+                if stop.is_set():
+                    raise ConnectionAbortedError("Przerwano")
+                left = .25 if left is None else min(left, .25)
+            sock.settimeout(left)
+            try:
+                part = sock.recv(n - len(buf))
+            except TimeoutError:
+                if stop:
+                    continue
+                raise
             if not part:
                 raise EOFError("Połączenie zamknięte")
             buf.extend(part)
@@ -98,13 +109,13 @@ def still_open(s):
     raise EOFError("Połączenie zamknięte")
 
 
-def recv(s, phase, operation=None):
-    h = read(s, 8)
+def recv(s, phase, operation=None, stop=None):
+    h = read(s, 8, stop)
     n = core.pw_size(h, 8)
     k = h[3]
     if not n or not core.pw_allowed(phase, k):
         raise ValueError("Nieprawidłowa ramka")
-    data = read(s, n)
+    data = read(s, n, stop)
     if k == 4:
         return data
     payload = canonical(k, data)

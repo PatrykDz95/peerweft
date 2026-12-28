@@ -296,6 +296,11 @@ class Local(Pair):
         self.assertFalse((self.b.inbox / path.name).exists())
         self.assertFalse(q.items() or q.sending)
 
+    def test_cancel_works_where_a_shutdown_wakes_nobody(self):
+        # Windows leaves a blocked reader waiting. Every system can check that.
+        with patch("wire.hang_up"):
+            self.test_cancel_ends_a_pending_question()
+
     def test_receiver_stops_a_file(self):
         with patch("extras.bg"):
             q = Outbox(self.a)

@@ -165,7 +165,8 @@ channel used to forward it. The comparison must use an authenticated channel.
 
 Either side can end one transfer. The sender removes its queue entry, the
 receiver deletes its unfinished file. Both close the connection at once, also
-while the other person still decides. Only a running hash finishes first.
+while the other person still decides. A running hash, or on Windows a write to
+a peer that has stopped reading, finishes or times out first.
 Delivered bytes cannot be retracted. The receiver answers the next automatic
 attempt for the same file within ten minutes with a refusal, without a question.
 After a lost connection the receiver keeps the private part for a resume.
