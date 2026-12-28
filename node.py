@@ -24,11 +24,11 @@ from invitation import Invitations
 from keystore import replace
 from mesh import Mesh
 from origin import mark
+from renewal import Renewal, owner, parse, same_key, trust
 from private_dns import PrivateDNS
 from wire import (
     Transfer,
     canonical,
-    certificate_dates,
     context,
     core,
     digest,
@@ -52,6 +52,8 @@ SESSIONS, PER_PEER = 32, 12
 BURST, INTERVAL = 60, 1000
 HISTORY = 5000
 NEARBY = 256
+# Seconds between checks of the certificates.
+RENEWAL = 30
 # Seconds after which a signed channel message is shown as late.
 LATE = 600
 # Free space that stays when a person approves a file, or nobody is asked.
@@ -243,9 +245,11 @@ class Node(Discovery):
         self.inbox.mkdir(exist_ok=True)
         self.name = label(name)
         self.ask = ask
-        self.pem = identity(self.path)
-        self.validity = certificate_dates(self.pem)
-        self.uid = fingerprint(ssl.PEM_cert_to_DER_cert(self.pem))
+        identity(self.path)
+        self.peers = {}
+        self.renewal = Renewal(self)
+        # The ID outlives the certificate that it comes from.
+        self.uid = self.renewal.first.id
         self.lock = threading.RLock()
         self.closed = threading.Event()
         self.gate = threading.BoundedSemaphore(SESSIONS)
@@ -324,6 +328,17 @@ class Node(Discovery):
                 self._session, len(self._session), command,
                 time.monotonic_ns() // 1000000, ticket,
             )
+
+    @property
+    def pem(self):
+        return self.renewal.active().pem
+
+    def context(self, server, trusted=None):
+        return context(self.path, server, trusted, self.renewal.active().name)
+
+    def context_for(self, peer):
+        """A connection to one paired device. No other certificate is trusted."""
+        return context(self.path, False, trust([peer]), self.renewal.shown_to(peer).name)
 
     @property
     def paused(self):
@@ -446,6 +461,7 @@ class Node(Discovery):
             self.probes.pop(k, None)
             self.budgets.pop(k, None)
             self.questions.pop(k, None)
+            self.renewal.forget(k)
             self.mesh.routes.clear()
             self.discard_parts(k)
             with self.db:
@@ -551,19 +567,15 @@ class Node(Discovery):
         try:
             with raw:
                 raw.settimeout(8)
-                trust = (
-                    None
-                    if pairing
-                    else "".join(p["pem"] for p in self.peers.copy().values())
-                )
-                with context(self.path, True, trust).wrap_socket(
+                trusted = None if pairing else trust(self.peers.copy().values())
+                with self.context(True, trusted).wrap_socket(
                     raw, server_side=True
                 ) as s:
                     if pairing:
                         self.exchange(s, ip, True, generation)
                         return
-                    key = fingerprint(s.getpeercert(True))
-                    if key not in self.peers or (origin and key != origin):
+                    key = owner(self.peers.copy(), s.getpeercert(True))
+                    if key is None or (origin and key != origin):
                         return
                     if greeted:
                         self.settle(ip)
@@ -605,7 +617,7 @@ class Node(Discovery):
         if not self.active(generation):
             raise ConnectionAbortedError("Sieć wstrzymana")
         with socket.create_connection((ip, port), 8) as raw:
-            with context(self.path, False).wrap_socket(raw) as s:
+            with self.context(False).wrap_socket(raw) as s:
                 return self.exchange(s, ip, False, generation)
 
     def exchange(self, s, ip, server, generation):
@@ -617,28 +629,37 @@ class Node(Discovery):
                     raise ConnectionAbortedError("Sieć wstrzymana")
                 if server and not self._transition(5, generation):
                     raise ValueError("Parowanie zamknięte")
-            mine = pairing.Side(server, self.uid, self.name, self.port)
+            shown, first = self.renewal.active(), self.renewal.first
+            mine = pairing.Side(server, self.uid, self.name, self.port, shown.id)
             nonce = pairing.nonce()
-            send(s, 1, dict(name=self.name, pem=self.pem, port=self.port,
-                            commit=pairing.commitment(mine, nonce)))
+            hello = dict(name=self.name, pem=shown.pem, port=self.port,
+                         commit=pairing.commitment(mine, nonce))
+            send(s, 1, hello if shown.id == first.id else dict(hello, first=first.pem))
             other = self.pairing_step(s, "commit")
             der = ssl.PEM_cert_to_DER_cert(other["pem"])
             if not server and der != s.getpeercert(True):
                 raise ValueError("Błędna tożsamość")
-            uid = fingerprint(der)
+            theirs = parse(other["pem"])
+            # A renewed device proves its permanent ID by holding the same key.
+            origin = parse(other.get("first") or other["pem"])
+            if not same_key(origin, theirs):
+                raise ValueError("Błędna tożsamość")
+            # Trust ends after a year at the latest, see renewal.py.
+            if not theirs.usable(time.time()) or theirs.end - time.time() > 400 * 86400:
+                raise ValueError("Certyfikat drugiego urządzenia ma nieprawidłowe daty. Sprawdź zegary")
+            uid = origin.id
             name = label(other["name"])
             port = int(other["port"])
             if uid == self.uid or not 1 <= port <= 65535:
                 raise ValueError("Błędny węzeł")
-            pem = ssl.DER_cert_to_PEM_cert(der)
-            context(self.path, True, pem)
+            self.context(True, theirs.pem)
             # Reveal only now. The other side can no longer choose its nonce.
             send(s, 1, dict(nonce=nonce))
-            theirs = pairing.Side(not server, uid, other["name"], port)
+            side = pairing.Side(not server, uid, other["name"], port, theirs.id)
             reveal = self.pairing_step(s, "nonce")["nonce"]
-            if not pairing.opens(theirs, other["commit"], reveal):
+            if not pairing.opens(side, other["commit"], reveal):
                 raise ValueError("Przerwano parowanie: druga strona zmieniła dane")
-            code = pairing.code(mine, nonce, theirs, reveal)
+            code = pairing.code(mine, nonce, side, reveal)
             s.settimeout(95)
             ok = self.ask(
                 f"Porównaj cały kod na obu ekranach.\n\n{code}\n\nCzy urządzenie {name} ({ip}) pokazuje ten sam kod?"
@@ -652,7 +673,11 @@ class Node(Discovery):
                     raise ConnectionAbortedError("Sieć wstrzymana")
                 self.direct.stop(uid)
                 self.mesh.cancel(uid)
-                self.peers[uid] = dict(name=name, ip=ip, port=port, pem=pem, auto=False)
+                self.peers[uid] = dict(name=name, ip=ip, port=port, pem=theirs.pem, auto=False,
+                                       told=shown.id)
+                if origin.id != theirs.id:
+                    self.peers[uid]["first"] = origin.pem
+                self.renewal.forget(uid)
                 self.recognize(ip)
                 self.save()
             self.log(name, "Sparowano")
@@ -725,11 +750,17 @@ class Node(Discovery):
                 with self.lock:
                     core.pw_probe(record, 10, action, millis())
 
+        renew = 0
         while not self.closed.wait(1):
             if self.paused:
                 continue
             self.invitations.sweep()
             self.mesh.maintain()
+            if time.monotonic() >= renew:
+                renew = time.monotonic() + RENEWAL
+                certificate, devices = self.renewal.tick()
+                for k in devices:
+                    bg(self.renewal.tell, k, certificate)
             with self.lock:
                 for k in self.peers:
                     if k not in self.probes:
@@ -745,6 +776,8 @@ class Node(Discovery):
         op = m["op"]
         if op == "topics":
             return dict(names=sorted(self.topics))
+        if op == "renew":
+            return self.renewal.receive(k, m["pem"], generation)
         if op in ("event", "text", "clip") and not self.affordable(k):
             return dict(error="Zbyt wiele wiadomości. Spróbuj za chwilę")
         if op == "event":
@@ -941,7 +974,7 @@ class Node(Discovery):
         if via is not None:
             # Check first. A forged copy must not hide the original that follows.
             known = self.peers.get(author)
-            if author == self.uid or known and not authorship.valid(event, known["pem"]):
+            if author == self.uid or known and not authorship.valid(event, author, known):
                 return
             who = known["name"] if known else "autor niepotwierdzony"
             if known and abs(time.time() - sent) > LATE:

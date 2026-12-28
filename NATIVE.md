@@ -15,7 +15,7 @@ Run blood check and blood test in each staged package. Record individual results
 
 Work on this milestone is paused in favour of the [security roadmap](SECURITY_ROADMAP.md). It continues there as step S8.
 
-Desktop profiles now encrypt `private.pem`, see [keystore.py](keystore.py). The native code cannot open them yet. Before it reads a real profile it must take the password from the system store and pass it to OpenSSL through a callback. Without one OpenSSL asks on the terminal. The fixtures use `wire.identity`, which leaves a test key unencrypted.
+Desktop profiles now encrypt `private.pem`, see [keystore.py](keystore.py). The native code cannot open them yet. Before it reads a real profile it must take the password from the system store and pass it to OpenSSL through a callback. Without one OpenSSL asks on the terminal. The fixtures use `wire.identity`, which leaves a test key unencrypted. A renewed profile also has `certificate-*.pem` files. `public.pem` then gives only the ID. The native code must choose the certificate as [renewal.py](renewal.py) does.
 
 ## Where to start
 

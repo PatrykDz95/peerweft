@@ -113,7 +113,7 @@ class Protection(Profile):
         self.assertEqual(a.pair("127.0.0.1", b.pairport), b.uid)
         self.assertIn("Czat", a.ping(b.uid)["services"])
         signed = invitation.sign(a.path, b"{}")
-        self.assertEqual(invitation.verify(signed, a.uid, a.pem), b"{}")
+        self.assertEqual(invitation.verify(signed, a.pem), b"{}")
 
     def test_interrupted_upgrade(self):
         identity(self.root)

@@ -96,16 +96,16 @@ class Authorship(unittest.TestCase):
     def test_signatures_have_one_use(self):
         body = authorship._body("dom", "x", "ab" * 16, self.a.uid, 5)
         with self.assertRaises(invitation.Refused):
-            invitation.verify(invitation.sign(self.a.path, body), self.a.uid, self.a.pem,
+            invitation.verify(invitation.sign(self.a.path, body), self.a.pem,
                               authorship.HEADER)
         with self.assertRaises(invitation.Refused):
             invitation.verify(invitation.sign(self.a.path, body, authorship.HEADER),
-                              self.a.uid, self.a.pem)
+                              self.a.pem)
 
     def test_longest_text(self):
         for text in ("\0" * 4000, "👋" * 4000, '"' * 4000):
             event = self.event(self.a, text)
-            self.assertTrue(authorship.valid(event, self.a.pem))
+            self.assertTrue(authorship.valid(event, self.a.uid, dict(pem=self.a.pem)))
 
 
 if __name__ == "__main__":

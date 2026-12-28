@@ -24,8 +24,9 @@ SEED = int(os.getenv("PW_FUZZ_SEED", "0")) or random.SystemRandom().randrange(1,
 ID = "0123456789abcdef" * 4
 
 MESSAGES = {
-    1: [dict(name="Łódź", pem="-----BEGIN", port=443, commit=ID), dict(nonce=ID), dict(ok=True)],
-    2: [dict(op="ping"), dict(op="text", value="Zażółć 👋"), dict(op="feed", name="BLE"),
+    1: [dict(name="Łódź", pem="-----BEGIN", port=443, commit=ID), dict(nonce=ID), dict(ok=True),
+        dict(name="a", pem="b", first="c", port=1, commit=ID)],
+    2: [dict(op="ping"), dict(op="renew", pem="-----BEGIN"), dict(op="text", value="Zażółć 👋"), dict(op="feed", name="BLE"),
         dict(op="event", topic="dom", text="x", hops=5, eid=ID[:32]),
         dict(op="tunnel", target=ID, visited=[ID[::-1]], rid=ID[:32])],
     3: [dict(op="file", name="zdjęcie.jpg", size=600000, hash=ID)],
@@ -147,6 +148,7 @@ class Fuzz(unittest.TestCase):
                     ("pw_flow", 24, (n(range(7)), n(numbers))),
                     ("pw_probe", 10, (n(range(4)), n(numbers))),
                     ("pw_budget", 8, (n(numbers), n(numbers), n(numbers)))):
+                self.assertIn(core.pw_renewal(*(n(numbers) for _ in range(4))), range(1, 5))
                 record = C.create_string_buffer(
                     self.rng.choice((bytes(size), b"\xff" * size, self.rng.randbytes(size))), size)
                 with self.subTest(name=name, record=record.raw.hex(), args=args):

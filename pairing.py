@@ -20,6 +20,8 @@ class Side(NamedTuple):
     uid: str
     name: str
     port: int
+    # Differs from the ID after a renewal.
+    certificate: str
 
 
 def _digest(label, *parts):
@@ -50,6 +52,7 @@ def code(side, value, other, reveal):
         raise ValueError("Błędna rola w parowaniu")
     both = sorted(((side, value), (other, reveal)), key=lambda pair: pair[0].server)
     parts = [part for who, secret in both
-             for part in (who.uid, who.name, who.port, bytes.fromhex(secret))]
+             for part in (who.uid, who.name, who.port, bytes.fromhex(secret),
+                          *((who.certificate,) if who.certificate != who.uid else ()))]
     text = _digest("peerweft-pair-v2 code", *parts)[:16].upper()
     return " ".join(text[i:i + 4] for i in range(0, 16, 4))

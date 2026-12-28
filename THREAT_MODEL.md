@@ -51,10 +51,6 @@ Encrypting an existing profile replaces the file. Old blocks on a drive, snapsho
 
 Received files, the names of paired devices and the paths in the queue are readable for someone with a copy of the profile folder. Use full-disk encryption.
 
-### F9 · Low · Certificates do not rotate (S4)
-
-They last one year and revocation is local. A lost computer must be removed on every other one by hand.
-
 ## Fixed findings
 
 ### F1 · High · The pairing code could be matched in advance (S5)
@@ -126,6 +122,18 @@ Service names and error texts of a paired device are cut and cleaned before they
 ### F6 · Medium · Python packages were pinned by version only (S7)
 
 The `requirements*.txt` files now contain every package with its hashes, and pip refuses anything else. `lock.sh` builds them from the `.in` files, and CI checks that they match. A weekly run looks for published vulnerabilities. Pinning does not show that a package is honest.
+
+### F9 · Low · Certificates ended without a successor (S4)
+
+After one year every device had to be paired again. [renewal.py](renewal.py) now extends the trust:
+
+- Thirty days before the end a device creates a new certificate with the same key. Its ID stays, because it comes from the first certificate.
+- It offers the certificate to each paired device over a session that the current one has authenticated. The other side checks the key, the signature and the dates. `pw_renewal` in `policy.blood` allows this only in the last 45 days and for at most 400.
+- A person on the other side confirms that the device is still theirs. This happens once a year for each device and at most once a day. An automatic extension would have kept a stolen computer trusted for ever, as long as somebody switched it on.
+- Until the end of the old certificate both are accepted. Then the new one replaces it. A device that was not confirmed loses its access.
+- Pairing refuses certificates that last longer than 400 days. Before, a modified client could present one without an end.
+
+The key does not change, so this does not heal a stolen key. Use a new profile then. Whoever holds the key in the last 45 days can ask too, and the question cannot tell the two apart. Removing a lost computer by hand remains the fast way.
 
 ## Identity key at rest
 

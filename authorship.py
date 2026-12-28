@@ -8,6 +8,7 @@ it. For everybody else the author stays unconfirmed.
 import json
 
 import invitation
+from renewal import current
 
 HEADER = invitation.encode(b'{"alg":"ES256","typ":"peerweft-event-v1"}')
 # 4,000 characters may take six bytes each in JSON before Base64.
@@ -24,10 +25,10 @@ def sign(folder, topic, text, eid, author, sent):
     return invitation.sign(folder, _body(topic, text, eid, author, sent), HEADER).rpartition(".")[2]
 
 
-def valid(event, pem):
+def valid(event, author, peer):
     body = _body(*(event[name] for name in ("topic", "text", "eid", "author", "sent")))
     text = ".".join((HEADER, invitation.encode(body), event["sig"]))
     try:
-        return invitation.verify(text, event["author"], pem, HEADER, LIMIT) == body
+        return invitation.verify(text, current(author, peer), HEADER, LIMIT) == body
     except ValueError:
         return False

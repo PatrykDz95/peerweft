@@ -410,11 +410,9 @@ with tempfile.TemporaryDirectory() as d:
         w.map.snapshot()
         assert w.map.timer.interval() == 40
         del w.n.jobs["test"]
-        original = w.n.validity
-        w.n.validity = (0, int(time.time()) + 3600)
-        w.refresh()
+        with patch.object(w.n.renewal, "notice", lambda: (1, "Certyfikat wygasa")):
+            w.refresh()
         assert w.certificate_warning.isVisible()
-        w.n.validity = original
         w.refresh()
         assert not w.certificate_warning.isVisible()
         w.n.feeds["BLE"] = 0

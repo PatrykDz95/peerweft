@@ -46,6 +46,7 @@ extern uint64_t pw_motion(uint64_t tick, uint8_t inbound, uint8_t active);
 extern uint8_t pw_name(const uint8_t *s_ptr, size_t s_len);
 extern uint8_t pw_probe(uint8_t *state_ptr, size_t state_len, uint8_t action, uint64_t now);
 extern uint8_t pw_queue(uint8_t paused, uint8_t paired, uint64_t now, uint64_t due, uint8_t source);
+extern uint8_t pw_renewal(uint64_t now, uint64_t until, uint64_t start, uint64_t end);
 extern uint8_t pw_reply(const uint8_t *operation_ptr, size_t operation_len, const uint8_t *src_ptr, size_t src_len);
 extern uint64_t pw_retry_at(uint64_t now, uint64_t attempt);
 extern uint8_t pw_route(uint8_t hops, uint8_t subscribed, uint8_t seen);

@@ -15,8 +15,8 @@ from wire import context, recv, send
 
 class Codes(unittest.TestCase):
     def setUp(self):
-        self.a = pairing.Side(False, "a" * 64, "A", 1000)
-        self.b = pairing.Side(True, "b" * 64, "B", 2000)
+        self.a = pairing.Side(False, "a" * 64, "A", 1000, "a" * 64)
+        self.b = pairing.Side(True, "b" * 64, "B", 2000, "b" * 64)
 
     def test_both_sides_agree(self):
         x, y = pairing.nonce(), pairing.nonce()
@@ -28,7 +28,8 @@ class Codes(unittest.TestCase):
         x, y = pairing.nonce(), pairing.nonce()
         code = pairing.code(self.a, x, self.b, y)
         for side in (self.b._replace(uid="c" * 64), self.b._replace(name="C"),
-                     self.b._replace(port=2001), self.b._replace(name="B2", port=0)):
+                     self.b._replace(port=2001), self.b._replace(name="B2", port=0),
+                     self.b._replace(certificate="d" * 64)):
             self.assertNotEqual(code, pairing.code(self.a, x, side, y))
         self.assertNotEqual(code, pairing.code(self.a, y, self.b, x))
         self.assertNotEqual(code, pairing.code(self.a, x, self.b, pairing.nonce()))
@@ -78,7 +79,7 @@ class Exchange(unittest.TestCase):
         self.assertFalse(self.b.peers)
 
     def hello(self, **changes):
-        side = pairing.Side(False, self.m.uid, self.m.name, self.m.port)
+        side = pairing.Side(False, self.m.uid, self.m.name, self.m.port, self.m.uid)
         self.secret = pairing.nonce()
         fields = dict(name=self.m.name, pem=self.m.pem, port=self.m.port,
                       commit=pairing.commitment(side, self.secret))
