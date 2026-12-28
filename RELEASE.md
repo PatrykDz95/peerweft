@@ -57,3 +57,53 @@ Use Python 3.12, uv from requirements-ci.txt, Git for Windows and LLVM on PATH. 
 - Linux with PW_WASM=1 and PW_LOOP=1 passed `python -m unittest` (251 run, one skipped) and `python gui_test.py`. Blood 0.0.23 passed `blood check` and `blood test` (36/36).
 - Next action: verify the private digest on Windows x64, extract to a fresh folder and run the first scan and decline cases in [TRIAL.md](TRIAL.md#phone-browser) with an iPhone on a trusted LAN. Check the original profile remains unchanged. Record OS versions, prompt behavior and pass/fail without codes or personal data. Stop on mismatched groups or platform protection warnings.
 - Pending physical checks: finish both transfer directions, then test two desktops. Follow with active transfer cancellation (clean partial files and preserve queue), folder transfers, opt-in startup and simpler settings. Keep phone trust ephemeral pending authenticated HTTPS and a revocation design. Signing, license review and independent security review remain release gates. PR #13 is separate from this trial.
+
+## Remote trial handoff · 2026-12-28
+
+Use desktop a891387 and the matching static web assets (unchanged since
+3ded6cb). Discard the earlier desktop preview at 3ded6cb, whose Windows
+shortcut removal test failed. The trial profile is shared by trial builds.
+Keep an existing profile override unset. No public page has been provisioned.
+
+| Private archive | SHA-256 |
+| --- | --- |
+| Peerweft-0.4-Windows-x64-a891387.zip | `199eac6d2fd2b0e44ac1f5b09026b984c1c55852609a42525ea3cd01c0dc0c07` |
+| Peerweft-Web-3ded6cb.zip | `27b8a6c1af7ec27a245375bdd86fe2f88b5ef988b8c953120a1ebc42574d7850` |
+
+Cross-built with windows_trial.py. ZIP CRC, the inventory and the application
+files matched the checkout. The web archive from web.build matches the desktop
+assets. It is an input for a dedicated HTTPS host, not an iPhone installation.
+[Browser CI](https://github.com/PatrykDz95/peerweft/actions/runs/52300091142)
+used an intercepted origin. Neither that test nor the translated UDP fixture
+demonstrates reachability over a real mobile network.
+
+### Next steps
+
+1. Confirm a dedicated, owner-controlled HTTPS origin and review the gates
+   in WEB_SECURITY.md. Verify the seven assets and all response headers with
+   web/verify.py. Never deploy a shared project path or expose the desktop
+   HTTP server. No STUN provider is selected by default.
+2. On trusted Windows and iOS hardware run TRIAL.md on LAN first. Then switch
+   the phone to cellular, keep a person at the PC, configure the verified
+   origin and the chosen STUN operator in network settings, and opt into
+   the Internet attempt. Use the private code flow in web/PROTOCOL.md.
+   Test reject, expiration, replay, messages and disposable files both ways.
+   Record only coarse outcomes, OS and browser versions. Do not retain IPs,
+   invitations, clipboard captures or file contents.
+3. For restrictive NAT, design an authenticated return path for a bounded
+   browser answer. Validate destinations before any outgoing checks. Keep
+   ICE-lite separate from full ICE. Require a reproducible offline network
+   fixture and explicit operator consent. No automatic relay.
+4. Before unattended reconnect, settle the trusted origin and rendezvous
+   model, enrollment, per-device permission, expiry, user verification and
+   immediate revocation. A reusable invitation in browser storage is out of
+   scope. Keep independent review and code signing as release blockers.
+
+[Windows trial CI](https://github.com/PatrykDz95/peerweft/actions/runs/52300458947)
+passed after comparing shortcut targets by filesystem identity. It ran the
+extracted GUI including shortcut creation and removal in a temporary directory.
+The Windows runner built independently and did not execute the private Linux
+cross-build. Local a891387 results: PW_LOOP=1 PW_WASM=1 python -m unittest
+ran 259 cases with one skip and no failures. gui_test.py passed. Blood check
+passed and blood test reported 36 cached passes. Full portable CI and Windows
+fuzzing were pending at handoff. No physical Windows login was exercised.
