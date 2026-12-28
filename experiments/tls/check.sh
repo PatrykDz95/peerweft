@@ -6,7 +6,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/imports"
 cp experiments/tls/*.blood "$work/"
-cp experiments/windows/storage.blood "$work/"
+cp experiments/windows/storage.blood experiments/windows/question.blood "$work/"
+cp experiments/tls/publish.linux.blood.in "$work/publish.blood"
 for m in main engine map protocol policy hash; do
     sed '/^@export(/d' "$m.blood" > "$work/$m.blood"
 done

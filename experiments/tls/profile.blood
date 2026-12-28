@@ -1,16 +1,6 @@
 namespace peerweft
 
 // Test roots only. Never reinterpret an invalid selector as the legacy root.
-fn missing(path:str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    try {
-        let _=std.sys.Fs.stat(path)?
-        false
-    } catch {
-        std.sys.IoError {kind:std.sys.IoKind.NotFound,..} => true,
-        e => fail e
-    }
-}
-
 fn selector(name:str) -> bool {
     name.len()==40 && name.starts_with("profile-") && hex_id(name[8..40],32)
 }

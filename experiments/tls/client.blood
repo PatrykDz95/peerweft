@@ -31,54 +31,104 @@ extern service Tls {
     fn shutdown(ssl:u64) -> i32 = "SSL_shutdown"
     fn close(ssl:u64) = "SSL_free"
     fn release(ctx:u64) = "SSL_CTX_free"
+    fn bio(ssl:u64) -> u64 = "SSL_get_rbio"
+    fn error(ssl:u64,result:i32) -> i32 = "SSL_get_error"
+    fn clear() = "ERR_clear_error"
+    fn retry(bio:u64,flags:i32) -> i32 = "BIO_test_flags"
+    fn wait(bio:u64,until:i64,nap:u32) -> i32 = "BIO_wait"
 }
 
-fn tls_read(ssl:u64, mut dst:[u8]) -> bool needs { Tls } {
+// Time for a whole message, as in wire.py. A person may take longer to answer.
+const MESSAGE_MS: u64 = 10000
+const ANSWER_MS: u64 = 100000
+
+fn clock_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now()/1000000 }
+
+// Sockets never block. The worker looks for a stop signal at least every second.
+fn pause_for(bio:u64) needs { Tls, std.sys.Clock } {
+    let second=std.sys.Clock.wall().ns/1000000000
+    Tls.wait(bio,second+1,20)
+    Tls.clear()
+}
+
+// Repeat a TLS call that waits for the socket, unless the time or the work is over.
+fn again(ssl:u64,result:i32,until:u64) -> bool needs { Tls, std.sys.Fs, std.sys.Clock } {
+    let reason=Tls.error(ssl,result)
+    // WANT_READ, WANT_WRITE, WANT_CONNECT, WANT_ACCEPT
+    if reason!=2 && reason!=3 && reason!=7 && reason!=8 {return false}
+    if stopped() || clock_ms()>=until {return false}
+    pause_for(Tls.bio(ssl))
+    !stopped()
+}
+
+fn tls_read(ssl:u64, mut dst:[u8], limit_ms:u64) -> bool needs { Tls, std.sys.Fs, std.sys.Clock } {
+    let until=clock_ms()+limit_ms
     let pos=0u64
     let end=dst.len()
     while pos<end {
+        Tls.clear()
         let n=Tls.read(ssl,mut dst[pos..end],(end-pos).to_i32())
-        if n<=0 {return false}
-        pos+=n.to_u64()
+        if n>0 {pos+=n.to_u64()}
+        else if !again(ssl,n,until) {return false}
     }
     true
 }
 
-fn send_packet(ssl:u64,kind:u8,payload:[u8]) -> bool needs { Tls } {
-    let h=[0u8;8]
-    if frame(kind,payload.len(),mut h)==0 {return false}
-    let n=payload.len().to_i32()
-    Tls.write(ssl,h,8)==8 && Tls.write(ssl,payload,n)==n
+fn tls_write(ssl:u64,data:[u8]) -> bool needs { Tls, std.sys.Fs, std.sys.Clock } {
+    if data.len()==0 {return true}
+    let until=clock_ms()+MESSAGE_MS
+    while true {
+        Tls.clear()
+        // Without partial writes the call returns the whole length or nothing.
+        let n=Tls.write(ssl,data,data.len().to_i32())
+        if n>0 {return n.to_u64()==data.len()}
+        if !again(ssl,n,until) {return false}
+    }
+    false
 }
 
-fn reply(ssl:u64,op:[u8],mut normalized:[u8]) -> u64 needs { Tls } {
+fn send_packet(ssl:u64,kind:u8,payload:[u8]) -> bool needs { Tls, std.sys.Fs, std.sys.Clock } {
+    let h=[0u8;8]
+    if frame(kind,payload.len(),mut h)==0 {return false}
+    tls_write(ssl,h) && tls_write(ssl,payload)
+}
+
+fn reply(ssl:u64,op:[u8],mut normalized:[u8]) -> u64 needs { Tls, std.sys.Fs, std.sys.Clock } {
     let header=[0u8;8]
-    if !tls_read(ssl,mut header) || allowed(4,header[3])==0 {return 0}
+    if !tls_read(ssl,mut header,ANSWER_MS) || allowed(4,header[3])==0 {return 0}
     let n=size_of_frame(header)
     if n==0 || n>65536 {return 0}
     let body=Vec.filled<u8>(n,0)
-    if !tls_read(ssl,mut body) {return 0}
+    if !tls_read(ssl,mut body,MESSAGE_MS) {return 0}
     let used=packet(6,body,mut normalized)
     if used==0 || matches_reply(op,normalized[0..used])==0 {return 0}
     if (response_type(normalized[0..used]) ?? 0)==1 {return 0}
     used
 }
 
-fn exchange(ssl:u64,upload:bool,data:[u8]) -> bool needs { Tls } {
+fn ping_peer(ssl:u64) -> bool needs { Tls, std.sys.Fs, std.sys.Clock } {
     let normalized=[0u8;65536]
-    if !upload {
-        return send_packet(ssl,2,b"{\"op\":\"ping\"}") && reply(ssl,"ping",mut normalized)>0
-    }
-    let offer=Offer {op:"file",name:"fixture.bin",size:data.len(),hash:checksum(data,65536)}
-    if !send_packet(ssl,3,std.json.encode(offer)) {return false}
+    send_packet(ssl,2,b"{\"op\":\"ping\"}") && reply(ssl,"ping",mut normalized)>0
+}
+
+// Send one file in pieces of at most 256 KiB. Any stop leaves the rest unsent.
+fn send_source(ssl:u64,path:str) -> bool needs { Tls, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let fd=std.sys.Fs.open(path,std.sys.OpenHow.ReadNonBlockNoFollow)?
+    defer {std.sys.Fs.close(move fd) ?? ()}
+    let offer=source_offer(fd,path)?
+    if offer.op!="file" || !send_packet(ssl,3,std.json.encode(offer)) {return false}
+    let normalized=[0u8;65536]
     let used=reply(ssl,"file",mut normalized)
     if used==0 {return false}
     let offset=std.json.decode_bytes<Offset>(normalized[0..used]) ?? Offset {offset:std.u64.MAX}
     let pos=offset.offset
     let record=[0u8;17]
-    let next=step(mut record,1,data.len(),pos,1)
+    let next=step(mut record,1,offer.size,pos,1)
     while next>0 && next<=262144 {
-        if !send_packet(ssl,4,data[pos..pos+next]) {return false}
+        if stopped() {return false}
+        // A file that shrinks meanwhile fails here. The digest covers the rest.
+        let part=std.sys.Fs.read_exact_at(fd,pos,next)?
+        if part.len()!=next || !send_packet(ssl,4,part) {return false}
         pos+=next
         next=step(mut record,2,next,0,1)
     }
@@ -86,7 +136,7 @@ fn exchange(ssl:u64,upload:bool,data:[u8]) -> bool needs { Tls } {
     step(mut record,3,1,0,1)==262146
 }
 
-fn connect_peer(address:std.ffi.CStr, pin:[u8], upload:bool, data:[u8], receive:bool, question_ms:u64) -> u8 needs { Tls, std.sys.Fs, std.sys.Clock } {
+fn connect_peer(address:std.ffi.CStr, pin:[u8], source:str, receive:bool, question_ms:u64) -> u8 needs { Tls, std.mem.Arena, MoveFile, std.sys.Fs, std.sys.Clock } {
     let method=if receive {Tls.server()} else {Tls.method()}
     if method==0 {return 1}
     let ctx=Tls.context(method)
@@ -105,17 +155,34 @@ fn connect_peer(address:std.ffi.CStr, pin:[u8], upload:bool, data:[u8], receive:
         let listener=Tls.listener(address)
         if listener==0 {return 5}
         defer Tls.free(listener)
-        // BIO_do_accept initializes, then accepts exactly one client.
-        for i in 0..2 {
-            if i==1 && !(signal_listening() ?? false) {return 5}
-            if Tls.accept(listener,101,std.ffi.CLong.from_i64(0),0).to_i64()!=1 {return 5}
+        // BIO_C_SET_ACCEPT and BIO_C_SET_NBIO. Neither the listener nor its
+        // client blocks. The pointer is only a flag here.
+        Tls.accept(listener,118,std.ffi.CLong.from_i64(2),1)
+        Tls.accept(listener,102,std.ffi.CLong.from_i64(1),0)
+        // BIO_do_accept binds first, then accepts exactly one client.
+        if Tls.accept(listener,101,std.ffi.CLong.from_i64(0),0).to_i64()!=1 || !(signal_listening() ?? false) {return 5}
+        let until=clock_ms()+120000
+        while true {
+            Tls.clear()
+            if Tls.accept(listener,101,std.ffi.CLong.from_i64(0),0).to_i64()==1 {break}
+            // BIO_FLAGS_SHOULD_RETRY
+            if Tls.retry(listener,8)==0 {return 5}
+            if stopped() || clock_ms()>=until {return 22}
+            pause_for(listener)
         }
         Tls.pop(listener)
     } else {Tls.socket_bio(address)}
     if bio==0 {return 5}
+    if !receive {Tls.accept(bio,102,std.ffi.CLong.from_i64(1),0)}
     Tls.attach(ssl,bio,bio)
-    let result=if receive {Tls.accept_tls(ssl)} else {Tls.handshake(ssl)}
-    if result!=1 || Tls.result(ssl).to_i64()!=0 {return 6}
+    let until=clock_ms()+8000
+    while true {
+        Tls.clear()
+        let result=if receive {Tls.accept_tls(ssl)} else {Tls.handshake(ssl)}
+        if result==1 {break}
+        if !again(ssl,result,until) {return if stopped() {22} else {6}}
+    }
+    if Tls.result(ssl).to_i64()!=0 {return 6}
     defer {Tls.shutdown(ssl)}
     let leaf=Tls.peer(ssl)
     let md=Tls.sha256()
@@ -123,28 +190,34 @@ fn connect_peer(address:std.ffi.CStr, pin:[u8], upload:bool, data:[u8], receive:
     let size=[0u32;1]
     if leaf==0 || md==0 || Tls.digest(leaf,md,mut digest,mut size)!=1 ||
         size[0]!=32 || !digest[0..32].eq(pin) {return 7}
-    if receive {
-        if !(receive_fixture(ssl,question_ms,pin) ?? false) {return 8}
-    } else if !exchange(ssl,upload,data) {return 8}
-    0
+    let done=if receive {receive_file(ssl,question_ms,pin) ?? false}
+        else if source!="" {send_source(ssl,source) ?? false}
+        else {ping_peer(ssl)}
+    if done {return 0}
+    if stopped() {22} else {8}
 }
 
-fn unlocked_probe(port:u16,upload:bool,receive:bool,question_ms:u64) -> u8 needs { Tls, std.mem.Arena, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+fn unlocked_probe(port:u16,source:str,receive:bool,question_ms:u64) -> u8 needs { Tls, std.mem.Arena, MoveFile, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
     let pin=std.sys.Fs.read_regular_bounded_nofollow("pin",32)?
     if pin.len()!=32 {return 9}
     let address=std.ffi.CStr.from_str("127.0.0.1:$port")?
-    if upload {
-        let input=std.sys.Fs.read_regular_bounded_nofollow("fixture.bin",1048576)?
-        return connect_peer(address,pin.view_of(),true,input.view_of(),false,0)
-    }
-    connect_peer(address,pin.view_of(),false,b"",receive,question_ms)
+    connect_peer(address,pin.view_of(),source,receive,question_ms)
 }
 
-// Fixture transfer files live in the legacy root only. Never mix them with
-// a selected subprofile or with a running desktop session.
-fn run_probe(port:u16,upload:bool,receive:bool,question_ms:u64) -> u8 needs { Tls, std.mem.Arena, std.sys.Fs, std.sys.Clock } {
+// Transfer files of the tests live in the legacy root only. Never mix them
+// with a selected subprofile or with a running desktop session.
+fn run_probe(port:u16,verb:str) -> u8 needs { Tls, std.mem.Arena, MoveFile, std.sys.Fs, std.sys.Clock } {
+    // The deadline for an answer is short, because a test waits for it.
+    let question_ms=if verb=="--receive-ask" {2500u64} else {0}
+    let receive=verb=="--receive-ask" || verb=="--receive-test"
+    let source=match verb {
+        "--fixture" => "fixture.bin",
+        "--send" => chosen_source() ?? "",
+        _ => ""
+    }
+    if !receive && source=="" && verb!="" {return 9}
     std.sys.Fs.with_lock("native.lock",std.os.FlockMode.ExclusiveNonBlocking,|| -> u8 {
         if (profile_dir() ?? "")!="." {return 21}
-        unlocked_probe(port,upload,receive,question_ms) ?? 9
+        unlocked_probe(port,source,receive,question_ms) ?? 9
     }) ?? 20
 }
