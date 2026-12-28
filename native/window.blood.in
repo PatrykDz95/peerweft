@@ -198,7 +198,9 @@ fn window(home:str) -> u8 needs { Desk, Job, Wide, Drop, Worker, Platform, std.s
     // WS_OVERLAPPED with caption, system menu, minimize box and clipped children.
     let win=Desk.create(0,wide("STATIC"),wide("Peerweft Blood (wersja testowa)"),0x12ca0100,80*s/96,60*s/96,618*s/96,694*s/96,0,0,0,0)
     if win==0 {return 1}
-    let title=note(look,win,"Peerweft Blood",100,14,28)
+    // A STATIC window paints its title into the corner. Cover it.
+    place(look,win,"STATIC","",0x80,99,0,0,618,18)
+    let title=note(look,win,"Peerweft Blood",100,18,28)
     Desk.send(title,0x30,look.bold,1)
     let me=load_label(".")?
     let info=note(look,win,"Ten komputer: ${me}",101,46,22)
@@ -207,7 +209,7 @@ fn window(home:str) -> u8 needs { Desk, Job, Wide, Drop, Worker, Platform, std.s
     let stop=button(look,win,"Przerwij transfer",3,330,76,150)
     let edit=place(look,win,"EDIT","",0x10080,4,20,118,300,30)
     // EM_SETCUEBANNER
-    Wide.text(edit,0x1501,1,wide("Adres z drugiego ekranu, np. 192.168.1.5:50000"))
+    Wide.text(edit,0x1501,1,wide("albo wpisz adres z drugiego ekranu"))
     let call=button(look,win,"Połącz",5,330,117,150)
     let status=note(look,win,"Uruchamianie...",102,158,44)
     note(look,win,"Sparowane urządzenia",103,206,20)
@@ -410,8 +412,7 @@ fn window(home:str) -> u8 needs { Desk, Job, Wide, Drop, Worker, Platform, std.s
                 let port=read_text("invite-port",5)
                 show(status,"Zaproszenie działa 120 sekund. Na drugim komputerze wpisz:\n${addresses_with(port)}")
             }
-            let port=read_text("port",5)
-            show(info,if missing("port")? {"Ten komputer: ${me}"} else {"Ten komputer: ${me}   |   ${reachable()}   |   port danych ${port}"})
+            show(info,if missing("port")? {"Ten komputer: ${me}"} else {"Ten komputer: ${me}   |   ${reachable()}"})
             if !missing("notice")? {
                 show(work,read_text("notice",1024))
                 signal("notice",false)?

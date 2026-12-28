@@ -158,7 +158,7 @@ def main(binary):
         try:
             assert (window.home / "private.pem").read_text().startswith("-----BEGIN ENCRYPTED")
             assert json.loads((window.home / "key-store.json").read_text())["store"] == "dpapi"
-            assert "port danych" in until(lambda: "port danych" in window.read(INFO) and window.read(INFO))
+            until(lambda: "(Blood)   |   " in window.read(INFO))
             picture(window, "start.png")
             ok("Window and identity in DPAPI")
 

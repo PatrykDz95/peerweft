@@ -18,6 +18,8 @@ try {
     if ($LASTEXITCODE) { throw 'Tests failed' }
     blood build peerweft.main -o PeerweftBlood.exe
     if ($LASTEXITCODE) { throw 'Build failed' }
+    mt.exe -nologo -manifest "$PSScriptRoot/app.manifest" "-outputresource:PeerweftBlood.exe;1"
+    if ($LASTEXITCODE) { throw 'Cannot add the manifest' }
     New-Item -ItemType Directory -Force $out | Out-Null
     Copy-Item PeerweftBlood.exe $out -Force
     # OpenSSL and the C runtime of the Python installation.
