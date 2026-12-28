@@ -15,6 +15,10 @@ class Trial(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
+        # The regular ping would sometimes use the transport that a test counts.
+        quiet = patch.object(Node, "watch", lambda _: None)
+        quiet.start()
+        self.addCleanup(quiet.stop)
         self.a, self.b = [
             Node(self.root / label, label, lambda _: True, "127.0.0.1", False)
             for label in ("A", "B")
