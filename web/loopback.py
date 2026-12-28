@@ -72,6 +72,8 @@ class Computer:
         assert "#" not in page.url, "The secret stayed in the address"
         shown = await self.event("compare")
         assert await page.text_content("#code") == shown
+        assert await state(page) == "verifying"
+        await layout(page, "compare")
         self.tell("approve", True)
         await self.event("connected")
         await page.wait_for_selector("#live", timeout=5000)
@@ -117,6 +119,24 @@ async def interrupted_start(browser, computer):
     await page.close()
 
 
+async def layout(page, name):
+    """Every visible control fits a finger and nothing scrolls sideways."""
+    size = page.viewport_size
+    for width in (320, 390, 430):
+        await page.set_viewport_size({"width": width, "height": 844})
+        wide, small = await page.evaluate("""() => [
+            document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            [...document.querySelectorAll("button, .button, a[href], input:not(#pick), summary")]
+                .filter(e => e.offsetParent && (e.offsetHeight < 44 || e.offsetWidth < 44))
+                .map(e => e.id || e.className || e.tagName)]""")
+        assert wide <= 0 and not small, (name, width, wide, small)
+    await page.set_viewport_size(size)
+
+
+async def state(page):
+    return await page.get_attribute("#link", "data-state")
+
+
 async def conversation(page, computer):
     await page.goto("about:blank")
     # Simulate the optional HTTPS wake lock on the HTTP test page.
@@ -143,7 +163,13 @@ async def conversation(page, computer):
     assert await page.evaluate("locks") == 1
     assert await page.evaluate("setHidden(true), locks") == 0
     assert await page.evaluate("setHidden(false), setHidden(false), locks") == 1
+    assert await state(page) == "connected"
+    await layout(page, "live")
+    computer.tell("chat", "pierwsza")
+    await page.wait_for_selector("#unread", timeout=5000)
+    assert await page.text_content("#unread") == "1"
     await page.click("summary")
+    await page.wait_for_selector("#unread", state="hidden", timeout=5000)
     await page.fill("#message", "Zażółć 📱")
     await page.press("#message", "Enter")
     assert await computer.event("chat") == "Zażółć 📱"
@@ -198,15 +224,30 @@ async def files(page, computer, folder):
     # The page policy forbids wait_for_function, which evaluates text.
     while not await page.evaluate("document.querySelector('li:not(.done) progress')?.value > 0"):
         await asyncio.sleep(.01)
+    await layout(page, "transfer")
     await page.click("li:not(.done) .cancel")
     assert await computer.event("stopped") == "film.mp4"
     computer.tell("files", [folder / names[0]])
     assert await computer.event("sent") == names[0]
 
 
+async def interruption(page):
+    """The page says so in words and with another shape, then recovers."""
+    await page.evaluate("dispatchEvent(new Event('offline'))")
+    assert await state(page) == "interrupted"
+    assert "Brak sieci" in await page.text_content("#status")
+    assert await page.locator("#quality").is_hidden()
+    shape = "getComputedStyle(document.querySelector('.wire')).strokeDasharray"
+    broken = await page.evaluate(shape)
+    await page.evaluate("dispatchEvent(new Event('online'))")
+    assert await state(page) == "connected" and await page.evaluate(shape) != broken
+
+
 async def leaving(page, computer):
     await page.click("#stop")
     await asyncio.wait_for(asyncio.shield(computer.task), 6)
+    assert await state(page) == "ended"
+    await layout(page, "ended")
     assert await page.evaluate("setHidden(false), locks") == 0
     assert await page.text_content("#history") == ""
     assert await page.text_content("#code") == ""
@@ -331,6 +372,7 @@ async def main():
                             await interrupted_start(browser, computer)
                             await conversation(page, computer)
                             await files(page, computer, folder)
+                            await interruption(page)
                             await leaving(page, computer)
                         async with computer:
                             await refusals(browser, computer)

@@ -7,6 +7,28 @@ const [ROOM, SENT, CREDIT, RECEIVED, CONSUMED] = [0, 1, 2, 3, 4];
 const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { fatal: true });
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
+// Bytes per second over the last few seconds, from the bytes that really moved.
+// 0 means unknown: too early, finished or stalled.
+export function meter(now = () => performance.now()) {
+  const SPAN = 4000, STALL = 2500;
+  let points = [];
+  return {
+    add(pos) {
+      const time = now(), last = points.at(-1);
+      if (last && pos < last.pos) points = [];
+      // Many packets per second. Ten points a second are enough.
+      if (points.length > 1 && time - points.at(-2).time < 100) points.pop();
+      points.push({ pos, time });
+      while (points.length > 2 && time - points[0].time > SPAN) points.shift();
+    },
+    rate() {
+      const time = now(), first = points[0], last = points.at(-1);
+      if (!last || time - last.time > STALL || last.time - first.time < 500) return 0;
+      return (last.pos - first.pos) * 1000 / (last.time - first.time);
+    }
+  };
+}
+
 // send(packet) queues bytes. emit(kind, file, value) updates the page.
 export function transfers(engine, send, emit) {
   const queue = [];
