@@ -6,6 +6,44 @@
 
 ## Peerweft Web
 
+### Mobile redesign
+
+**Handoff for Claude · 2026-12-28 · base 545ef7e.** Planned, no UI changes yet.
+Start with M1 locally. Hosting is not required for design work. Read
+[guest security](WEB_SECURITY.md) and [the protocol](web/PROTOCOL.md) first.
+Use Polish UI and English documentation. Keep the existing dark navy and mint
+identity. Use AirDrop for device selection cues, Tailscale for connection
+status and Linear for typography and spacing. Keep the artwork original.
+
+- [ ] **M1 — Mobile layout.** In `web/index.html` and `web/style.css`, establish
+  consistent type, spacing, safe areas and touch targets of at least 44 CSS px.
+  Start with the connected screen. Make file transfer the main action, chat
+  secondary and disconnect easy to find. Support the keyboard and large text.
+- [ ] **M2 — Device view.** Show this phone and the connected computer as two
+  icons joined by a line. Use text and shape as well as color for connecting,
+  verifying, connected, interrupted and ended. Animate only during activity
+  and respect reduced motion. Show “Ten komputer” until an approved display
+  name is available. Render names as plain text. Never enumerate mesh peers
+  or infer identity from an IP address. Any new metadata needs separate
+  protocol review, explicit consent and negative tests.
+- [ ] **M3 — Transfer and connection details.** In `web/app.js` and
+  `web/files.js`, show direction, filename, bytes, progress, measured speed,
+  cancel and save. Compute speed from byte deltas over elapsed time. Reset
+  per file and clear stale values on stalls. Use WebRTC stats when available
+  for connection quality, with a neutral fallback for missing samples.
+  Never display invented metrics or log candidate addresses.
+- [ ] **M4 — Pairing and recovery.** Apply the layout to QR, manual entry,
+  full ICE reply and comparison. Keep all four groups readable, STUN consent
+  explicit and rejection available. Preserve pending downloads on disconnect.
+  Do not persist invitations or change trust, approval or transport behavior.
+- [ ] **M5 — Verify and hand off.** Extend `web/loopback.py` and browser unit
+  tests. Run `node --test web/*.test.mjs`, `python -m unittest test_web_build test_guest_page`
+  and `python web/loopback.py` in Chromium, Firefox and WebKit. Check widths
+  320, 390 and 430 CSS px, long filenames, offline state and reduced motion.
+  Capture before/after screenshots of entry, comparison and live transfer
+  with disposable fixtures only. Label simulations and keep real iPhone
+  testing separate. Record the tested commit, failures and next unchecked item.
+
 Planning baseline [f58263d](https://github.com/PatrykDz95/peerweft/commit/f58263db4a5ed93a3cb6c136f6881655f6b27b7a), 2026-12-27. Guest mode is experimental. Physical device compatibility is unverified. Start at the first unchecked item. Update the checklist and test evidence after each increment.
 
 **First usable result:** on the same Wi-Fi, a Windows user opens “Połącz telefon”, approves one foreground browser session and receives a photo from an iPhone. The phone receives a file back. No account, app install, terminal or user-operated VPS. Quick Connect v2 replaces manual phone signaling. Use Polish UI and English repository prose.
@@ -130,3 +168,74 @@ Each step has an observable exit condition. Hardware trials can run independentl
 | E | Release readiness | Complete the two-device and BLE checks in TRIAL.md. Record macOS CI separately from physical testing. Check distribution rights and sign only with authorized publisher credentials. |
 
 Run Blood checks, both engine test suites and the offscreen GUI before publishing changes to the protocol. Preserve the 0.3 wire framing. For changes to the client, verify interoperability with an earlier checkout using temporary loopback nodes.
+
+## Remote phone · 2026-12-28 · base f6d37d9
+
+1. Keep the existing QR, Blood lifecycle and manual approval. In web_guest.py and guest_dialog.py add an optional public IPv4 candidate using the selected STUN operator on the actual UDP socket, only with a configured trusted HTTPS origin and fresh consent. Verify source, transaction, address filtering, timeout, cancellation and unchanged LAN behavior offline.
+2. Test in isolation before any field test. A mapped address only works with permissive NAT filtering. Full ICE requires authenticated two-way signaling. Do not equate this experiment with unattended access. No public deployment or default service.
+3. For repeat access, establish a stable trusted origin and authenticated rendezvous, then design revocable device credentials and replay protection. Block automatic approval until reviewed.
+4. Check the existing transfer controls, add missing cancellation, folder sending and opt-in startup independently. Test refusal, cleanup and restart. Keep signing and external review open.
+
+First increment: added optional STUN, HTTPS-only manual invitation entry and explicit desktop copy. The single-use code contains a complete invitation, not a server lookup PIN. Local checks passed: 32 unittest cases (test_web_guest, test_web_build, test_repository), 19 Node tests, gui_test.py and Blood check/test (36 cached with LLVM on PATH). The UDP translation fixture uses loopback only. Local Chromium was missing and Playwright download returned 403. Check browser CI including the mocked HTTPS origin before field trials. Next: use a verified dedicated origin and test a fresh invitation on cellular with the desktop attended. Do not record codes.
+
+### Desktop follow-up on 853fba8
+
+- [Browser CI](https://github.com/PatrykDz95/peerweft/actions/runs/52299593957) passed manual entry and QR cases in Chromium, Firefox and WebKit. HTTPS was intercepted by the test. The [Windows trial](https://github.com/PatrykDz95/peerweft/actions/runs/52299593895) also passed. No public page or cellular link was tested.
+- Added per-entry cancellation, folder snapshots, explicit Windows login shortcut and session-only origin choice. Local checks: 34 node tests including cancel after first chunk, 3 archive tests and offscreen gui_test.py passed. Windows shortcut creation/removal is tested in a temporary directory on Windows CI only.
+- Field test: on a clean Windows profile enable and disable login launch, verify a nested ZIP and interrupt a multi-chunk upload. Confirm the next file arrives and no incomplete file appears in the inbox. Private resumable parts follow the existing retention policy.
+- Remote trial: use Settings > Network > HTTPS phone page, confirm the verified origin, select STUN and opt in on the phone dialog. Open that same origin over cellular and paste the invitation from a private channel. Reject a mismatch and retry with a fresh code. Compare messages and file bytes both ways. Record NAT failures separately. Do not mark persistent pairing, full ICE, independent review or signing complete.
+
+Windows trial 52300091003 failed when switching off a temporary shortcut.
+The runner uses a short profile path. Compare filesystem identity after Qt
+resolves the shortcut and keep refusing unknown or missing targets. Recheck
+the Windows create/remove cycle before distributing the preview.
+
+### Full phone ICE · base 0cfb557
+
+1. Keep v2 unchanged. Add an explicit HTTPS-only two-code option in guest_dialog.py and web/. Use aiortc controlled ICE on the desktop and the browser as controlling peer. Allow one selected STUN service, no TURN.
+2. Authenticate the bounded response before accepting a single public numeric IPv4 endpoint and a pinned DTLS fingerprint. Reject stale, altered, oversized and private destinations. Require the existing Blood lifecycle and manual comparison.
+3. Exercise a complete offline session and consent failures. Add stage-specific diagnostics. No external traffic in CI. Keep hosting, live network switching and remembered identity gated on a verified origin and hardware tests.
+
+Implementation: full two-way IPv4 ICE is opt-in. The v3 prefix carries the
+selected STUN endpoint. The browser sends a single authenticated candidate
+via manual copy. Desktop validates and pins it, then requests approval.
+Local targeted checks passed (34 unittest cases, 21 Node cases and GUI).
+A complete aiortc loopback exchange used substituted local addresses. Browser
+CI checks the v3 response with a simulated WebRTC API and genuine Web Crypto.
+The first full run had a queue restart failure under concurrent loads. Eight
+isolated retries passed. Rerun the whole suite in isolation before handoff.
+Next: inspect Windows, browser and security CI. Keep physical cellular and
+restricted NAT claims open until verified with a dedicated HTTPS origin.
+
+### Hosting preparation and phone recovery · base d484fae
+
+After full ICE, prepare install metadata and a same-origin icon, update both
+asset lists and the offline header verifier, add a fresh-code recovery button
+on HTTPS and clarify network interruptions. Assert that the launch URL is the
+bare root, the manifest contains no user data, and no service worker, storage
+or automatic replay is introduced. Persistent login and ICE restart across
+new addresses require an authenticated rendezvous and remain separate.
+
+The isolated suite passed (261 run, one skipped) after the earlier queue
+failure. Added same-origin manifest and icon, explicit HTTPS restart without
+invitation reuse, offline and online messaging and matching host checks.
+18 targeted build, page, Windows inventory and repository checks passed.
+Node 21/21 and Blood 36 cached passes. Next: verify current browser and
+Windows CI, then verify the dedicated host and test on iOS before enabling
+remote access for personal data. Do not silently add an external service.
+
+### Optional hosting preflight · base 91f3a7b
+
+Add an explicit operator-only Pages verification command in web/verify.py.
+Check only a production project label, root and exact static assets, without
+redirects, shared cookies, credentials or invitations. Test entirely offline
+with mocked HTTPS, negative headers and a strict size bound. Keep deployment
+and the desktop runtime separate. Verify CI for the packaged source first.
+
+Handoff: see RELEASE.md for the 91f3a7b preview, checksums and test boundaries.
+The subsequent operator-only verifier passed 19 targeted tests including
+mocked requests, redirect refusal and oversized content. It does not alter
+either archive. Check pending portable and security jobs by revision.
+The next external dependency is a reviewed dedicated origin with owner
+approval for deployment. Until then keep auto-reconnect across IP changes,
+unattended identity and durable privileges disabled. Do not retain codes.

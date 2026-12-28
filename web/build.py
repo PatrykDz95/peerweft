@@ -7,7 +7,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 FILES = ("app.js", "files.js", "engine.js", "guest.js", "index.html", "style.css",
-         "_headers", "peerweft.wasm")
+         "_headers", "peerweft.wasm", "peerweft.webmanifest", "peerweft.svg")
 
 
 def verify(target):

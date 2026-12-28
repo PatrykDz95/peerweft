@@ -9,7 +9,7 @@ import time
 
 import qrcode
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QImage, QPixmap
+from PySide6.QtGui import QGuiApplication, QDesktopServices, QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 from direct import library
 from guest_files import Store
 from guest_page import Page
-from web_guest import SCAN, GuestLink, local_addresses
+from web_guest import GuestLink, local_addresses
 from wire import core
 
 LOCAL = (
@@ -37,13 +37,17 @@ LOCAL = (
     "podmienić i przejąć tę sesję. Używaj tego w domowej lub innej zaufanej sieci Wi-Fi. "
     "Wiadomości i pliki są szyfrowane między telefonem a komputerem."
 )
-HOSTED = "Telefon otworzy stronę {}. Telefon i komputer muszą być w tej samej sieci Wi-Fi."
+HOSTED = "Telefon otworzy stronę {}. Domyślnie używaj wspólnej sieci Wi-Fi."
 SCANNING = (
     "Zeskanuj kod aparatem telefonu i dotknij „Połącz z komputerem”. "
     "Kto widzi ten kod, może spróbować się połączyć. Zostało {}:{:02}."
 )
 COMPARE = "Czy telefon pokazuje te same cztery grupy? Jeśli nie, ktoś inny użył kodu."
 FAILURES = {
+    "response": "Odpowiedź nie pasuje do tego kodu. Utwórz nowy kod.",
+    "ice": "Nie udało się połączyć bezpośrednio. Sprawdź dostęp UDP lub użyj wspólnego Wi-Fi.",
+    "identity": "Nie potwierdzono tożsamości telefonu. Sesja zamknięta.",
+    "mapping": "Brak publicznego adresu UDP. Sprawdź STUN lub wybierz wspólną sieć.",
     "declined": "Odrzucono połączenie.",
     "protocol": "Telefon przysłał nieprawidłowe dane. Sesja zamknięta.",
     "silent": "Telefon przestał odpowiadać. Sesja zamknięta.",
@@ -139,6 +143,15 @@ class GuestDialog(QDialog):
         self.address_note = text("Wybierz adres w sieci, w której jest telefon.")
         intro.addWidget(self.address_note)
         intro.addWidget(self.address)
+        self.remote = QCheckBox()
+        self.remote.setVisible(bool(self.url))
+        self.remote.toggled.connect(self.update_start)
+        intro.addWidget(self.remote)
+        self.full = QCheckBox("Pełne ICE · kod zwrotny z telefonu, STUN na obu urządzeniach")
+        self.full.setVisible(bool(self.url))
+        self.remote.toggled.connect(self.full.setEnabled)
+        self.remote.toggled.connect(lambda _: self.full.setChecked(False))
+        intro.addWidget(self.full)
         intro.addStretch()
         self.consent = QCheckBox("Ufam tej sieci i zgadzam się na stronę bez szyfrowania.")
         self.consent.setVisible(not self.url)
@@ -154,6 +167,21 @@ class GuestDialog(QDialog):
         scan.addWidget(self.image)
         self.scanning = text()
         scan.addWidget(self.scanning)
+        self.invitation = ""
+        self.copy_code = button("Kopiuj kod zamiast QR", self.copy_invitation)
+        self.copy_code.setVisible(bool(self.url))
+        scan.addWidget(self.copy_code)
+        self.privacy = text("Przekaż kod prywatnie. Wklej go tylko na podanej stronie HTTPS. "
+                            "Kod może pozostać w historii schowka.")
+        self.privacy.setVisible(bool(self.url))
+        scan.addWidget(self.privacy)
+        self.reply = QLineEdit()
+        self.reply.setMaxLength(701)
+        self.reply.setPlaceholderText("Wklej prywatną odpowiedź z telefonu")
+        self.reply.setEchoMode(QLineEdit.Password)
+        self.apply = button("Sprawdź odpowiedź", self.apply_response, True)
+        scan.addWidget(self.reply)
+        scan.addWidget(self.apply)
         scan.addStretch()
         self.line(scan, button("Anuluj", self.close))
 
@@ -227,6 +255,14 @@ class GuestDialog(QDialog):
         self.transcript.clear()
         self.address.clear()
         self.address.addItems(local_addresses())
+        self.operator = self.node.direct.stun if self.url else None
+        self.full.setChecked(False)
+        self.full.setEnabled(False)
+        self.remote.setChecked(False)
+        self.remote.setEnabled(bool(self.operator))
+        self.remote.setText(
+            "Próba przez Internet · STUN %s:%d zobaczy mój adres IP" % self.operator
+            if self.operator else "Poza Wi-Fi: najpierw skonfiguruj STUN")
         several = self.address.count() > 1 and not self.url
         self.address.setVisible(several)
         self.address_note.setVisible(several)
@@ -239,6 +275,8 @@ class GuestDialog(QDialog):
 
     def update_start(self):
         allowed = bool(self.url) or self.consent.isChecked()
+        if self.remote.isChecked():
+            allowed = bool(self.url and self.operator and self.node.direct.stun == self.operator)
         self.start_button.setEnabled(allowed and self.address.currentIndex() >= 0
                                      and not self.node.paused and not self.link)
 
@@ -251,7 +289,8 @@ class GuestDialog(QDialog):
         host = self.address.currentText()
         # A page from elsewhere may try every address. This computer's own page
         # already proves that the phone can reach the one that it came from.
-        hosts = local_addresses() if self.url else [host]
+        operator = self.operator if self.remote.isChecked() else None
+        hosts = local_addresses() if self.url and not operator else [host]
         self.deadline = float("inf")
         self.generation = self.node._transition(0)
         if not self.generation:
@@ -265,7 +304,8 @@ class GuestDialog(QDialog):
         active.set()
         link = GuestLink(
             core, lambda kind, value: self.post(turn, kind, value),
-            lambda: active.is_set() and self.node.active(self.generation), Store(self.node), hosts)
+            lambda: active.is_set() and self.node.active(self.generation), Store(self.node), hosts,
+            operator=operator, full=bool(operator and self.full.isChecked()))
         self.link, self.running = link, active
         self.address_used = self.page.url if self.page else self.url
         self.status.setText("Przygotowuję kod…")
@@ -297,6 +337,8 @@ class GuestDialog(QDialog):
         self.close_page()
         self.live = False
         self.image.clear()
+        self.reply.clear()
+        self.invitation = ""
         self.code.clear()
         self.moving.clear()
         self.entry.clear()
@@ -308,11 +350,31 @@ class GuestDialog(QDialog):
             threading.Thread(target=self.page.close, daemon=True).start()
             self.page = None
 
+    def apply_response(self):
+        if (self.link and self.link.full and self.apply.isEnabled() and self.reply.text()
+                and self.pages.currentIndex() == 1 and self.node.active(self.generation)
+                and time.monotonic() < self.deadline):
+            self.link.response.put_nowait(self.reply.text().strip())
+            self.reply.clear()
+            self.apply.setEnabled(False)
+            self.copy_code.setEnabled(False)
+            self.image.clear()
+            self.invitation = ""
+
+    def copy_invitation(self):
+        if (self.url and self.link and self.pages.currentIndex() == 1
+                and self.node.active(self.generation) and time.monotonic() < self.deadline):
+            QGuiApplication.clipboard().setText(self.invitation)
+            self.copy_code.setText("Skopiowano · kopiuj ponownie")
+
     def tick(self):
         if self.link and not self.node.active(self.generation):
             return self.conclude(FAILURES["paused"])
         left = max(0, int(self.deadline - time.monotonic())) if self.pages.currentIndex() == 1 else 0
-        self.scanning.setText(SCANNING.format(left // 60, left % 60))
+        if self.link and self.link.full and not self.apply.isEnabled():
+            self.scanning.setText("Na telefonie wybierz teraz „Kontynuuj”.")
+        else:
+            self.scanning.setText(SCANNING.format(left // 60, left % 60))
 
     def tell(self, *command):
         if self.link:
@@ -386,14 +448,25 @@ class GuestDialog(QDialog):
         if turn != self.turn or not self.link:
             return
         if kind == "code":
-            self.deadline = time.monotonic() + SCAN
+            self.deadline = self.link.deadline
+            self.reply.setVisible(self.link.full)
+            self.apply.setVisible(self.link.full)
+            self.apply.setEnabled(True)
+            self.copy_code.setEnabled(True)
+            if self.url:
+                self.copy_code.setText("Kopiuj kod zamiast QR")
+                self.invitation = value
             self.image.setPixmap(qr(self.address_used + "#" + value))
             self.pages.setCurrentIndex(1)
             self.status.setText(self.address_used)
             self.tick()
+        elif kind == "checking":
+            self.status.setText("Sprawdzam połączenie bezpośrednie…")
+            self.tick()
         elif kind == "compare":
             # The code is used up. The phone already has the page.
             self.image.clear()
+            self.invitation = ""
             self.close_page()
             self.code.setText(value)
             self.match.setEnabled(True)

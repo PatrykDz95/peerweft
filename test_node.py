@@ -224,6 +224,38 @@ class Local(unittest.TestCase):
         self.assertEqual([row[2] for row in q.items()], [str(second)])
         self.assertNotEqual(q.items()[0][0], old_id)
 
+    def test_cancel_active_send_preserves_next_file(self):
+        with patch("extras.bg"):
+            q = Outbox(self.a)
+        first, second = self.path / "cancel.bin", self.path / "next.txt"
+        first.write_bytes(os.urandom(900000))
+        second.write_bytes(b"next")
+        q.add(self.key, [first, second])
+        entry = q.items()[0][0]
+        reached, release = threading.Event(), threading.Event()
+
+        def intercept(sock, kind, data):
+            send(sock, kind, data)
+            if kind == 4 and isinstance(data, bytes) and not reached.is_set():
+                reached.set()
+                release.wait(5)
+
+        with patch("node.send", intercept):
+            worker = threading.Thread(target=q.once)
+            worker.start()
+            try:
+                self.assertTrue(reached.wait(5))
+                self.assertTrue(q.in_progress(entry))
+                q.remove(entry)
+            finally:
+                release.set()
+                worker.join(8)
+        self.assertFalse(worker.is_alive())
+        self.assertFalse(q.items() or q.retries or q.sending)
+        self.assertFalse((self.b.inbox / first.name).exists())
+        self.assertEqual((self.b.inbox / second.name).read_bytes(), b"next")
+        self.wait(lambda: not self.b.busy)
+
     def test_upgrade_legacy_queue(self):
         path = self.path / "legacy"
         path.write_bytes(b"old")
@@ -606,3 +638,46 @@ class Local(unittest.TestCase):
             again.show(True)
             self.assertFalse(again.hidden or again.hidden_file.exists())
             again.close()
+
+
+class FolderSnapshot(unittest.TestCase):
+    def setUp(self):
+        from extras import pack_folder
+        self.pack = pack_folder
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.source, self.target, self.home = root / "album", root / "album.zip", root / "profile"
+        self.source.mkdir()
+        (self.source / "empty").mkdir()
+        (self.source / "abc.txt").write_bytes(b"abc")
+
+    def test_snapshot(self):
+        import zipfile
+        self.pack(self.source, self.target, self.home)
+        with zipfile.ZipFile(self.target) as z:
+            self.assertEqual(z.read("album/abc.txt"), b"abc")
+            self.assertIn("album/empty/", z.namelist())
+        with self.assertRaises(FileExistsError):
+            self.pack(self.source, self.target, self.home)
+
+    def test_refuse_private_or_nested(self):
+        for target, private in ((self.source / "self.zip", self.home),
+                                (self.target, self.source / "profile")):
+            with self.assertRaises(ValueError):
+                self.pack(self.source, target, private)
+            self.assertFalse(target.exists())
+        for name in (".env", "private.pem", "activity.db"):
+            path = self.source / name
+            path.touch()
+            with self.assertRaises(ValueError):
+                self.pack(self.source, self.target, self.home)
+            self.assertFalse(self.target.exists())
+            path.unlink()
+
+    def test_skip_links(self):
+        try:
+            (self.source / "alias").symlink_to(self.source / "abc.txt")
+        except OSError:
+            self.skipTest("symlinks unavailable")
+        with self.assertRaises(ValueError):
+            self.pack(self.source, self.target, self.home)
+        self.assertFalse(self.target.exists())

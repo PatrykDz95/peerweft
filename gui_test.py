@@ -222,8 +222,34 @@ def guest_trial(w, folder):
         except ValueError:
             continue
         raise AssertionError("Unexpected web origin")
+    before = w.web_origin
+    with patch.object(QInputDialog, "getText", return_value=("https://web.example.org/", True)):
+        with patch.object(w, "ask_local", return_value=False):
+            w.phone_origin()
+            assert w.web_origin == before
+        with patch.object(w, "ask_local", return_value=True):
+            w.phone_origin()
+            assert w.web_origin == "https://web.example.org/"
+    w.web_origin = before
     hosted = GuestDialog(w, "https://web.example.org/")
     assert hosted.consent.isHidden() and hosted.start_button.isEnabled()
+    old = w.n.direct.stun
+    w.n.direct.stun = ("stun.example.org", 3478)
+    hosted.offer()
+    assert hosted.remote.isEnabled() and not hosted.remote.isChecked()
+    assert not hosted.full.isEnabled()
+    hosted.remote.click()
+    assert hosted.full.isEnabled() and not hosted.full.isChecked()
+    hosted.full.click()
+    hosted.remote.click()
+    assert not hosted.full.isEnabled() and not hosted.full.isChecked()
+    hosted.remote.click()
+    w.n.direct.stun = None
+    hosted.begin()
+    assert not hosted.link and not hosted.start_button.isEnabled()
+    hosted.offer()
+    assert not hosted.remote.isChecked() and not hosted.remote.isEnabled()
+    w.n.direct.stun = old
     hosted.deleteLater()
     codes, draw = [], guest_dialog.qr
 
@@ -356,6 +382,21 @@ with tempfile.TemporaryDirectory() as d:
     path = Path(d)
     (path / "name").write_text("Mac mini")
     w = Window(path)
+    with tempfile.TemporaryDirectory() as tmp:
+        exe, shortcut = Path(tmp) / "sample.exe", Path(tmp) / "test.lnk"
+        exe.touch()
+        with patch.object(w, "ask_local", return_value=False):
+            w.startup(exe, shortcut)
+            assert not shortcut.exists()
+        with patch.object(w, "ask_local", return_value=True):
+            if os.name == "nt":
+                w.startup(exe, shortcut)
+                assert shortcut.exists()
+                w.startup(exe, shortcut)
+                assert not shortcut.exists()
+            shortcut.write_bytes(b"other")
+            w.startup(exe, shortcut)
+            assert shortcut.read_bytes() == b"other"
     w.show()
     w.n.ask = lambda _: True
     peers = [

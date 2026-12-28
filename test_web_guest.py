@@ -3,6 +3,7 @@ import asyncio
 import base64
 import contextlib
 import hashlib
+import hmac
 import os
 import re
 import socket
@@ -248,14 +249,14 @@ class OneScan(unittest.IsolatedAsyncioTestCase):
     async def test_expiry_before_and_after_the_scan(self):
         clock = time.monotonic_ns
         with patch.object(web_guest.time, "monotonic_ns", lambda: clock() + 121 * 10**9):
-            await self.ended()
+            await self.ended("expired")
         await self.again()
         phone = self.phone()
         await phone.connect()
         await self.event("compare")
         with patch.object(web_guest.time, "monotonic_ns", lambda: clock() + 31 * 10**9):
             self.link.outbox.put(("approve", True))
-            await self.ended()
+            await self.ended("expired")
         self.assertTrue(self.events.empty())
 
     async def test_pause_ends_everything(self):
@@ -332,6 +333,78 @@ class OneScan(unittest.IsolatedAsyncioTestCase):
         for name in ("user", "password", "secret", "digest"):
             self.assertNotEqual(getattr(first, name), getattr(second, name))
 
+    async def test_full_ice_with_return_code(self):
+        self.on = False
+        await self.task
+        self.on = True
+
+        async def local(full, active):
+            full.prefix = "3.08080808.3478."
+            gatherer = full.rtc.RTCIceGatherer(iceServers=[], local_username=full.user,
+                                               local_password=full.password)
+            with self.assertRaises(OSError):
+                await full.open(gatherer)
+            candidate = gatherer.getLocalCandidates()[0]
+            return candidate.ip, candidate.port
+
+        self.link = GuestLink(core, lambda *e: self.events.put_nowait(e), lambda: self.on,
+                              Store(self.node), ["127.0.0.1"], operator=("stun.invalid", 3478), full=True)
+        with patch.object(web_guest.FullIce, "gather", local):
+            self.task = asyncio.create_task(self.link.run(direct.library()))
+            self.code = (await self.event("code")).split(".", 3)[3]
+        phone = self.phone()
+        answer = phone.code.answer().replace("a=ice-lite\r\n", "")
+        with patch.object(phone.code, "answer", return_value=answer):
+            await phone.connect()
+        sdp = phone.pc.localDescription.sdp
+        port = re.search(r"a=candidate:\S+ 1 udp \d+ 127.0.0.1 (\d+)", sdp).group(1)
+        user = re.search("a=ice-ufrag:(.*)\r", sdp).group(1)
+        password = re.search("a=ice-pwd:(.*)\r", sdp).group(1)
+        digest = phone.own.replace(":", "").lower()
+        body = f"pw3.7f000001.{port}.{user}.{password}.{digest}"
+        tag = hmac.digest(phone.code.secret.encode(), body.encode(), "sha256").hex()
+        with patch.object(web_guest, "public_endpoint", return_value=("127.0.0.1", int(port))):
+            self.link.response.put_nowait(body + "." + tag)
+            await self.event("checking")
+        self.assertEqual(await self.event("compare"), comparison(phone.own))
+        self.link.outbox.put(("approve", True))
+        await self.event("connected")
+        self.assertEqual(await phone.text(), "ready")
+        phone.channel.send(phone.frame(b"full ICE"))
+        self.assertEqual(await self.event("chat"), "full ICE")
+
+    async def test_translated_udp_port(self):
+        # A local, endpoint-independent mapping. Only the advertised port reaches the phone.
+        self.on = False
+        await self.task
+        self.on = True
+
+        class Mapping(asyncio.DatagramProtocol):
+            def datagram_received(inner, data, source):
+                if source == inner.inside:
+                    transport.sendto(data, inner.outside)
+                else:
+                    inner.outside = source
+                    transport.sendto(data, inner.inside)
+
+        transport, proxy = await asyncio.get_running_loop().create_datagram_endpoint(
+            Mapping, local_addr=("127.0.0.1", 0))
+        self.addCleanup(transport.close)
+
+        async def mapped(listener, operator, active):
+            proxy.inside = listener.transports[0].get_extra_info("sockname")
+            return transport.get_extra_info("sockname")
+
+        self.link = GuestLink(core, lambda *e: self.events.put_nowait(e), lambda: self.on,
+                              Store(self.node), ["127.0.0.1"], operator=("stun.invalid", 3478))
+        with patch.object(Listener, "mapped", mapped):
+            self.task = asyncio.create_task(self.link.run(direct.library()))
+            self.code = await self.event("code")
+        self.assertNotEqual(Code(self.code).port, proxy.inside[1])
+        phone = await self.live()
+        phone.channel.send(phone.frame(b"mapped"))
+        self.assertEqual(await self.event("chat"), "mapped")
+
     async def test_two_addresses_share_a_port(self):
         listener = Listener()
         hosts = ["127.0.0.1", "127.0.0.2"] if sys.platform == "linux" else ["127.0.0.1"]
@@ -355,3 +428,74 @@ class Addresses(unittest.TestCase):
                 s.return_value.__enter__.return_value.connect.side_effect = OSError
                 with contextlib.suppress(OSError):
                     self.assertEqual(local_addresses(), ["10.0.0.5", "192.168.1.7"])
+
+
+class PublicMapping(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        if direct.unavailable():
+            self.skipTest("install requirements-ice-small.txt")
+        self.listener = Listener()
+        self.port = await self.listener.open(["127.0.0.1"])
+        self.addAsyncCleanup(self.listener.close)
+        self.server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.addCleanup(self.server.close)
+        self.server.bind(("127.0.0.1", 0))
+        self.server.setblocking(False)
+        self.address = self.server.getsockname()
+
+    async def exchange(self, host, port):
+        from aioice import stun
+
+        loop = asyncio.get_running_loop()
+        task = asyncio.create_task(self.listener.mapped(self.address, lambda: True))
+        data, source = await asyncio.wait_for(loop.sock_recvfrom(self.server, 1024), 2)
+        self.assertEqual(source, ("127.0.0.1", self.port))
+        request = stun.parse_message(data)
+        self.assertFalse(request.attributes)
+        reply = stun.Message(stun.Method.BINDING, stun.Class.RESPONSE)
+        reply.attributes["XOR-MAPPED-ADDRESS"] = ("8.8.8.8", 5555)
+        await loop.sock_sendto(self.server, bytes(reply), source)
+        reply.transaction_id = request.transaction_id
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+            other.sendto(bytes(reply), source)
+        reply.attributes["XOR-MAPPED-ADDRESS"] = (host, port)
+        await loop.sock_sendto(self.server, bytes(reply), source)
+        return await task
+
+    async def test_source_and_transaction(self):
+        self.assertEqual(await self.exchange("1.1.1.1", 45678), ("1.1.1.1", 45678))
+        self.assertIsNone(self.listener.binding)
+        self.assertFalse(self.listener.proved)
+
+    async def test_bad_mapping(self):
+        for host, port in (("127.0.0.1", 5555), ("10.0.0.1", 5555), ("224.0.0.1", 5555),
+                           ("1.1.1.1", 443), ("::1", 5555)):
+            with self.assertRaises(ValueError):
+                await self.exchange(host, port)
+
+    async def test_stop_and_timeout(self):
+        with self.assertRaises(OSError):
+            await self.listener.mapped(self.address, lambda: False)
+        with self.assertRaises(BlockingIOError):
+            self.server.recv(1024)
+        with patch("aioice.stun.RETRY_RTO", .01), self.assertRaises(OSError):
+            await self.listener.mapped(self.address, lambda: True)
+        self.assertIsNone(self.listener.binding)
+
+class ReturnCode(unittest.TestCase):
+    def test_require_proof_and_public_destination(self):
+        secret = "S" * 22
+
+        def signed(host="08080808", port="3478"):
+            body = f"pw3.{host}.{port}.abcd." + "P" * 22 + "." + "a" * 64
+            return body + "." + hmac.digest(secret.encode(), body.encode(), "sha256").hex()
+
+        valid = signed()
+        self.assertEqual(web_guest.phone_answer(valid, secret)[0], ("8.8.8.8", 3478))
+        for bad in (signed("7f000001"), signed("0a000002"), signed("e0000001"),
+                    signed(port="443"), signed(port="65536"), valid[:-1], valid + "a" * 700,
+                    valid.replace("abcd", "efgh"), signed("localhost")):
+            with self.assertRaises(ValueError):
+                web_guest.phone_answer(bad, secret)
+        with self.assertRaises(ValueError):
+            web_guest.phone_answer(valid, "X" * 22)

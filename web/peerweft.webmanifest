@@ -1,0 +1,14 @@
+{
+  "id": "/",
+  "name": "Peerweft",
+  "short_name": "Peerweft",
+  "lang": "pl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#09121e",
+  "theme_color": "#111f2e",
+  "icons": [
+    {"src": "/peerweft.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}
+  ]
+}

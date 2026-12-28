@@ -143,3 +143,61 @@ The key does not change, so this does not heal a stolen key. Use a new profile t
 - A system without a store keeps the key with owner-only permissions. The app says so at each start and in the settings, and encrypts the key as soon as a store works.
 - The upgrade writes the password, reads it back, checks the encrypted key and only then replaces the file. A crash at any point leaves a key that opens.
 - The password and the key are in the memory of the running process. Python cannot erase them reliably.
+
+## Private Windows trial
+
+The trial uses a clean managed Windows runtime, locked wheels, an explicit source list and a restricted Python module search path. Reject links, profile files and modified application sources before packaging and verify the extracted copy. A marker selects a separate default Qt profile. An explicit PEERWEFT_HOME still overrides it for disposable tests. This is not a security boundary against a local user who can replace binaries. The archive is unsigned. No upload step or public release is authorized. Verify the SHA-256 from the private delivery before opening. Never bypass Windows warnings.
+
+## Optional remote guest experiment
+
+A configured HTTPS origin is fully trusted with a single-use invitation. The
+desktop contacts the displayed STUN operator only after per-attempt opt-in.
+The lookup discloses a public address and port. Its unauthenticated result
+is routing information only. Match endpoint and transaction, reject special
+addresses and low ports. A malicious operator could still redirect checks to
+a public address or deny service. It cannot grant file access. Require the
+same DTLS fingerprint, invitation secret, comparison and approval as LAN.
+There is no automatic fallback, saved guest or public deployment. Copying is
+explicit and exposes the invitation to clipboard history and the private
+channel used to forward it. The comparison must use an authenticated channel.
+
+## Desktop convenience controls
+
+Cancellation removes one persistent queue entry and stops its specific worker
+at the next check. A blocked socket, connection or hash may finish first.
+It cannot retract delivered bytes. The receiver treats interruption like a
+disconnect and retains private resumable parts under its normal expiry policy.
+
+Folder sending creates a user-selected new ZIP outside the source and profile.
+Confirm the destination peer and local copy first. Use only a stable trusted
+source. Reject links, reparse points, hidden or ambiguous names, profile data,
+non-regular entries, nested targets, over 10,000 entries, depth over 32 and
+payloads above 4 GiB. Never auto-extract on receipt. The ZIP is unencrypted
+on disk. Concurrent hostile local filesystem changes are outside this model.
+
+The optional Windows shortcut starts only the packaged launcher after consent.
+No service, elevation or background installation. Keep the unpacked application
+in a directory writable only by its owner. Disable startup before moving it.
+The optional web origin entered in the UI lasts for this application run only.
+
+## Two-way phone ICE
+
+A v3 invitation grants the holder the ability to submit one authenticated
+candidate. The desktop user must explicitly paste and submit it. Validate a
+bounded ASCII response, session HMAC, strict field grammar, one global IPv4
+address and a non-privileged UDP port before passing any remote candidate to
+aiortc. Do not parse remote SDP. Drop early and different-source checks. The
+source filter uses the pinned aioice adapter and requires a regression test
+on dependency upgrades. DTLS verifies the returned fingerprint. Comparison
+and approval still apply. The tag proves possession, not device identity.
+An invitation holder can nominate a different public destination. Only share
+with trusted people. The STUN operator can observe interface mappings and
+misdirect checks. Both devices must opt in. Clipboard history may retain
+both codes. Browser gathering and desktop ICE consent freshness are managed
+by their respective WebRTC libraries. There is no background retry.
+
+The optional web/verify.py --pages operator check allows a single DNS label
+below pages.dev. The input cannot supply a URL, port, fragment or path.
+It contacts only nine fixed paths over verified HTTPS. Unexpected responses
+fail verification. Keep deployment credentials and invitation text out of
+this tool. The operator's IP is visible to the hosting service.

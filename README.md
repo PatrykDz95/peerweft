@@ -8,7 +8,7 @@ Use non-sensitive test data. The project has not undergone a security audit. Rea
 
 **Experimental:** [direct connections without a VPS](NAT_TRAVERSAL.md) between two paired computers behind NAT routers. They work in a simulated network and wait for a trial between real ones. Without them the app needs a reachable endpoint or relay across isolated networks.
 
-**Experimental:** [connect a phone](web/PROTOCOL.md) by scanning one QR code. The phone needs only a browser in the same trusted Wi-Fi. Automated tests cover browser engines. Physical phones are not tested yet.
+**Experimental:** [connect a phone](web/PROTOCOL.md) by scanning one QR code. The default uses a browser on the same trusted Wi-Fi. A separate [two-way ICE experiment](web/PROTOCOL.md#optional-two-way-ice--v3) requires an independently verified HTTPS site, a user-selected STUN operator and a private way to exchange codes. No site is deployed by this repository. There is no unattended access. Browser automation does not replace a real cellular trial.
 
 ## Run from source
 

@@ -10,7 +10,7 @@ class StaticAssets(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             target = Path(d) / "web"
             hashes = build(target)
-            self.assertEqual(len(hashes), 8)
+            self.assertEqual(len(hashes), 10)
             self.assertEqual(list(verify(target)), hashes)
             with self.assertRaises(FileExistsError):
                 build(target)
@@ -43,6 +43,17 @@ class StaticAssets(unittest.TestCase):
                 elif isinstance(node, ast.ImportFrom):
                     unread.append(node.module or "")
         self.assertEqual(needed, {f for f in stage_desktop.FILES if f.endswith(".py")})
+
+    def test_fresh_launch_and_local_icon(self):
+        import json
+        root = Path(__file__).parent / "web"
+        manifest = json.loads((root / "peerweft.webmanifest").read_text())
+        for key in ("id", "start_url", "scope"):
+            self.assertEqual(manifest[key], "/")
+        self.assertEqual(manifest["display"], "standalone")
+        self.assertEqual([icon["src"] for icon in manifest["icons"]], ["/peerweft.svg"])
+        self.assertIn("manifest-src 'self'", (root / "_headers").read_text())
+        self.assertIn("worker-src 'none'", (root / "_headers").read_text())
 
     def test_policy(self):
         with tempfile.TemporaryDirectory() as d:
@@ -82,3 +93,46 @@ class StaticAssets(unittest.TestCase):
             js.write_bytes(b"x" + js.read_bytes()[1:])
             with self.assertRaises(ValueError):
                 check(target)
+
+    def test_explicit_pages_preflight(self):
+        from unittest.mock import patch
+        from web.verify import HERE, ROOT, TYPES, check_pages, headers
+        from io import BytesIO
+
+        policy = headers((HERE / "_headers").read_text().split("\n", 1)[1])
+
+        class Response(BytesIO):
+            status = 200
+
+            def getheader(self, key, default):
+                return default
+
+            def getheaders(self):
+                return [*policy.items(), ("content-type", sorted(TYPES[self.path.suffix])[0])]
+
+        with patch("web.verify.http.client.HTTPSConnection") as https:
+            for label in ("bad.example", "", "-bad", "x:443", "bad/path", "a#secret", "a" * 64):
+                with self.assertRaises(ValueError):
+                    check_pages(label)
+            https.assert_not_called()
+            connection = https.return_value
+
+            def respond():
+                method, url = connection.request.call_args.args
+                self.assertEqual(method, "GET")
+                self.assertEqual(connection.request.call_args.kwargs, {"headers": {"Accept-Encoding": "identity"}})
+                name = url[1:] or "index.html"
+                path = (ROOT if name.endswith(".wasm") else HERE) / name
+                reply = Response(path.read_bytes())
+                reply.path = path
+                return reply
+
+            connection.getresponse.side_effect = respond
+            check_pages("owner-preview")
+            self.assertEqual(https.call_count, 9)
+            https.assert_called_with("owner-preview.pages.dev", timeout=8)
+            self.assertEqual(connection.close.call_count, 9)
+            with patch.object(Response, "status", 302), self.assertRaises(ValueError):
+                check_pages("owner-preview")
+            with patch.object(Response, "read", lambda _, n: b"x" * n), self.assertRaises(ValueError):
+                check_pages("owner-preview")

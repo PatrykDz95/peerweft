@@ -54,7 +54,7 @@ or files. The on-screen comparison and local checksums do not remove this risk.
    reviewed revisions, isolated build and deploy jobs, environment approval,
    least-privilege deploy tokens and a rollback drill. Current CI only tests.
 3. Next action after selecting a host: from a clean reviewed checkout run
-   `python web/verify.py /path/to/capture`. Supply each of the seven public
+   `python web/verify.py /path/to/capture`. Supply each of the nine public
    assets as decoded bytes plus its final HTTP response headers and status
    in NAME.headers (for example app.js.headers). Do not include redirects,
    credentials or QR links. The check is deliberately strict. Review any
@@ -90,3 +90,30 @@ git diff --check
 ```
 
 Use a clean checkout for staging. The existing output directory is protected.
+
+## Home screen and recovery
+
+The standalone manifest uses only the origin root as its start URL. Neither
+an invitation fragment nor an old session becomes part of that URL. The
+manifest and static SVG icon are served by the same origin. Keep worker-src
+disabled and no-store enabled. Do not install a service worker or persist a
+secret to make reconnection easier. The HTTPS restart action opens a fresh
+root page after termination and is hidden when unsaved downloads remain.
+A network status change is informational, never consent to a new session.
+Check actual home screen icon, launch URL, clipboard behavior and reload on
+iOS. The manifest alone does not demonstrate installation on a device.
+
+## Optional Pages preflight
+
+An operator who has authorized a deployment may use a dedicated Cloudflare
+Pages project with static assets and no Functions. Review the [upload options](https://developers.cloudflare.com/pages/get-started/direct-upload/)
+and [header behavior](https://developers.cloudflare.com/pages/configuration/headers/).
+Upload only the contents of the verified web ZIP. Never upload a desktop
+bundle, checkout, profile, or invitation. After deploying, run
+`python web/verify.py --pages OWNED_PROJECT` from the matched checkout.
+Use the production project label alone. This is an explicit network action.
+It checks the root and eight named assets over HTTPS. It follows no redirects,
+does not execute scripts, sends no cookies, and deletes temporary captures.
+Reject any mismatch. An offline capture check remains available for other
+origins. Passing does not establish ownership, review other routes or guarantee
+that the host will keep serving the same content.

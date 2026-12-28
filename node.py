@@ -917,7 +917,12 @@ class Node(Discovery):
             self.hashes.pop(next(iter(self.hashes)), None)
         return token
 
-    def push(self, k, path):
+    def push(self, k, path, stop=None):
+        def running():
+            return stop is None or not stop.is_set()
+
+        if not running():
+            raise ConnectionAbortedError("Anulowano")
         if k not in self.peers:
             k = self.dns.lookup(k) or k
         generation = self._transition(0)
@@ -925,9 +930,13 @@ class Node(Discovery):
         path = Path(path)
         size = path.stat().st_size
         token = self.file_hash(path)
+        if not running():
+            raise ConnectionAbortedError("Anulowano")
         job = secrets.token_hex(8)
         try:
             with self.connect(k) as s, path.open("rb") as f:
+                if not running():
+                    raise ConnectionAbortedError("Anulowano")
                 send(
                     s,
                     3,
@@ -941,7 +950,8 @@ class Node(Discovery):
                         raise ConnectionRefusedError(BUSY) from None
                     raise
                 pos = int(result["offset"])
-                flow = Transfer(size, pos, lambda: self.active(generation) and self.peers.get(k) is p)
+                flow = Transfer(size, pos, lambda: running() and self.active(generation)
+                                and self.peers.get(k) is p)
                 f.seek(pos)
                 while flow.remaining_chunk:
                     if not flow.authorized():

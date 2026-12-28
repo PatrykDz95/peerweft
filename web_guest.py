@@ -10,8 +10,10 @@ import collections
 import contextlib
 import ctypes as C
 import hmac
+import ipaddress
 import os
 import queue
+import re
 import secrets
 import socket
 import string
@@ -51,7 +53,7 @@ def text_id(n):
 class Listener:
     """Answer the connectivity checks of one phone. Never send a check.
 
-    Nothing leaves this computer for an address that has not proved the QR code.
+    Only an explicitly selected STUN operator may receive a binding request.
     Invalid packets get no reply. aiortc's DTLS transport uses this object in
     place of a complete ICE transport.
     """
@@ -66,6 +68,36 @@ class Listener:
         self.inbox = asyncio.Queue(1024)
         self.seen = time.monotonic()
         self.closed = False
+        self.binding = None
+
+    def send_stun(self, request, address):
+        if not self.closed and self.binding and self.binding[3]():
+            self.transports[0].sendto(bytes(request), address)
+
+    async def mapped(self, operator, active):
+        """One short, opt-in lookup on the socket the browser will reach."""
+        from aioice import stun
+
+        async with asyncio.timeout(5):
+            answers = await asyncio.get_running_loop().getaddrinfo(
+                *operator, family=socket.AF_INET, type=socket.SOCK_DGRAM)
+            address = answers[0][4]
+            if not active() or self.closed:
+                raise OSError("Stopped")
+            request = stun.Message(stun.Method.BINDING, stun.Class.REQUEST)
+            transaction = stun.Transaction(request, address, self, retransmissions=2)
+            self.binding = address, request.transaction_id, transaction, active
+            try:
+                reply, _ = await transaction.run()
+            except stun.TransactionError as exc:
+                raise OSError("STUN failed") from exc
+            finally:
+                self.binding = None
+            host, port = reply.attributes.get("XOR-MAPPED-ADDRESS", ("", 0))
+            ip = ipaddress.IPv4Address(host)
+            if not ip.is_global or ip.is_multicast or ip.is_reserved or not 1024 <= port <= 65535:
+                raise ValueError("No usable public mapping")
+            return host, port
 
     async def open(self, hosts):
         """Use one port on every address, so that the QR code stays small."""
@@ -88,6 +120,18 @@ class Listener:
 
     def received(self, transport, data, address):
         if self.closed or not 0 < len(data) <= 2048:
+            return
+        if self.binding and transport is self.transports[0] and address == self.binding[0]:
+            from aioice import stun
+
+            try:
+                reply = stun.parse_message(data)
+            except (ValueError, KeyError, UnicodeError, IndexError, TypeError):
+                return
+            if (reply.message_method == stun.Method.BINDING
+                    and reply.message_class == stun.Class.RESPONSE
+                    and reply.transaction_id == self.binding[1]):
+                self.binding[2].response_received(reply, address)
             return
         path = transport, address
         if data[0] < 4:
@@ -173,6 +217,82 @@ def comparison(fingerprint):
     return " ".join(text[i:i + 4] for i in range(0, 16, 4))
 
 
+def public_endpoint(host, port):
+    ip = ipaddress.IPv4Address(host)
+    if not ip.is_global or ip.is_multicast or ip.is_reserved or not 1024 <= port <= 65535:
+        raise ValueError("Invalid public endpoint")
+    return str(ip), port
+
+
+def phone_answer(text, secret):
+    """Authenticate the fixed-size envelope before interpreting routing data."""
+    if not isinstance(text, str) or not text.isascii() or len(text) > 700:
+        raise ValueError("Bad response")
+    body, _, tag = text.rpartition(".")
+    if not hmac.compare_digest(hmac.digest(secret.encode(), body.encode(), "sha256").hex(), tag):
+        raise ValueError("Wrong session")
+    fields = re.fullmatch(
+        r"pw3\.([0-9a-f]{8})\.([1-9][0-9]{3,4})\.([a-zA-Z0-9+/]{4,256})\."
+        r"([a-zA-Z0-9+/]{22,256})\.([0-9a-f]{64})", body)
+    if not fields:
+        raise ValueError("Bad response")
+    ip, port, user, password, digest = fields.groups()
+    address = public_endpoint(socket.inet_ntoa(bytes.fromhex(ip)), int(port))
+    return address, user, password, bytes.fromhex(digest).hex(":").upper()
+
+
+class FullIce:
+    """One two-way attempt. Only the authenticated phone may trigger peer checks."""
+    def __init__(self, rtc, operator):
+        self.rtc = rtc
+        self.operator = operator
+        self.user, self.password = text_id(6), text_id(24)
+        self.transport = self.peer = None
+
+    async def gather(self, active):
+        async with asyncio.timeout(10):
+            results = await asyncio.get_running_loop().getaddrinfo(
+                *self.operator, family=socket.AF_INET, type=socket.SOCK_DGRAM)
+            host, port = public_endpoint(*results[0][4])
+            if not active():
+                raise OSError("Stopped")
+            self.prefix = "3.%s.%d." % (socket.inet_aton(host).hex(), port)
+            gatherer = self.rtc.RTCIceGatherer(
+                iceServers=[self.rtc.RTCIceServer(f"stun:{host}:{port}")],
+                local_username=self.user, local_password=self.password)
+            return await self.open(gatherer)
+
+    async def open(self, gatherer):
+        self.transport = self.rtc.RTCIceTransport(gatherer)
+        # Discard unauthenticated early checks and prevent peer-reflexive
+        # expansion to addresses outside the one approved by the operator.
+        connection = self.transport._connection
+        original = connection.request_received
+
+        def checked(message, addr, protocol):
+            if self.peer == addr:
+                original(message, addr, protocol)
+
+        connection.request_received = checked
+        await gatherer.gather()
+        for candidate in gatherer.getLocalCandidates():
+            if candidate.type == "srflx" and candidate.protocol == "udp":
+                return public_endpoint(candidate.ip, candidate.port)
+        raise OSError("No public IPv4 mapping")
+
+    async def connect(self, response):
+        address, user, password, fingerprint = response
+        candidate = self.rtc.RTCIceCandidate(component=1, foundation="1", ip=address[0],
+            port=address[1], priority=1694498815, protocol="udp", type="srflx")
+        await self.transport.addRemoteCandidate(candidate)
+        await self.transport.addRemoteCandidate(None)
+        self.peer = address
+        await self.transport.start(self.rtc.RTCIceParameters(usernameFragment=user, password=password))
+        if self.transport.state != "completed":
+            raise ConnectionError("No direct path")
+        return fingerprint
+
+
 class GuestLink:
     """One QR code and at most one browser session on a private event loop.
 
@@ -181,7 +301,10 @@ class GuestLink:
     Reports: code, compare, connected, quiet, chat, and those from guest_files.
     """
 
-    def __init__(self, engine, emit, active, store, hosts):
+    def __init__(self, engine, emit, active, store, hosts, operator=None, full=False):
+        self.full = full
+        self.response = queue.Queue(maxsize=1)
+        self.operator = operator
         self.engine, self.emit, self.active = engine, emit, active
         self.store, self.hosts = store, hosts[:3]
         self.record = C.create_string_buffer(18)
@@ -228,32 +351,88 @@ class GuestLink:
                 certificate = self._ssl.get_peer_certificate(as_cryptography=True)
                 self.phone = certificate_digest(certificate, "sha-256")
 
+        self.deadline = time.monotonic() + SCAN
         self.ticket = self.step(BEGIN, SCAN)
-        listener = self.listener = Listener()
+        full = FullIce(rtc, self.operator) if self.full else None
+        self.listener = listener = Listener()
+        self.files = Files(lambda data: self.channel.send(self.frame(4, data)),
+                           self.emit, self.store, self.engine)
+        if full:
+            try:
+                host, port = await full.gather(self.active)
+            except (OSError, ValueError):
+                self.failure = "mapping"
+                self.cancel()
+                self.files.close()
+                if full.transport:
+                    await full.transport.stop()
+                return
         certificate = RTCCertificate.generateCertificate()
-        dtls = Dtls(listener, [certificate])
+        dtls = RTCDtlsTransport(full.transport, [certificate]) if full else Dtls(listener, [certificate])
         dtls._set_role("server")
         sctp = RTCSctpTransport(dtls)
         ended = asyncio.Event()
-        self.files = Files(lambda data: self.channel.send(self.frame(4, data)),
-                           self.emit, self.store, self.engine)
         sctp.on("datachannel", lambda channel: self.incoming(channel, ended, dtls))
 
         async def connect():
-            await dtls.start(RTCDtlsParameters([RTCDtlsFingerprint("sha-256", "")]))
+            fingerprint = ""
+            if full:
+                while self.active() and self.phase() == "waiting":
+                    try:
+                        response = self.response.get_nowait()
+                    except queue.Empty:
+                        await asyncio.sleep(.05)
+                        continue
+                    break
+                else:
+                    return
+                try:
+                    parsed = phone_answer(response, self.secret)
+                except ValueError:
+                    self.failure = "response"
+                    ended.set()
+                    return
+                self.emit("checking", "")
+                try:
+                    async with asyncio.timeout(25):
+                        fingerprint = await full.connect(parsed)
+                except (OSError, ValueError):
+                    self.failure = "ice"
+                    ended.set()
+                    return
+                dtls.phone = fingerprint
+                listener.started = time.monotonic()
+            await dtls.start(RTCDtlsParameters([RTCDtlsFingerprint("sha-256", fingerprint)]))
             if dtls.state != "connected":
+                if full:
+                    self.failure = "identity"
                 ended.set()
                 return
             await sctp.start(RTCSctpCapabilities(65536), 5000)
 
         work, quiet = None, False
         try:
-            port = await listener.open(self.hosts)
+            if full:
+                advertised = [host]
+            else:
+                port = await listener.open(self.hosts)
+                advertised = self.hosts
+            if self.operator and not full:
+                try:
+                    host, port = await listener.mapped(self.operator, self.active)
+                except (OSError, ValueError):
+                    self.failure = "mapping"
+                    return
+                advertised = [host]
+            if not self.active():
+                return
             digest, = [f.value for f in certificate.getFingerprints() if f.algorithm == "sha-256"]
-            self.step(READY, self.ticket)
-            self.emit("code", ".".join((
-                "2", "".join(socket.inet_aton(ip).hex() for ip in self.hosts), str(port),
-                listener.user, listener.password,
+            if not self.step(READY, self.ticket):
+                self.failure = "expired"
+                return
+            self.emit("code", (full.prefix if full else "") + ".".join((
+                "2", "".join(socket.inet_aton(ip).hex() for ip in advertised), str(port),
+                (full or listener).user, (full or listener).password,
                 base64.urlsafe_b64encode(bytes.fromhex(digest.replace(":", ""))).rstrip(b"=").decode(),
                 self.secret)))
             work = asyncio.ensure_future(connect())
@@ -261,6 +440,11 @@ class GuestLink:
                 phase = self.phase()
                 now = time.monotonic()
                 if phase == "closed":
+                    if not self.failure:
+                        self.failure = "expired"
+                    break
+                if full and (full.transport.state == "failed" or (work.done() and work.exception())):
+                    self.failure = "ice"
                     break
                 if sctp._advertised_rwnd < 0:
                     # An endless message from a sender that ignores the window.
@@ -270,7 +454,7 @@ class GuestLink:
                     self.failure = "silent"
                     break
                 if phase == "live":
-                    silence = now - listener.seen
+                    silence = 0 if full else now - listener.seen
                     if silence > SILENCE or now - self.used > IDLE:
                         self.failure = "silent" if silence > SILENCE else "idle"
                         break
@@ -285,6 +469,7 @@ class GuestLink:
             self.files.close()
             if work:
                 work.cancel()
+                await asyncio.gather(work, return_exceptions=True)
             with contextlib.suppress(ConnectionError, TimeoutError):
                 async with asyncio.timeout(3):
                     # A refusal must arrive before the farewell.
@@ -293,6 +478,8 @@ class GuestLink:
                     await sctp.stop()
                     await dtls.stop()
             await listener.close()
+            if full:
+                await full.transport.stop()
 
     def incoming(self, channel, ended, dtls):
         if (self.channel or channel.label != LABEL or not channel.ordered

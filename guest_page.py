@@ -15,6 +15,7 @@ FILES = {
     "index.html": "text/html; charset=utf-8", "style.css": "text/css; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8", "engine.js": "text/javascript; charset=utf-8",
     "files.js": "text/javascript; charset=utf-8", "guest.js": "text/javascript; charset=utf-8",
+    "peerweft.webmanifest": "application/manifest+json", "peerweft.svg": "image/svg+xml",
     "peerweft.wasm": "application/wasm",
 }
 
@@ -39,7 +40,7 @@ class Page(ThreadingHTTPServer):
     def __init__(self, host):
         self.files, self.policy = assets(), policy()
         self.files["/"] = self.files["/index.html"]
-        # A browser needs seven files and may open a few idle connections.
+        # A browser needs nine files and may open a few idle connections.
         self.slots = threading.BoundedSemaphore(32)
         super().__init__((host, 0), Request)
         self.url = f"http://{host}:{self.server_port}/"

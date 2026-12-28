@@ -1,6 +1,6 @@
 import { transfers, PART } from "./files.js";
 import { createEngine } from "./engine.js";
-import { LABEL, answer, comparison, invitation, trusted } from "./guest.js";
+import { LABEL, answer, comparison, invitation, trusted, phoneAnswer } from "./guest.js";
 
 const el = id => document.getElementById(id);
 const show = text => { el("status").textContent = text; };
@@ -40,14 +40,15 @@ async function syncScreen() {
 document.addEventListener("visibilitychange", syncScreen);
 
 function screen(name) {
-  for (const id of ["start", "check", "live"]) el(id).hidden = id !== name;
+  for (const id of ["start", "reply", "check", "live"]) el(id).hidden = id !== name;
 }
 function end(reason) {
   if (phase === "ended") return;
   // Received files stay available. Everything else goes away.
   const saved = el("files").querySelector("a[href]");
   phase = "ended";
-  fragment = "";
+  fragment = el("invite").value = el("response").value = "";
+  el("resume").onclick = null;
   syncScreen();
   clearTimeout(timer);
   code = null;
@@ -62,8 +63,20 @@ function end(reason) {
     if (!row.querySelector("a[href]")) row.remove();
   }
   el("hint").textContent = "Zapisz odebrane pliki, zanim zamkniesz tę kartę.";
+  // Never discard a received download or reuse an invitation during recovery.
+  el("restart").hidden = !!saved || location.protocol !== "https:";
   show(reason);
 }
+el("restart").onclick = () => {
+  if (phase === "ended" && !el("restart").hidden) location.replace("/");
+};
+addEventListener("offline", () => {
+  if (phase === "live") show("Brak sieci. Czekam na powrót połączenia…");
+});
+addEventListener("online", () => {
+  if (phase === "live") show(pc.connectionState === "connected" ?
+    "Połączono bezpośrednio" : "Sprawdzam połączenie. Po zmianie sieci może być potrzebny nowy kod.");
+});
 el("stop").onclick = () => end("Sesja zakończona.");
 // A second code opened in the same tab would otherwise change only the address.
 addEventListener("hashchange", () => { if (location.hash) location.reload(); });
@@ -193,8 +206,20 @@ function receive({ data }) {
     end("Nieprawidłowe dane. Sesja zamknięta.");
   }
 }
-const nowhere = "Nie znaleziono komputera. Połącz oba urządzenia z tą samą siecią Wi-Fi " +
+const nowhere = location.protocol === "https:"
+  ? "Brak połączenia. Sieć może blokować ruch UDP. Spróbuj w tej samej sieci Wi-Fi z nowym kodem."
+  : "Nie znaleziono komputera. Połącz oba urządzenia z tą samą siecią Wi-Fi " +
   "(nie z siecią dla gości) i pokaż nowy kod.";
+el("copyResponse").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(el("response").value);
+    if (phase === "connecting") show("Skopiowano odpowiedź");
+  } catch {
+    el("response").select();
+    show("Skopiuj zaznaczoną odpowiedź ręcznie.");
+  }
+};
+
 el("connect").onclick = async () => {
   if (phase !== "ready") return;
   phase = "connecting";
@@ -202,7 +227,7 @@ el("connect").onclick = async () => {
   show("Łączenie…");
   timer = setTimeout(() => end(nowhere), 20000);
   try {
-    pc = new RTCPeerConnection({ iceServers: [] });
+    pc = new RTCPeerConnection({ iceServers: code.stun ? [{ urls: "stun:" + code.stun }] : [] });
     channel = pc.createDataChannel(LABEL);
     channel.binaryType = "arraybuffer";
     channel.onmessage = receive;
@@ -216,7 +241,7 @@ el("connect").onclick = async () => {
       screen("check");
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "failed") end(phase === "live" ? "Utracono połączenie." : nowhere);
+      if (pc.connectionState === "failed") end(phase === "live" ? "Utracono połączenie. Po zmianie sieci użyj nowego kodu." : nowhere);
       else if (phase === "live") {
         show(pc.connectionState === "connected" ? "Połączono bezpośrednio" : "Wznawiam połączenie…");
       }
@@ -226,24 +251,82 @@ el("connect").onclick = async () => {
     el("code").textContent = comparison(offer.sdp);
     await pc.setLocalDescription(offer);
     if (phase !== "connecting") return;
-    await pc.setRemoteDescription({ type: "answer", sdp: answer(code, offer.sdp) });
+    const remote = { type: "answer", sdp: answer(code, offer.sdp) };
+    if (code.stun) {
+      show("Szukam publicznego adresu telefonu…");
+      for (let i = 0; i < 80 && pc.iceGatheringState !== "complete"; i++) {
+        if (phase !== "connecting") return;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      if (phase !== "connecting") return;
+      let response;
+      try {
+        response = await phoneAnswer(pc.localDescription.sdp, code.secret);
+      } catch {
+        return end("Brak publicznego adresu IPv4 telefonu. Sprawdź STUN lub użyj wspólnego Wi-Fi.");
+      }
+      if (phase !== "connecting") return;
+      clearTimeout(timer);
+      timer = setTimeout(() => end("Odpowiedź wygasła. Użyj nowego kodu."), 100000);
+      el("response").value = response;
+      show("Komputer czeka na odpowiedź");
+      screen("reply");
+      el("resume").onclick = async () => {
+        if (phase !== "connecting") return;
+        el("resume").onclick = null;
+        el("response").value = "";
+        screen("");
+        show("Sprawdzam połączenie bezpośrednie…");
+        clearTimeout(timer);
+        timer = setTimeout(() => end(nowhere), 25000);
+        try { await pc.setRemoteDescription(remote); } catch { end(nowhere); }
+      };
+      return;
+    }
+    await pc.setRemoteDescription(remote);
   } catch {
     end("Ta przeglądarka nie obsługuje połączenia. Użyj Safari, Chrome albo Firefoksa.");
   }
 };
 
 async function start() {
-  if (!fragment) return show("Potrzebny kod QR z komputera");
+  if (!fragment) {
+    if (location.protocol !== "https:" || window.self !== window.top)
+      return show("Potrzebny kod QR z komputera");
+    el("intro").textContent = "Na komputerze wybierz „Kopiuj kod zamiast QR”. Nie udostępniaj go innym.";
+    el("manual").hidden = false;
+    el("use").onclick = () => {
+      if (phase !== "start") return;
+      fragment = el("invite").value.trim();
+      el("invite").value = "";
+      if (!fragment) return;
+      el("manual").hidden = true;
+      start();
+    };
+    return show("Połącz kodem");
+  }
   try {
     if (window.self !== window.top) throw Error("Untrusted page");
     if (!window.RTCPeerConnection) throw Error("No WebRTC");
     engine = await createEngine(await (await fetch("./peerweft.wasm")).arrayBuffer());
     if (phase !== "start") return;
-    code = invitation(fragment, engine);
+    try {
+      code = invitation(fragment, engine);
+    } catch (error) {
+      if (location.protocol !== "https:") throw error;
+      fragment = "";
+      await start();
+      return show("Nieprawidłowy kod. Wklej całe zaproszenie.");
+    }
     fragment = "";
-    if (!trusted(code, location)) throw Error("Untrusted page");
+    if ((code.stun && location.protocol !== "https:") || !trusted(code, location)) throw Error("Untrusted page");
     phase = "ready";
-    el("intro").textContent = "Połącz się tylko z komputerem, którego kod właśnie zeskanowano.";
+    el("intro").textContent = "Połącz się tylko z komputerem, z którego pochodzi kod.";
+    if (code.stun) {
+      el("intro").textContent = "Po wybraniu połączenia serwer STUN " + code.stun +
+        " pozna Twój adres IP. Kontynuuj tylko, jeśli ufasz temu serwerowi i komputerowi.";
+      el("connect").textContent = "Zgadzam się i łączę";
+    }
     el("connect").hidden = el("stop").hidden = false;
     show("Kod jednorazowy");
   } catch {

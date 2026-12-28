@@ -64,3 +64,24 @@ test("Blood checks the shortest and longest codes and rejects non-ASCII input", 
   }
   assert.equal(engine.validGuestCode(text), true);
 });
+
+test("full ICE needs a single public address and a usable operator", () => {
+  const full = "3.08080808.3478." + text.replace(parts[1], "01010101");
+  const code = invitation(full);
+  assert.equal(code.stun, "8.8.8.8:3478");
+  assert.ok(!answer(code, offer).includes("a=ice-lite"));
+  for (const bad of [full.replace("08080808", "7f000001"), full.replace("01010101", "0a000002"),
+    full.replace("3478", "0000"), "3.08080808.3478." + text]) assert.throws(() => invitation(bad));
+});
+
+test("return code is authenticated and omits local addresses", async () => {
+  const { phoneAnswer } = await import("./guest.js");
+  const { createHmac } = await import("node:crypto");
+  const lines = offer + "a=ice-ufrag:abcd\r\na=ice-pwd:" + "P".repeat(22) + "\r\n" +
+    "a=candidate:1 1 UDP 12 192.168.1.1 5287 typ srflx\r\n";
+  const secret = "S".repeat(22);
+  await assert.rejects(phoneAnswer(lines, secret));
+  const result = await phoneAnswer(lines + "a=candidate:2 1 UDP 15 8.8.8.8 3478 typ srflx\r\n", secret);
+  const body = "pw3.08080808.3478.abcd." + "P".repeat(22) + "." + digest.toString("hex");
+  assert.equal(result, body + "." + createHmac("sha256", secret).update(body).digest("hex"));
+});
