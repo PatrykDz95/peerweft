@@ -332,6 +332,38 @@ class OneScan(unittest.IsolatedAsyncioTestCase):
         for name in ("user", "password", "secret", "digest"):
             self.assertNotEqual(getattr(first, name), getattr(second, name))
 
+    async def test_translated_udp_port(self):
+        # A local, endpoint-independent mapping. Only the advertised port reaches the phone.
+        self.on = False
+        await self.task
+        self.on = True
+
+        class Mapping(asyncio.DatagramProtocol):
+            def datagram_received(inner, data, source):
+                if source == inner.inside:
+                    transport.sendto(data, inner.outside)
+                else:
+                    inner.outside = source
+                    transport.sendto(data, inner.inside)
+
+        transport, proxy = await asyncio.get_running_loop().create_datagram_endpoint(
+            Mapping, local_addr=("127.0.0.1", 0))
+        self.addCleanup(transport.close)
+
+        async def mapped(listener, operator, active):
+            proxy.inside = listener.transports[0].get_extra_info("sockname")
+            return transport.get_extra_info("sockname")
+
+        self.link = GuestLink(core, lambda *e: self.events.put_nowait(e), lambda: self.on,
+                              Store(self.node), ["127.0.0.1"], operator=("stun.invalid", 3478))
+        with patch.object(Listener, "mapped", mapped):
+            self.task = asyncio.create_task(self.link.run(direct.library()))
+            self.code = await self.event("code")
+        self.assertNotEqual(Code(self.code).port, proxy.inside[1])
+        phone = await self.live()
+        phone.channel.send(phone.frame(b"mapped"))
+        self.assertEqual(await self.event("chat"), "mapped")
+
     async def test_two_addresses_share_a_port(self):
         listener = Listener()
         hosts = ["127.0.0.1", "127.0.0.2"] if sys.platform == "linux" else ["127.0.0.1"]
@@ -355,3 +387,56 @@ class Addresses(unittest.TestCase):
                 s.return_value.__enter__.return_value.connect.side_effect = OSError
                 with contextlib.suppress(OSError):
                     self.assertEqual(local_addresses(), ["10.0.0.5", "192.168.1.7"])
+
+
+class PublicMapping(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        if direct.unavailable():
+            self.skipTest("install requirements-ice-small.txt")
+        self.listener = Listener()
+        self.port = await self.listener.open(["127.0.0.1"])
+        self.addAsyncCleanup(self.listener.close)
+        self.server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.addCleanup(self.server.close)
+        self.server.bind(("127.0.0.1", 0))
+        self.server.setblocking(False)
+        self.address = self.server.getsockname()
+
+    async def exchange(self, host, port):
+        from aioice import stun
+
+        loop = asyncio.get_running_loop()
+        task = asyncio.create_task(self.listener.mapped(self.address, lambda: True))
+        data, source = await asyncio.wait_for(loop.sock_recvfrom(self.server, 1024), 2)
+        self.assertEqual(source, ("127.0.0.1", self.port))
+        request = stun.parse_message(data)
+        self.assertFalse(request.attributes)
+        reply = stun.Message(stun.Method.BINDING, stun.Class.RESPONSE)
+        reply.attributes["XOR-MAPPED-ADDRESS"] = ("8.8.8.8", 5555)
+        await loop.sock_sendto(self.server, bytes(reply), source)
+        reply.transaction_id = request.transaction_id
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+            other.sendto(bytes(reply), source)
+        reply.attributes["XOR-MAPPED-ADDRESS"] = (host, port)
+        await loop.sock_sendto(self.server, bytes(reply), source)
+        return await task
+
+    async def test_source_and_transaction(self):
+        self.assertEqual(await self.exchange("1.1.1.1", 45678), ("1.1.1.1", 45678))
+        self.assertIsNone(self.listener.binding)
+        self.assertFalse(self.listener.proved)
+
+    async def test_bad_mapping(self):
+        for host, port in (("127.0.0.1", 5555), ("10.0.0.1", 5555), ("224.0.0.1", 5555),
+                           ("1.1.1.1", 443), ("::1", 5555)):
+            with self.assertRaises(ValueError):
+                await self.exchange(host, port)
+
+    async def test_stop_and_timeout(self):
+        with self.assertRaises(OSError):
+            await self.listener.mapped(self.address, lambda: False)
+        with self.assertRaises(BlockingIOError):
+            self.server.recv(1024)
+        with patch("aioice.stun.RETRY_RTO", .01), self.assertRaises(OSError):
+            await self.listener.mapped(self.address, lambda: True)
+        self.assertIsNone(self.listener.binding)

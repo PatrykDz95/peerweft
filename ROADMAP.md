@@ -130,3 +130,12 @@ Each step has an observable exit condition. Hardware trials can run independentl
 | E | Release readiness | Complete the two-device and BLE checks in TRIAL.md. Record macOS CI separately from physical testing. Check distribution rights and sign only with authorized publisher credentials. |
 
 Run Blood checks, both engine test suites and the offscreen GUI before publishing changes to the protocol. Preserve the 0.3 wire framing. For changes to the client, verify interoperability with an earlier checkout using temporary loopback nodes.
+
+## Remote phone · 2026-12-28 · base f6d37d9
+
+1. Keep the existing QR, Blood lifecycle and manual approval. In web_guest.py and guest_dialog.py add an optional public IPv4 candidate using the selected STUN operator on the actual UDP socket, only with a configured trusted HTTPS origin and fresh consent. Verify source, transaction, address filtering, timeout, cancellation and unchanged LAN behavior offline.
+2. Test in isolation before any field test. A mapped address only works with permissive NAT filtering. Full ICE requires authenticated two-way signaling. Do not equate this experiment with unattended access. No public deployment or default service.
+3. For repeat access, establish a stable trusted origin and authenticated rendezvous, then design revocable device credentials and replay protection. Block automatic approval until reviewed.
+4. Check the existing transfer controls, add missing cancellation, folder sending and opt-in startup independently. Test refusal, cleanup and restart. Keep signing and external review open.
+
+First increment: added optional STUN, HTTPS-only manual invitation entry and explicit desktop copy. The single-use code contains a complete invitation, not a server lookup PIN. Local checks passed: 32 unittest cases (test_web_guest, test_web_build, test_repository), 19 Node tests, gui_test.py and Blood check/test (36 cached with LLVM on PATH). The UDP translation fixture uses loopback only. Local Chromium was missing and Playwright download returned 403. Check browser CI including the mocked HTTPS origin before field trials. Next: use a verified dedicated origin and test a fresh invitation on cellular with the desktop attended. Do not record codes.

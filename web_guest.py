@@ -10,6 +10,7 @@ import collections
 import contextlib
 import ctypes as C
 import hmac
+import ipaddress
 import os
 import queue
 import secrets
@@ -51,7 +52,7 @@ def text_id(n):
 class Listener:
     """Answer the connectivity checks of one phone. Never send a check.
 
-    Nothing leaves this computer for an address that has not proved the QR code.
+    Only an explicitly selected STUN operator may receive a binding request.
     Invalid packets get no reply. aiortc's DTLS transport uses this object in
     place of a complete ICE transport.
     """
@@ -66,6 +67,36 @@ class Listener:
         self.inbox = asyncio.Queue(1024)
         self.seen = time.monotonic()
         self.closed = False
+        self.binding = None
+
+    def send_stun(self, request, address):
+        if not self.closed and self.binding and self.binding[3]():
+            self.transports[0].sendto(bytes(request), address)
+
+    async def mapped(self, operator, active):
+        """One short, opt-in lookup on the socket the browser will reach."""
+        from aioice import stun
+
+        async with asyncio.timeout(5):
+            answers = await asyncio.get_running_loop().getaddrinfo(
+                *operator, family=socket.AF_INET, type=socket.SOCK_DGRAM)
+            address = answers[0][4]
+            if not active() or self.closed:
+                raise OSError("Stopped")
+            request = stun.Message(stun.Method.BINDING, stun.Class.REQUEST)
+            transaction = stun.Transaction(request, address, self, retransmissions=2)
+            self.binding = address, request.transaction_id, transaction, active
+            try:
+                reply, _ = await transaction.run()
+            except stun.TransactionError as exc:
+                raise OSError("STUN failed") from exc
+            finally:
+                self.binding = None
+            host, port = reply.attributes.get("XOR-MAPPED-ADDRESS", ("", 0))
+            ip = ipaddress.IPv4Address(host)
+            if not ip.is_global or ip.is_multicast or ip.is_reserved or not 1024 <= port <= 65535:
+                raise ValueError("No usable public mapping")
+            return host, port
 
     async def open(self, hosts):
         """Use one port on every address, so that the QR code stays small."""
@@ -88,6 +119,18 @@ class Listener:
 
     def received(self, transport, data, address):
         if self.closed or not 0 < len(data) <= 2048:
+            return
+        if self.binding and transport is self.transports[0] and address == self.binding[0]:
+            from aioice import stun
+
+            try:
+                reply = stun.parse_message(data)
+            except (ValueError, KeyError, UnicodeError, IndexError, TypeError):
+                return
+            if (reply.message_method == stun.Method.BINDING
+                    and reply.message_class == stun.Class.RESPONSE
+                    and reply.transaction_id == self.binding[1]):
+                self.binding[2].response_received(reply, address)
             return
         path = transport, address
         if data[0] < 4:
@@ -181,7 +224,8 @@ class GuestLink:
     Reports: code, compare, connected, quiet, chat, and those from guest_files.
     """
 
-    def __init__(self, engine, emit, active, store, hosts):
+    def __init__(self, engine, emit, active, store, hosts, operator=None):
+        self.operator = operator
         self.engine, self.emit, self.active = engine, emit, active
         self.store, self.hosts = store, hosts[:3]
         self.record = C.create_string_buffer(18)
@@ -249,10 +293,20 @@ class GuestLink:
         work, quiet = None, False
         try:
             port = await listener.open(self.hosts)
+            advertised = self.hosts
+            if self.operator:
+                try:
+                    host, port = await listener.mapped(self.operator, self.active)
+                except (OSError, ValueError):
+                    self.failure = "mapping"
+                    return
+                advertised = [host]
+            if not self.active():
+                return
             digest, = [f.value for f in certificate.getFingerprints() if f.algorithm == "sha-256"]
             self.step(READY, self.ticket)
             self.emit("code", ".".join((
-                "2", "".join(socket.inet_aton(ip).hex() for ip in self.hosts), str(port),
+                "2", "".join(socket.inet_aton(ip).hex() for ip in advertised), str(port),
                 listener.user, listener.password,
                 base64.urlsafe_b64encode(bytes.fromhex(digest.replace(":", ""))).rstrip(b"=").decode(),
                 self.secret)))

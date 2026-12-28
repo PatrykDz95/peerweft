@@ -235,6 +235,31 @@ async def other_computer(page, computer):
     await page.get_by_text("Zeskanuj nowy kod").wait_for(timeout=5000)
 
 
+async def manual_code(browser, computer):
+    # Intercept the test origin locally. No public page or real DNS traffic.
+    page = await browser.new_page()
+    async def assets(route):
+        name = route.request.url.split("/")[-1] or "index.html"
+        assert name in ("app.js", "engine.js", "guest.js", "files.js", "style.css",
+                        "peerweft.wasm", "index.html")
+        await route.fulfill(path=(ROOT if name.endswith(".wasm") else ROOT / "web") / name)
+
+    await page.route("https://phone.invalid/**", assets)
+    await page.goto("https://phone.invalid/")
+    await page.fill("#invite", "123456")
+    await page.click("#use")
+    await page.get_by_text("Nieprawidłowy kod.", exact=False).wait_for(timeout=5000)
+    await page.fill("#invite", computer.url.split("#")[1])
+    await page.click("#use")
+    await page.click("#connect", timeout=5000)
+    assert await page.input_value("#invite") == "" and page.url == "https://phone.invalid/"
+    assert await computer.event("compare") == await page.text_content("#code")
+    computer.tell("approve", True)
+    await computer.event("connected")
+    await page.wait_for_selector("#live", timeout=5000)
+    await page.close()
+
+
 async def main():
     host = os.getenv("PW_HOST") or next(iter(local_addresses()), "127.0.0.1")
     os.environ["PW_LOOP"] = "1"
@@ -266,6 +291,8 @@ async def main():
                             await refusals(browser, computer)
                         async with computer:
                             await other_computer(page, computer)
+                        async with computer:
+                            await manual_code(browser, computer)
                         assert not errors, errors
                         print(name, browser.version, "OK", flush=True)
                 finally:

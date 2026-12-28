@@ -152,3 +152,16 @@ The key does not change, so this does not heal a stolen key. Use a new profile t
 ## Private Windows trial
 
 The trial uses a clean managed Windows runtime, locked wheels, an explicit source list and a restricted Python module search path. Reject links, profile files and modified application sources before packaging and verify the extracted copy. A marker selects a separate default Qt profile. An explicit PEERWEFT_HOME still overrides it for disposable tests. This is not a security boundary against a local user who can replace binaries. The archive is unsigned. No upload step or public release is authorized. Verify the SHA-256 from the private delivery before opening. Never bypass Windows warnings.
+
+## Optional remote guest experiment
+
+A configured HTTPS origin is fully trusted with a single-use invitation. The
+desktop contacts the displayed STUN operator only after per-attempt opt-in.
+The lookup discloses a public address and port. Its unauthenticated result
+is routing information only. Match endpoint and transaction, reject special
+addresses and low ports. A malicious operator could still redirect checks to
+a public address or deny service. It cannot grant file access. Require the
+same DTLS fingerprint, invitation secret, comparison and approval as LAN.
+There is no automatic fallback, saved guest or public deployment. Copying is
+explicit and exposes the invitation to clipboard history and the private
+channel used to forward it. The comparison must use an authenticated channel.

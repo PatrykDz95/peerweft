@@ -224,6 +224,17 @@ def guest_trial(w, folder):
         raise AssertionError("Unexpected web origin")
     hosted = GuestDialog(w, "https://web.example.org/")
     assert hosted.consent.isHidden() and hosted.start_button.isEnabled()
+    old = w.n.direct.stun
+    w.n.direct.stun = ("stun.example.org", 3478)
+    hosted.offer()
+    assert hosted.remote.isEnabled() and not hosted.remote.isChecked()
+    hosted.remote.click()
+    w.n.direct.stun = None
+    hosted.begin()
+    assert not hosted.link and not hosted.start_button.isEnabled()
+    hosted.offer()
+    assert not hosted.remote.isChecked() and not hosted.remote.isEnabled()
+    w.n.direct.stun = old
     hosted.deleteLater()
     codes, draw = [], guest_dialog.qr
 

@@ -114,3 +114,19 @@ Physical phones have not been tested yet. Follow the phone section of
 [TRIAL.md](../TRIAL.md) and record only device class, browser version, build and result.
 No TURN, external STUN, accounts, background transfer or persistent trust.
 This experiment does not authorize public hosting or claim an audited protocol.
+
+### Optional HTTPS experiment · 2026-12-28
+
+The default above remains LAN only. With a trusted dedicated HTTPS origin and
+a chosen STUN server, check the Internet option on the computer for one
+attempt. A bounded Binding transaction on the guest UDP port replaces the
+local candidates with one public IPv4 mapping. The desktop still uses ICE-lite.
+Restrictive filtering, short mapping lifetimes and blocked UDP can prevent
+connection. There is no relay, background registration or automatic retry.
+
+Instead of scanning, open the exact trusted HTTPS root and paste the full
+one-use code copied from the desktop via a private channel. Never paste the
+code into an unfamiliar page. The code is the same fragment as in the QR,
+not a short lookup PIN. The page clears the input, validates it with Blood
+and waits for an explicit connection click. Compare all four groups before
+approval. Neither party can connect unattended. No origin is deployed here.

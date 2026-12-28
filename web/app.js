@@ -47,7 +47,7 @@ function end(reason) {
   // Received files stay available. Everything else goes away.
   const saved = el("files").querySelector("a[href]");
   phase = "ended";
-  fragment = "";
+  fragment = el("invite").value = "";
   syncScreen();
   clearTimeout(timer);
   code = null;
@@ -193,7 +193,9 @@ function receive({ data }) {
     end("Nieprawidłowe dane. Sesja zamknięta.");
   }
 }
-const nowhere = "Nie znaleziono komputera. Połącz oba urządzenia z tą samą siecią Wi-Fi " +
+const nowhere = location.protocol === "https:"
+  ? "Brak połączenia. Sieć może blokować ruch UDP. Spróbuj w tej samej sieci Wi-Fi z nowym kodem."
+  : "Nie znaleziono komputera. Połącz oba urządzenia z tą samą siecią Wi-Fi " +
   "(nie z siecią dla gości) i pokaż nowy kod.";
 el("connect").onclick = async () => {
   if (phase !== "ready") return;
@@ -233,17 +235,38 @@ el("connect").onclick = async () => {
 };
 
 async function start() {
-  if (!fragment) return show("Potrzebny kod QR z komputera");
+  if (!fragment) {
+    if (location.protocol !== "https:" || window.self !== window.top)
+      return show("Potrzebny kod QR z komputera");
+    el("intro").textContent = "Na komputerze wybierz „Kopiuj kod zamiast QR”. Nie udostępniaj go innym.";
+    el("manual").hidden = false;
+    el("use").onclick = () => {
+      if (phase !== "start") return;
+      fragment = el("invite").value.trim();
+      el("invite").value = "";
+      if (!fragment) return;
+      el("manual").hidden = true;
+      start();
+    };
+    return show("Połącz kodem");
+  }
   try {
     if (window.self !== window.top) throw Error("Untrusted page");
     if (!window.RTCPeerConnection) throw Error("No WebRTC");
     engine = await createEngine(await (await fetch("./peerweft.wasm")).arrayBuffer());
     if (phase !== "start") return;
-    code = invitation(fragment, engine);
+    try {
+      code = invitation(fragment, engine);
+    } catch (error) {
+      if (location.protocol !== "https:") throw error;
+      fragment = "";
+      await start();
+      return show("Nieprawidłowy kod. Wklej całe zaproszenie.");
+    }
     fragment = "";
     if (!trusted(code, location)) throw Error("Untrusted page");
     phase = "ready";
-    el("intro").textContent = "Połącz się tylko z komputerem, którego kod właśnie zeskanowano.";
+    el("intro").textContent = "Połącz się tylko z komputerem, z którego pochodzi kod.";
     el("connect").hidden = el("stop").hidden = false;
     show("Kod jednorazowy");
   } catch {
