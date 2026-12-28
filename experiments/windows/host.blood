@@ -75,7 +75,7 @@ fn window(smoke:bool,port:u16,scenario:u8) -> u8 needs { std.sys.Env, std.sys.Fs
         while Win.peek(mut msg,0,0,0,1)!=0 {
             if port!=0 && msg[0]==win && (msg[1]&0xffffffff)==0x233 {
                 let path=dropped_path(msg[2])
-                let name=std.path.file_name(path) ?? ""
+                let name=base_name(path)
                 // The text on the screen belongs to an open question first.
                 if token=="" && check_name(name)!=0 {
                     std.sys.Fs.write_atomic("source",std.bytes.of_str(path))?

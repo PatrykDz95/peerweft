@@ -14,3 +14,7 @@ fn publish(part:str,target:str) -> bool needs { MoveFile, std.mem.Arena } {
     // AT_FDCWD
     from.len()>0 && to.len()>0 && MoveFile.rename(-100,from,-100,to,1)==0
 }
+
+fn base_name(path:str) -> str {
+    std.path.file_name(path) ?? ""
+}

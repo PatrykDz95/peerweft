@@ -6,7 +6,7 @@ namespace peerweft
 fn source_offer(fd:std.os.Fd,path:str) -> Offer needs { std.sys.Fs } fails { std.sys.IoError } {
     let refused=Offer {op:"",name:"",size:0,hash:""}
     let before=std.sys.Fs.stat_fd(fd)?
-    let name=std.path.file_name(path) ?? ""
+    let name=base_name(path)
     if before.kind!=std.sys.FileKind.File || check_name(name)==0 || before.len>1099511627776 {return refused}
     let digest=[0u8;104]
     if hash_step(mut digest,0,b"")!=1 {return refused}

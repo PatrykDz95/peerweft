@@ -44,3 +44,16 @@ test "text for Windows is UTF-16" {
     assert narrow([97u16,55357])=="" && narrow([56395u16])=="" && narrow([55357u16,97])==""
     assert text[0]==261 && text[1]==322 && text[2]==55357 && text[3]==56395 && text[4]==0
 }
+
+// The compiled default knows only "/" on Windows as well.
+fn base_name(path:str) -> str {
+    std.path.file_name_in(std.path.PathFlavor.Windows,path) ?? ""
+}
+
+test "names from Windows paths" {
+    assert base_name("C:\\Moje pliki\\zdjęcie & plan.jpg")=="zdjęcie & plan.jpg"
+    assert base_name("\\\\serwer\\dane\\a.bin")=="a.bin" && base_name("C:/x/b.bin")=="b.bin"
+    // A stream of a file is not a file. The name check refuses the colon.
+    assert check_name(base_name("C:\\x\\a.bin:ukryty"))==0
+    assert check_name(base_name("C:\\"))==0 && check_name(base_name("C:\\x\\.."))==0
+}
