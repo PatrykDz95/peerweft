@@ -1281,7 +1281,8 @@ def locked_out(root, reason):
 
 def main():
     app = QApplication(sys.argv)
-    app.setApplicationName("Peerweft")
+    trial = Path(__file__).with_name("WINDOWS_TRIAL").is_file()
+    app.setApplicationName("Peerweft Trial" if trial else "Peerweft")
     app.setStyleSheet(STYLE)
     path = Path(
         os.environ.get(

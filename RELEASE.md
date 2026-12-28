@@ -39,3 +39,13 @@ The default preview installs `requirements-ice-small.txt` with `--no-deps` into 
 - Local network access supports discovery and direct file transfers. Check manual IPv4 pairing when multicast is unavailable.
 - Bluetooth access should be requested only after choosing the battery feature. Verify the app remains usable when access is denied.
 - Keep the GTK experiment and its libraries out of the Qt package. Check that the installer neither enables a system service nor changes router settings.
+
+## Windows x64 phone trial · 2026-12-28
+
+Base 9ba9956. Keep the Qt desktop, Blood WASM and local HTTP consent flow. No public release or CI artifact upload.
+
+1. Assemble a private ZIP with a separate preview profile, the pinned runtime and the hashed direct dependencies. Reuse stage_desktop.py's file list, launcher and smoke test. Never copy an existing profile or local Python installation.
+2. Reject unexpected files in the application payload, links, private state and missing Windows or phone components. Verify extracted contents against a manifest. Run the packaged window and phone tests on Windows.
+3. Record checks and limitations. Next run the phone section of TRIAL.md on real Windows and iOS before addressing transfer cancellation and folders.
+
+Use Python 3.12, uv from requirements-ci.txt, Git for Windows and LLVM on PATH. Run `python windows_trial.py`. The output is `build/Peerweft-0.4-Windows-x64.zip` and a checksum file. Windows also launches an extracted test copy and runs the GUI suite. Linux can cross-assemble with clang and lld-link but cannot run the EXE. The private Windows workflow builds independently and does not upload the archive. Use the same source revision when comparing results. Default profile is Peerweft Trial. Unset PEERWEFT_HOME before manual testing.
