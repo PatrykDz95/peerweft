@@ -1,5 +1,7 @@
 # Native desktop migration
 
+**Parked on 2026-12-28.** The owner keeps the Python and Qt desktop as the product, because Blood is still too young. This branch, `parked/blood-app`, keeps the last working state. Nothing here is merged further.
+
 Baseline [91b9211](https://github.com/PatrykDz95/peerweft/commit/91b9211). Keep the existing desktop and phone path available until interoperability and upgrade tests pass. Aim for Blood application code with OS and library bindings. Build scripts are tooling. Do not publish unsigned builds or open a public service.
 
 1. Windows x64. Build an isolated executable from Blood 0.0.23 using experiments/windows and a pinned toolchain in CI. Check the exit status and enforce a timeout.

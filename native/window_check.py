@@ -198,6 +198,21 @@ def main(binary):
                 window.click(number)
                 job["thread"].join(20)
                 assert (answer in str(job["error"])) if answer else "error" not in job, job
+            # The next question may arrive before the window sees the last one end.
+            decision, question = window.home / "decision-file", window.home / "question-file"
+            for _ in range(15):
+                # Accepting the second one keeps the limit for refusals away.
+                for name, button in (("pierwszy.txt", NO), ("drugi.txt", YES)):
+                    temp = window.home / "next"
+                    temp.write_text(json.dumps(dict(device="Biurko", name=name, size=1, id="1")))
+                    temp.replace(question)
+                    until(lambda: name in window.read(ASK))
+                    window.click(button)
+                    until(decision.exists)
+                    decision.unlink()
+                question.unlink()
+                until(lambda: not window.read(ASK))
+            ok("Questions in quick succession")
             got = window.home / "Odebrane" / path.name
             assert got.read_bytes() == path.read_bytes()
             assert "ZoneId=3" in Path(f"{got}:Zone.Identifier").read_text()
