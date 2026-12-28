@@ -8,8 +8,8 @@
 
 ### Mobile redesign
 
-**Handoff for Claude · 2026-12-28 · base 545ef7e.** Planned, no UI changes yet.
-Start with M1 locally. Hosting is not required for design work. Read
+**Handoff for Claude · 2026-12-28 · base 545ef7e.** Original plan. See the M1–M4 results below.
+Resume at M5 on hardware. Hosting is not required for design work. Read
 [guest security](WEB_SECURITY.md) and [the protocol](web/PROTOCOL.md) first.
 Use Polish UI and English documentation. Keep the existing dark navy and mint
 identity. Use AirDrop for device selection cues, Tailscale for connection
@@ -108,7 +108,7 @@ Order of work, each with tests before the next step:
 - [ ] **W3 · First phone test.** Add a responsive HTTPS page and a Qt dialog. Start with manual offer and answer exchange through a trusted channel. The first QR can open the web client. A short link alone cannot return an answer. Show waiting, verified, failed and cancelled states. Prove a verified ping and a short message in both directions. Test a real iPhone on Wi-Fi before promising mobile support. The one-scan guest replaced the manual exchange. Only the physical test is open.
 - [ ] **W4 · Photos and files.** Use explicit picker and download actions, recipient approval, bounded chunks, backpressure, progress and cancellation. Reuse Blood transfer rules where compatible. Compare digests for empty, small and 10 MiB files both ways. Test rejection, duplicate names, tab suspension and interrupted transfers. Never finalize a partial file. This is the first usable release candidate. Automated checks are complete, tab suspension on a real phone is open.
 - [ ] **W5 · Single-scan pairing.** In one network the one-scan guest needs no signaling. For separate networks evaluate optional short-lived signaling on a managed service without a dedicated VPS. Document operator visibility, retention, cost and abuse limits before deployment. Keep secrets out of server logs and query strings. The service must not carry file contents. Test expiry, replay and unavailable signaling. Retain manual exchange. Try separate networks with explicitly chosen STUN and report failures without silent relay fallback.
-- [ ] **W6 · Trusted Device and PWA.** Add installable UI and opt-in persistent browser identity with revocation on desktop. Clear trust when storage is lost. Test private browsing, removal, fresh pairing, offline shell and upgrade. Cache only static assets. Keep Quick Connect ephemeral.
+- [ ] **W6 · Trusted Device and PWA.** Opt-in identity and desktop revocation implemented for HTTPS. Check browser installation and verify that lost storage prevents restricted entry. Test private browsing, removal, fresh pairing, offline shell and upgrade. Cache only static assets. Keep Quick Connect ephemeral.
 - [ ] **W7 · Polish and compatibility.** Add the connection map, drag and drop, photo previews, local transfer history and themes. Record actual browser, OS, build, route and pass/fail for Windows, iOS, Android, macOS and Linux. Separate automated browser engines from real-device evidence. Prioritize iPhone plus Windows, then Android. Treat folder selection and background operation as capabilities to measure.
 
 ### Engineering handoff
@@ -309,3 +309,26 @@ Live checks implemented. blood check, blood test --engine vm (36) and
 python -m unittest test_web_guest (35) passed. The first run exposed
 a test sharing a deleted pin between scenarios. Restored the fixture
 before the second scenario. Next build and verify both trial ZIPs.
+
+## Trial refresh · source 68f133b
+
+Update RELEASE.md with verified checksums, add a physical remembered-phone
+matrix to TRIAL.md and reconcile the W6 status. Keep W3/W4/M5 open.
+
+Completed the matched private trial and field checklist. Checks on the
+68f133b source tree with PW_LOOP=1, PW_WASM=1 and offscreen Qt:
+
+- python -m unittest: 278 run, 2 skipped, no failures.
+- python gui_test.py: GUI OK. node --test web/*.test.mjs: 22 passed.
+- blood check and blood test --engine vm: 36 passed.
+- python web/loopback.py chromium: Chromium 158 passed including both
+  transfer directions on local ICE. The HTTPS origin was intercepted.
+- See RELEASE.md for cross-build checks. No workflow runs returned for
+  the source SHA. No public STUN, deployment, actual Windows execution,
+  iOS, Android or live carrier tests. Signing and external review open.
+
+Next: on a clean Windows x64 test profile run the 68f133b trial with an
+iPhone on the same trusted Wi-Fi following TRIAL.md (First scan, Decline,
+Photos). Record sanitized results here. For W6 first obtain a dedicated
+owner-controlled HTTPS origin and verify headers and assets. Keep
+unattended approval disabled. N7 and network switching remain open.

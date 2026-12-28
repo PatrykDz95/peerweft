@@ -52,3 +52,30 @@ This is steps W3 and W4 of [ROADMAP.md](ROADMAP.md). Start with an iPhone and a 
 ## Result template
 
 Record only OS versions, Peerweft commit, test names, pass/fail/skipped, and a short description of the first unexpected result. Omit IP addresses, device names, pairing codes, keys, profiles, chat logs and screenshots of personal files. Leave hardware results unchecked until actually observed.
+
+### Remembered browser · W6
+
+Use the matched [trial builds](RELEASE.md#remembered-browser-trial)
+and a reviewed dedicated HTTPS origin. Start on Wi-Fi. Use disposable
+data and a test profile. Keep codes, screenshots of invitations, addresses,
+aliases and certificate fingerprints out of the report.
+
+1. With the local HTTP page verify that remembering is unavailable.
+   On HTTPS select “Zapamiętany telefon” and “Zapamiętaj tę przeglądarkę”.
+   Compare both screens, assign a name and allow only chat. Test both
+   directions of chat and confirm that file sharing is unavailable.
+2. End the session. Restart both apps. On the PC select “Tylko: …”.
+   Use a fresh code on the same browser. Expect another comparison and
+   approval. Test each file direction separately with a small text file.
+3. With fresh restricted codes try a different browser and a private tab.
+   Neither should connect as the saved browser. After clearing browser
+   storage, repeat. A guest invitation is a separate manual decision.
+4. Enroll again with a fresh alias. Click “Zapomnij telefon i rozłącz”
+   during a transfer. Verify disconnection, no incomplete final file and
+   no matching PC entry. Delete the browser certificate separately.
+5. Check “Historia połączeń”, clear it, reopen and restart. Check that
+   private data is absent. Record only OS, browser version, selected mode,
+   result and whether the OS asked for local network access.
+
+Repeat with cellular data only after reviewing the HTTPS and STUN gates.
+Use a fresh invitation for each attempt. Record failed direct paths too.

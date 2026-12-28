@@ -60,7 +60,7 @@ Use Python 3.12, uv from requirements-ci.txt, Git for Windows and LLVM on PATH. 
 
 ## Remote trial handoff · 2026-12-28
 
-Use desktop a891387 and the matching static web assets (unchanged since
+Archived trial using desktop a891387 and the matching static web assets (unchanged since
 3ded6cb). Discard the earlier desktop preview at 3ded6cb, whose Windows
 shortcut removal test failed. The trial profile is shared by trial builds.
 Keep an existing profile override unset. No public page has been provisioned.
@@ -80,7 +80,7 @@ demonstrates reachability over a real mobile network.
 ### Next steps
 
 1. Confirm a dedicated, owner-controlled HTTPS origin and review the gates
-   in WEB_SECURITY.md. Verify the seven assets and all response headers with
+   in WEB_SECURITY.md. Verify the staged assets and all response headers with
    web/verify.py. Never deploy a shared project path or expose the desktop
    HTTP server. No STUN provider is selected by default.
 2. On trusted Windows and iOS hardware run TRIAL.md on LAN first. Then switch
@@ -131,3 +131,19 @@ Next action: review the hosting gates in WEB_SECURITY.md and verify an
 authorized dedicated origin. Run web/PROTOCOL.md v3 with Windows and iOS
 on different networks. Test short interruptions separately from IP changes.
 The latter may require a new invitation. No relay or persistent guest access.
+
+## Remembered browser trial
+
+Use this matched pair from [68f133b](https://github.com/PatrykDz95/peerweft/commit/68f133b06366fb8630366f7c660c374d1206e175).
+Private test artifacts only. No signing, Windows execution or deployment.
+The Windows ZIP includes the local page. The separate web ZIP is for a
+dedicated HTTPS host after review. See [field checks](TRIAL.md#remembered-browser--w6).
+
+| Archive | SHA-256 |
+| --- | --- |
+| Peerweft-0.4-Windows-x64-68f133b.zip | `0087b497432d993034c50965a28536117b5aae8f260295fb26805aa766b6eb05` |
+| Peerweft-Web-68f133b.zip | `3364d912f018b80fa312ac1102a0d517cc859f19d8c042e590987240a78ab251` |
+
+windows_trial.py cross-build passed with 6849 files. Checked ZIP CRC, BUILD_ID,
+all staged desktop sources, web.build.verify and byte equality of the web
+assets including WASM across the two packages.
