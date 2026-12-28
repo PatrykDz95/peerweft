@@ -5,6 +5,7 @@ attack must fail while the paired device keeps working.
 """
 
 import contextlib
+import datetime as dt
 import hashlib
 import json
 import os
@@ -19,6 +20,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import keystore
 import node
 import pairing
 import wire
@@ -421,6 +423,52 @@ def wrong_server(app, desk, folder):
     ok("False server")
 
 
+def both_native(a, b, folder):
+    """Two native applications without the desktop."""
+    worker, port = a.invite()
+    (b.path / "address").write_text(f"127.0.0.1:{port}")
+    caller = b.start("--pair")
+    questions = [app.answer("pair", True) for app in (a, b)]
+    assert questions[0]["code"] == questions[1]["code"]
+    assert worker.wait(10) == caller.wait(10) == 0
+    assert a.uid in [d["uid"] for d in b.devices()] and b.uid in [d["uid"] for d in a.devices()]
+    path = folder / "miedzy natywnymi.bin"
+    path.write_bytes(os.urandom(3 << 20))
+    (b.path / "source").write_text(str(path), encoding="utf-8")
+    (b.path / "target").write_text(a.uid)
+    sender = b.start("--send")
+    a.answer("file", True)
+    assert sender.wait(20) == 0
+    assert (a.path / "Odebrane" / path.name).read_bytes() == path.read_bytes()
+    ok("Two native applications")
+
+
+def renewed_desk(app, folder):
+    """A desktop with a renewed certificate keeps its first ID."""
+    path = folder / "odnowione"
+    path.mkdir()
+    wire.identity(path)
+    now = dt.datetime.now(dt.timezone.utc)
+    old = wire.certify(keystore.load(path), now - dt.timedelta(days=355), now + dt.timedelta(days=10))
+    (path / keystore.CERTIFICATE).write_text(old)
+    interval, node.RENEWAL = node.RENEWAL, .1
+    desk = None
+    try:
+        desk = Desk(path, "Odnowione")
+        until(lambda: len(desk.node.renewal.all) == 2)
+        code, job, _ = pair_from_desk(app, desk)
+        assert code == 0, job
+        device = next(d for d in app.devices() if d["uid"] == desk.node.uid)
+        assert device["certificate"] == desk.node.renewal.active().id
+        assert device["certificate"] != device["uid"], "Not renewed"
+        assert desk.node.ping(app.uid)
+    finally:
+        node.RENEWAL = interval
+        if desk:
+            desk.node.close()
+    ok("Desktop with a renewed certificate")
+
+
 def main(binary):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -453,6 +501,8 @@ def main(binary):
                 pair_from_app(second, desk)
                 assert desk.node.ping(second.uid) and len(second.devices()) == 1
                 ok("Pairing started on the native side")
+                both_native(app, second, root)
+                renewed_desk(second, root)
             finally:
                 second.close()
         finally:
