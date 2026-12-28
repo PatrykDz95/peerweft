@@ -77,11 +77,11 @@ fn open_listener(saved:str) -> (u64,u16) needs { Tls, Pki, std.sys.Fs, std.mem.A
         let address=std.ffi.CStr.from_str("0.0.0.0:${port}") ?? c""
         let listener=Tls.listener(address)
         if listener==0 {continue}
+        // BIO_C_SET_BIND_MODE replaces all flags, so it comes first.
+        Tls.accept(listener,131,std.ffi.CLong.from_i64(REUSE),0)
         // Neither the listener nor its clients block, see client.blood.
         Tls.accept(listener,118,std.ffi.CLong.from_i64(2),1)
         Tls.accept(listener,102,std.ffi.CLong.from_i64(1),0)
-        // BIO_C_SET_BIND_MODE
-        Tls.accept(listener,131,std.ffi.CLong.from_i64(REUSE),0)
         if Tls.accept(listener,101,std.ffi.CLong.from_i64(0),0).to_i64()==1 {
             let bound=std.num.parse_u16(accept_text(listener,1)) ?? 0
             if bound!=0 {return (listener,bound)}

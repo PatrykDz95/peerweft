@@ -439,8 +439,10 @@ def main(binary):
             wrong_server(app, desk, root)
             attacks_on_service(app, desk, root)
             port = app.port
-            app.close()
-            (app.path / "cancel").unlink()
+            # The idle receiver ends by itself, nobody has to stop the process.
+            (app.path / "quit").touch()
+            until(lambda: all(w.poll() is not None for w in app.workers), 3)
+            assert not App.open(port)
             app.serve()
             assert app.port == port and desk.node.ping(app.uid)
             ok("Restart keeps the port and the pairing")
