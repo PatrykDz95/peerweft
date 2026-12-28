@@ -14,34 +14,24 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.Malformed
     }
     if args.len()==0 || args.len()>2 {return 9}
     let port=std.num.parse_u16(args[0]) ?? 0
+    let verb=if args.len()==2 {args[1]} else {""}
     if port==0 {return 9}
-    // The deadline is short, because a test waits for it to pass.
-    let question_ms=if args.len()==2 && args[1]=="--receive-ask" {2500u64} else {0}
-    let receive=question_ms!=0 || args.len()==2 && args[1]=="--receive-test"
-    if args.len()==2 && args[1].starts_with("--ask-") {
-        let scenario=match args[1] {
-            "--ask-window" => 0u8,
-            "--ask-yes" => 1,
-            "--ask-no" => 2,
-            "--ask-close" => 3,
-            _ => 255
+    if verb=="" || verb=="--receive-ask" || verb=="--receive-test" || verb=="--fixture" || verb=="--send" {
+        provide { Tls, std.mem.Arena, MoveFile, std.sys.SystemFs, std.sys.Clock.Live } {
+            return run_probe(port,verb)
         }
-        if scenario==255 {return 9}
-        provide { Win, Worker, Wide, std.sys.SystemFs } {return approval_window(port,scenario)?}
     }
-    let upload=args.len()==2 && args[1]=="--fixture"
-    if args.len()==2 && !upload && !receive {
-        let scenario=match args[1] {
-            "--window" => 0u8,
-            "--ui-send" => 1,
-            "--ui-pause" => 2,
-            "--ui-close" => 3,
-            _ => 255
-        }
-        if scenario==255 {return 9}
-        provide { Win, Worker } {return window(false,port,scenario)}
+    let scenario=match verb {
+        "--window" => 0u8,
+        "--ui-send" => 1,
+        "--ui-pause" => 2,
+        "--ui-close" => 3,
+        "--ask-yes" => 4,
+        "--ask-no" => 5,
+        "--ask-close" => 6,
+        "--ask-pause" => 7,
+        _ => 255
     }
-    provide { Tls, std.mem.Arena, std.sys.SystemFs, std.sys.Clock.Live } {
-        run_probe(port,upload,receive,question_ms)
-    }
+    if scenario==255 {return 9}
+    provide { Win, Wide, Worker, std.sys.SystemFs } { window(false,port,scenario)? }
 }

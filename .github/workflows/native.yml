@@ -33,4 +33,41 @@ jobs:
           $env:PATH = "$bin;$env:ProgramFiles\LLVM\bin;$env:PATH"
           blood --version
           ./experiments/windows/build.ps1
+          # FAT32 has no hard links and no alternate streams.
+          $disk = "$env:RUNNER_TEMP\fat.vhd"
+          "create vdisk file=$disk maximum=300 type=expandable","select vdisk file=$disk","attach vdisk","create partition primary","format fs=fat32 quick","assign letter=V" |
+            Set-Content "$env:RUNNER_TEMP/fat.txt" -Encoding ascii
+          diskpart /s "$env:RUNNER_TEMP\fat.txt"
+          if ($LASTEXITCODE) { throw 'Cannot create the FAT32 volume' }
+          New-Item -ItemType Directory V:\work | Out-Null
+          $env:PW_NO_LINKS = 'V:\work'
           ./experiments/tls/check.ps1
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.12"
+      - name: Install reference peer dependencies
+        run: 'python -m pip install --only-binary=:all: -r requirements.txt'
+      - name: Install Blood 0.0.23
+        run: |
+          mkdir -p "$RUNNER_TEMP/blood"
+          cd "$RUNNER_TEMP/blood"
+          curl -fsSL --retry 3 -o blood.tgz https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz
+          echo '22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a  blood.tgz' | sha256sum -c -
+          tar xzf blood.tgz
+          echo "$PWD" >> "$GITHUB_PATH"
+      - name: Exercise the native peer, also on a volume without hard links
+        run: |
+          command -v clang || sudo apt-get install -y --no-install-recommends clang lld
+          truncate -s 300M "$RUNNER_TEMP/fat.img"
+          mkfs.vfat -F 32 "$RUNNER_TEMP/fat.img"
+          sudo mkdir /mnt/fat
+          sudo mount -o "loop,uid=$(id -u),gid=$(id -g),umask=077" "$RUNNER_TEMP/fat.img" /mnt/fat
+          mkdir /mnt/fat/work
+          PW_NO_LINKS=/mnt/fat/work sh experiments/tls/check.sh

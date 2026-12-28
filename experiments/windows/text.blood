@@ -1,0 +1,39 @@
+namespace peerweft
+
+// Unicode text for controls. Names come from other devices, so they are only
+// ever set as text, never as a format, a command or an address.
+extern service Wide {
+    fn create(ex:u32,@ptr cls:[u16],@ptr title:[u16],style:u32,x:i32,y:i32,w:i32,h:i32,parent:u64,menu:u64,instance:u64,data:u64) -> u64 = "CreateWindowExW"
+    fn title(hwnd:u64,@ptr text:[u16]) -> i32 = "SetWindowTextW"
+    fn read(hwnd:u64,@ptr mut text:[u16],cap:i32) -> i32 = "GetWindowTextW"
+}
+
+fn wide(text:str) -> Vec<u16> {
+    let out=Vec.new<u16>()
+    for c in text.chars() {
+        if c<65536 {out.push(c.to_u16())}
+        else {
+            let rest=c-65536
+            out.push((55296+(rest>>10)).to_u16())
+            out.push((56320+(rest&1023)).to_u16())
+        }
+    }
+    out.push(0u16)
+    out
+}
+
+fn shows(hwnd:u64,text:[u16]) -> bool needs { Wide } {
+    let seen=Vec.filled<u16>(2048,0)
+    let n=Wide.read(hwnd,mut seen,2048)
+    if n<=0 || n.to_u64()+1!=text.len() {return false}
+    for i in 0..n.to_u64() {
+        if seen[i]!=text[i] {return false}
+    }
+    true
+}
+
+test "text for Windows is UTF-16" {
+    let text=wide("ął👋")
+    assert text.len()==5
+    assert text[0]==261 && text[1]==322 && text[2]==55357 && text[3]==56395 && text[4]==0
+}

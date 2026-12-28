@@ -1,0 +1,19 @@
+namespace peerweft
+
+// Without MOVEFILE_REPLACE_EXISTING an existing file makes the move fail.
+extern service MoveFile {
+    fn rename(@ptr from:[u16],@ptr to:[u16],flags:u32) -> i32 = "MoveFileExW"
+}
+
+// Zone 3 is the internet zone. FAT cannot store it, the file still arrives.
+fn mark_origin(part:str) needs { std.sys.Fs } {
+    let line="[ZoneTransfer]\r\nZoneId=3\r\n"
+    let text=Vec.new<u8>()
+    for i in 0..line.len() {text.push(line.byte(i))}
+    std.sys.Fs.write("${part}:Zone.Identifier",text) ?? ()
+}
+
+fn publish(part:str,target:str) -> bool needs { MoveFile, std.mem.Arena } {
+    // MOVEFILE_WRITE_THROUGH
+    MoveFile.rename(wide(part),wide(target),8)!=0
+}
