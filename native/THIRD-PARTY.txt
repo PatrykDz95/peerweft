@@ -1,4 +1,0 @@
-libssl-3.dll and libcrypto-3.dll are OpenSSL 3, Apache License 2.0,
-https://www.openssl.org/source/license.html, as shipped with CPython 3.12.
-vcruntime140.dll is the Microsoft Visual C++ runtime, as shipped with CPython.
-PeerweftBlood.exe contains the runtime of the Blood programming language.
