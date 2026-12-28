@@ -49,3 +49,11 @@ Base 9ba9956. Keep the Qt desktop, Blood WASM and local HTTP consent flow. No pu
 3. Record checks and limitations. Next run the phone section of TRIAL.md on real Windows and iOS before addressing transfer cancellation and folders.
 
 Use Python 3.12, uv from requirements-ci.txt, Git for Windows and LLVM on PATH. Run `python windows_trial.py`. The output is `build/Peerweft-0.4-Windows-x64.zip` and a checksum file. Windows also launches an extracted test copy and runs the GUI suite. Linux can cross-assemble with clang and lld-link but cannot run the EXE. The private Windows workflow builds independently and does not upload the archive. Use the same source revision when comparing results. Default profile is Peerweft Trial. Unset PEERWEFT_HOME before manual testing.
+
+### Handoff for faa74bc44a2cf124dbb1b9d03ea8fc0c870c867f
+
+- Linux cross-build with `python windows_trial.py --revision faa74bc44a2cf124dbb1b9d03ea8fc0c870c867f` passed inventory, extraction and ZIP CRC checks. Private ZIP SHA-256 `bc56f61890f7d7d877ed563daa350218da1a7077e0046fe21676eb158140aac5`. This exact archive has not run on Windows.
+- [Windows CI](https://github.com/PatrykDz95/peerweft/actions/runs/52297484378) independently built the same source, passed packaging tests, launched the extracted copy and reported GUI OK. Its ZIP has a different digest. No public binary uploaded.
+- Linux with PW_WASM=1 and PW_LOOP=1 passed `python -m unittest` (251 run, one skipped) and `python gui_test.py`. Blood 0.0.23 passed `blood check` and `blood test` (36/36).
+- Next action: verify the private digest on Windows x64, extract to a fresh folder and run the first scan and decline cases in [TRIAL.md](TRIAL.md#phone-browser) with an iPhone on a trusted LAN. Check the original profile remains unchanged. Record OS versions, prompt behavior and pass/fail without codes or personal data. Stop on mismatched groups or platform protection warnings.
+- Pending physical checks: finish both transfer directions, then test two desktops. Follow with active transfer cancellation (clean partial files and preserve queue), folder transfers, opt-in startup and simpler settings. Keep phone trust ephemeral pending authenticated HTTPS and a revocation design. Signing, license review and independent security review remain release gates. PR #13 is separate from this trial.
