@@ -244,6 +244,8 @@ fn window(home:str) -> u8 needs { Desk, Job, Wide, Drop, Worker, Platform, std.s
     // The question on the screen, its slot and the digest that the answer needs.
     let slot=""
     let token=""
+    // A click meant for something else must not answer a new question.
+    let ready=0u64
     let refusals=0u64
     let quiet=0u64
     let shown=Vec.new<str>()
@@ -382,6 +384,7 @@ fn window(home:str) -> u8 needs { Desk, Job, Wide, Drop, Worker, Platform, std.s
                 if shows(ask,wide(text)) && (big=="" || shows(code,wide(big))) {
                     slot=name.clone()
                     token=digest.clone()
+                    ready=now+800
                     clicked(yes)
                     clicked(no)
                     Desk.flash(win,1)
@@ -390,6 +393,10 @@ fn window(home:str) -> u8 needs { Desk, Job, Wide, Drop, Worker, Platform, std.s
         } else if missing("question-${slot}")? {
             // The other side has left or the time is over.
             slot=""
+        } else if token!="" && now<ready {
+            if paused {ready=0}
+            clicked(yes)
+            clicked(no)
         } else if token!="" {
             // "No" wins if both are pressed.
             let refused=clicked(no) || paused
@@ -401,7 +408,7 @@ fn window(home:str) -> u8 needs { Desk, Job, Wide, Drop, Worker, Platform, std.s
                 if refusals>=3 {quiet=now+60000}
             }
         }
-        let open=slot!="" && token!=""
+        let open=slot!="" && token!="" && now>=ready
         Desk.enable(yes,if open {1} else {0})
         Desk.enable(no,if open {1} else {0})
         if slot=="" {

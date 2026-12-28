@@ -120,7 +120,7 @@ It listens on all IPv4 addresses, unlike everything before it. Windows asks abou
 
 The tests found and fixed three faults before anyone used the program: OpenSSL read a buffer that Blood had already freed, a caller that left could end the receiver on Linux, and an idle listener ignored pause and closing.
 
-Everything ran on one computer with test profiles. Nobody has used the window by hand, and no file has crossed a real network. Missing compared with the desktop: chat, clipboard, channels, phone, discovery, resuming, renewal, history and parallel connections.
+A file of 2 GiB passed in both directions on Linux. Everything ran on one computer with test profiles. Nobody has used the window by hand, and no file has crossed a real network. Missing compared with the desktop: chat, clipboard, channels, phone, discovery, resuming, renewal, history and parallel connections.
 
 `native/build.ps1` builds and tests it. CI publishes no build. A manual run of [native.yml](.github/workflows/native.yml) with a certificate encrypts the unsigned test build for the holder of its key.
 

@@ -115,7 +115,10 @@ fn ping_peer(ssl:u64) -> bool needs { Tls, std.sys.Fs, std.sys.Clock } {
 fn send_source(ssl:u64,path:str) -> bool needs { Tls, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let fd=std.sys.Fs.open(path,std.sys.OpenHow.ReadNonBlockNoFollow)?
     defer {std.sys.Fs.close(move fd) ?? ()}
-    let offer=source_offer(fd,path)?
+    send_offered(ssl,fd,source_offer(fd,path)?)?
+}
+
+fn send_offered(ssl:u64,fd:std.os.Fd,offer:Offer) -> bool needs { Tls, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     if offer.op!="file" || !send_packet(ssl,3,std.json.encode(offer)) {return false}
     let normalized=[0u8;65536]
     let used=reply(ssl,"file",mut normalized)

@@ -263,10 +263,15 @@ fn call_device(own:Identity) -> u8 needs { Tls, Pki, std.mem.Arena, std.sys.Fs, 
     if ok {0} else if stopped() {22} else {8}
 }
 
-fn send_file(own:Identity) -> u8 needs { Tls, Pki, std.mem.Arena, std.sys.Fs, std.sys.Clock } {
+fn send_file(own:Identity) -> u8 needs { Tls, Pki, std.mem.Arena, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let source=chosen_source() ?? ""
     let device=match device_by(0,read_text("target",64)) {.Some(d) => d, .None => return 9}
     if source=="" {return 9}
+    // Hash first. The other side waits only a few seconds for the offer.
+    let fd=std.sys.Fs.open(source,std.sys.OpenHow.ReadNonBlockNoFollow)?
+    defer {std.sys.Fs.close(move fd) ?? ()}
+    let offer=source_offer(fd,source)?
+    if offer.op!="file" {return if stopped() {22} else {9}}
     let ctx=new_context(false,own)
     if ctx==0 {return 6}
     defer Tls.release(ctx)
@@ -279,7 +284,7 @@ fn send_file(own:Identity) -> u8 needs { Tls, Pki, std.mem.Arena, std.sys.Fs, st
     defer bye(ssl)
     if Tls.result(ssl).to_i64()!=0 {return 6}
     if cert_id(Tls.peer(ssl))!=device.certificate {return 7}
-    let ok=send_source(ssl,source) ?? false
+    let ok=send_offered(ssl,fd,offer) ?? false
     std.sys.Fs.remove("progress-send") ?? ()
     if ok {0} else if stopped() {22} else {8}
 }
@@ -294,7 +299,7 @@ fn run_worker(verb:str) -> u8 needs { Tls, Pki, Platform, MoveFile, std.mem.Aren
         "--serve" => serve(own),
         "--invite" => wait_for_device(own),
         "--pair" => call_device(own),
-        "--send" => send_file(own),
+        "--send" => send_file(own) ?? 9,
         _ => 9
     }
 }
