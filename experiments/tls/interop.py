@@ -271,7 +271,11 @@ def native_consent(binary, mode, window=None):
                     for pos in range(0, len(data), 262144):
                         if mode == "revoke" and pos + 262144 >= len(data):
                             (local / "pin").write_bytes(bytes(32))
-                        wire.send(conn, 4, data[pos:pos + 262144])
+                        try:
+                            wire.send(conn, 4, data[pos:pos + 262144])
+                        except OSError:
+                            # It may notice the change and hang up before the last piece.
+                            assert mode == "revoke", mode
                 if mode == "accept":
                     assert wire.recv(conn, 4, "receipt") == {"ok": True}
                 else:
