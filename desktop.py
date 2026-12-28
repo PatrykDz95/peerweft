@@ -89,6 +89,10 @@ QLabel#name{font-weight:600}
 QProgressBar{border:0;border-radius:3px;background:#283142}
 QProgressBar::chunk{border-radius:3px;background:#82ebce}
 QScrollArea{border:0}
+QScrollBar:vertical{width:10px;margin:2px;background:transparent}
+QScrollBar::handle:vertical{min-height:28px;border-radius:3px;background:#3a475c}
+QScrollBar::handle:vertical:hover{background:#63768d}
+QScrollBar::add-line,QScrollBar::sub-line,QScrollBar::add-page,QScrollBar::sub-page{height:0;background:transparent}
 QMenu::item{padding:10px}
 QMenu::item:selected{background:#25413f}
 """
