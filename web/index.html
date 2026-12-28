@@ -27,6 +27,16 @@
 <label>Kod jednorazowy<input id="invite" type="text" maxlength="170" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Wklej kod z komputera"></label>
 <button id="use" type="button">Sprawdź kod</button>
 </div>
+<details id="identity" hidden>
+<summary>Zapamiętany telefon</summary>
+<label>Tryb połączenia<select id="mode" autocomplete="off">
+<option value="">Jednorazowy gość</option>
+<option value=".new">Zapamiętaj tę przeglądarkę</option>
+<option value=".pin" hidden>Użyj zapisanego certyfikatu</option>
+</select></label>
+<p>Jeden komputer na tej stronie, maks. 30 dni. Nadal potrzebujesz nowego kodu i zgody. Używaj tylko na własnym telefonie.</p>
+<button id="forget" class="quiet">Usuń certyfikat z przeglądarki</button>
+</details>
 <button id="connect" hidden>Połącz z komputerem</button>
 </div>
 <div id="reply" hidden>
@@ -42,6 +52,7 @@
 <p>Jeśli komputer pokazuje te same cztery grupy, zatwierdź połączenie na komputerze. Jeśli kod jest inny, zakończ sesję.</p>
 </div>
 <div id="live" hidden>
+<p id="savedPin" hidden role="status"></p>
 <label id="choose" class="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6m-6 6 6-6 6 6"/></svg>Wyślij zdjęcia i pliki<input id="pick" type="file" multiple></label>
 <ul id="files"></ul>
 <details id="chat"><summary>Wiadomości<span id="unread" hidden></span></summary>

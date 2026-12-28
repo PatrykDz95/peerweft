@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import queue
 import re
+import sqlite3
 import threading
 import time
 
@@ -28,7 +29,7 @@ from PySide6.QtWidgets import (
 from direct import library
 from guest_files import Store
 from guest_page import Page
-from web_guest import GuestLink, local_addresses
+from web_guest import Phones, GuestLink, local_addresses
 from wire import core
 
 LOCAL = (
@@ -44,6 +45,8 @@ SCANNING = (
 )
 COMPARE = "Czy telefon pokazuje te same cztery grupy? Jeśli nie, ktoś inny użył kodu."
 FAILURES = {
+    "pin": "Zaproszenie i certyfikat nie pasują. Sprawdź wybrany telefon oraz tryb połączenia.",
+    "save": "Nie zapisano telefonu. Sprawdź nazwę i miejsce na liście (maks. 16).",
     "response": "Odpowiedź nie pasuje do tego kodu. Utwórz nowy kod.",
     "ice": "Nie udało się połączyć bezpośrednio. Sprawdź dostęp UDP lub użyj wspólnego Wi-Fi.",
     "identity": "Nie potwierdzono tożsamości telefonu. Sesja zamknięta.",
@@ -120,6 +123,10 @@ class GuestDialog(QDialog):
         super().__init__(window)
         self.url = hosted(url)
         self.node = window.n
+        try:
+            self.phones = Phones(self.node, self.url) if self.url else None
+        except sqlite3.Error as exc:
+            raise ValueError("Nie można otworzyć listy telefonów.") from exc
         self.turn, self.link, self.page = 0, None, None
         self.generation, self.live = 0, False
         self.setWindowTitle("Połącz telefon")
@@ -139,6 +146,13 @@ class GuestDialog(QDialog):
         intro = self.section()
         self.intro = text(HOSTED.format(url) if url else LOCAL)
         intro.addWidget(self.intro)
+        self.allowed = QComboBox()
+        self.allowed.setAccessibleName("Kto może użyć zaproszenia")
+        self.allowed.setVisible(bool(self.phones))
+        self.remove_pin = button("Zapomnij", self.forget_phone)
+        self.remove_pin.setVisible(bool(self.phones))
+        self.allowed.currentIndexChanged.connect(lambda i: self.remove_pin.setEnabled(i > 0))
+        self.line(intro, self.allowed, self.remove_pin)
         self.address = QComboBox()
         self.address_note = text("Wybierz adres w sieci, w której jest telefon.")
         intro.addWidget(self.address_note)
@@ -191,6 +205,13 @@ class GuestDialog(QDialog):
         self.code.setStyleSheet("font:700 27px 'Consolas','Menlo','DejaVu Sans Mono';color:#70e1c4;padding:22px")
         check.addWidget(self.code)
         check.addWidget(text(COMPARE))
+        self.alias = QLineEdit()
+        self.alias.setMaxLength(32)
+        self.alias.setPlaceholderText("Nazwa telefonu na tym komputerze")
+        self.enrollment = text("Telefon prosi o zapamiętanie na maks. 30 dni. "
+                               "Zatwierdzenie zapisze certyfikat. Kolejne sesje nadal wymagają zgody.")
+        check.addWidget(self.enrollment)
+        check.addWidget(self.alias)
         check.addStretch()
         self.match = button("Kody są zgodne", lambda: self.approve(True), True)
         self.differ = button("Kody są różne", lambda: self.approve(False))
@@ -225,6 +246,9 @@ class GuestDialog(QDialog):
         self.interrupt = button("Przerwij pliki", lambda: self.tell("stop"))
         self.line(talk, self.file, self.interrupt, button("Odebrane ↗", self.folder))
         self.again = button("Nowy kod", self.offer)
+        self.revoke = button("Zapomnij telefon i rozłącz", self.revoke_live)
+        self.revoke.hide()
+        talk.addWidget(self.revoke)
         self.leave = button("Zakończ sesję", self.close)
         self.line(talk, self.again, self.leave)
 
@@ -249,10 +273,47 @@ class GuestDialog(QDialog):
             layout.addWidget(w)
         parent.addLayout(layout)
 
+    def forget_phone(self):
+        pin = self.allowed.currentData()
+        if self.phones and pin and not self.link:
+            try:
+                self.phones.forget(pin)
+            except sqlite3.Error:
+                self.status.setText("Nie udało się usunąć wpisu.")
+                return
+            self.offer()
+            self.status.setText("Usunięto wpis. Tryb gościa nadal wymaga nowego zaproszenia.")
+
+    def revoke_live(self):
+        if self.phones and self.live and self.link and self.link.phone_pin:
+            pin = self.link.phone_pin
+            self.stop()
+            try:
+                self.phones.forget(pin)
+            except sqlite3.Error:
+                self.offer()
+                self.status.setText("Rozłączono, ale nie udało się usunąć wpisu.")
+                return
+            self.offer()
+            self.status.setText("Rozłączono i usunięto wpis telefonu.")
+
     def offer(self):
         """The first page. Nothing listens yet."""
         self.stop()
         self.transcript.clear()
+        self.alias.clear()
+        self.revoke.hide()
+        self.allowed.clear()
+        self.allowed.addItem("Gość lub nowy telefon")
+        if self.phones:
+            try:
+                for pin, alias in self.phones.entries():
+                    self.allowed.addItem("Tylko: " + alias, pin)
+            except sqlite3.Error:
+                self.status.setText("Nie można odczytać listy telefonów.")
+                self.start_button.setEnabled(False)
+                self.pages.setCurrentIndex(0)
+                return
         self.address.clear()
         self.address.addItems(local_addresses())
         self.operator = self.node.direct.stun if self.url else None
@@ -305,7 +366,8 @@ class GuestDialog(QDialog):
         link = GuestLink(
             core, lambda kind, value: self.post(turn, kind, value),
             lambda: active.is_set() and self.node.active(self.generation), Store(self.node), hosts,
-            operator=operator, full=bool(operator and self.full.isChecked()))
+            operator=operator, full=bool(operator and self.full.isChecked()),
+            phones=self.phones, expected_pin=self.allowed.currentData())
         self.link, self.running = link, active
         self.address_used = self.page.url if self.page else self.url
         self.status.setText("Przygotowuję kod…")
@@ -386,6 +448,11 @@ class GuestDialog(QDialog):
         return False
 
     def approve(self, answer):
+        if answer and self.link and self.link.phone_pin and not self.link.expected_pin:
+            answer = self.alias.text().strip()
+            if not re.fullmatch(r"[\w .-]{1,32}", answer):
+                self.status.setText("Nadaj nazwę. Użyj liter, cyfr, spacji lub znaków . - _")
+                return
         self.match.setEnabled(False)
         self.differ.setEnabled(False)
         self.tell("approve", answer)
@@ -448,6 +515,8 @@ class GuestDialog(QDialog):
         if turn != self.turn or not self.link:
             return
         if kind == "code":
+            if self.link.expected_pin:
+                value = "p." + value
             self.deadline = self.link.deadline
             self.reply.setVisible(self.link.full)
             self.apply.setVisible(self.link.full)
@@ -468,13 +537,18 @@ class GuestDialog(QDialog):
             self.image.clear()
             self.invitation = ""
             self.close_page()
+            enrolling = bool(self.link.phone_pin and not self.link.expected_pin)
+            self.alias.setVisible(enrolling)
+            self.enrollment.setVisible(enrolling)
             self.code.setText(value)
             self.match.setEnabled(True)
             self.differ.setEnabled(True)
             self.pages.setCurrentIndex(2)
-            self.status.setText("Porównaj kod z telefonem")
+            self.status.setText(("Rozpoznano: " + self.allowed.currentText().removeprefix("Tylko: ") + " · "
+                                 if self.link.expected_pin else "") + "Porównaj kod z telefonem")
             self.activateWindow()
         elif kind == "connected":
+            self.revoke.setVisible(bool(self.link.phone_pin))
             self.live = True
             self.controls(True)
             self.pages.setCurrentIndex(3)

@@ -1,6 +1,6 @@
 import { meter, transfers, PART } from "./files.js";
 import { createEngine } from "./engine.js";
-import { LABEL, answer, comparison, invitation, trusted, phoneAnswer } from "./guest.js";
+import { LABEL, answer, comparison, invitation, trusted, phoneAnswer, phoneIdentity } from "./guest.js";
 
 const el = id => document.getElementById(id);
 const show = text => { el("status").textContent = text; };
@@ -11,7 +11,37 @@ const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { fatal: t
 let fragment = location.hash.slice(1);
 history.replaceState(null, "", location.pathname);
 let code, engine, pc, channel, files, timer, ticker;
-let phase = "start";
+let phase = "start", mode = "", identity = null;
+const canRemember = location.protocol === "https:" && window.self === window.top &&
+  typeof window.RTCPeerConnection?.generateCertificate === "function" && "indexedDB" in window;
+el("identity").hidden = !canRemember;
+el("mode").value = "";
+el("forget").onclick = async () => {
+  if (!canRemember || !["start", "ready"].includes(phase) ||
+      !confirm("Usunąć certyfikat? Usuń również wpis na komputerze.")) return;
+  try {
+    await phoneIdentity("delete");
+    el("mode").value = "";
+    show("Usunięto certyfikat z tej przeglądarki.");
+  } catch {
+    show("Nie udało się usunąć certyfikatu.");
+  }
+};
+
+async function prepareIdentity() {
+  if (!canRemember) throw Error("Ta przeglądarka nie obsługuje zapamiętywania.");
+  const old = await phoneIdentity("read");
+  if (mode === ".pin") {
+    if (!old || !(old.expires > Date.now())) throw Error("Brak ważnego certyfikatu. Sparuj telefon ponownie.");
+    return old;
+  }
+  if (old) throw Error("Najpierw usuń poprzedni certyfikat w ustawieniach telefonu na tej stronie.");
+  const cert = await RTCPeerConnection.generateCertificate({
+    name: "ECDSA", namedCurve: "P-256", expires: 30 * 86400 * 1000
+  });
+  if (!(cert.expires > Date.now())) throw Error("Nie można utworzyć certyfikatu.");
+  return structuredClone(cert);
+}
 
 // A hidden tab may lose its lock. A request can also finish after Stop.
 let wake = null, requesting = false;
@@ -57,7 +87,7 @@ function end(reason) {
   clearInterval(ticker);
   link("ended");
   el("quality").hidden = true;
-  code = null;
+  code = identity = null;
   files?.close();
   channel?.close();
   pc?.close();
@@ -259,6 +289,16 @@ function receive({ data }) {
     if (text !== "ready") throw Error("Unexpected reply");
     clearTimeout(timer);
     phase = "live";
+    if (mode === ".new") {
+      const note = el("savedPin");
+      note.hidden = false;
+      note.textContent = "Zapisuję certyfikat…";
+      phoneIdentity("add", identity).then(() => {
+        note.textContent = "Zapamiętano tę przeglądarkę. Następnym razem wybierz zapisany certyfikat.";
+      }, () => {
+        note.textContent = "Nie zapisano certyfikatu. Usuń wpis na komputerze i sparuj ponownie.";
+      });
+    }
     files = transfers(engine, data => send(4, data), update);
     screen("live");
     connected();
@@ -287,19 +327,35 @@ el("copyResponse").onclick = async () => {
 el("connect").onclick = async () => {
   if (phase !== "ready") return;
   phase = "connecting";
+  mode = code.restricted ? ".pin" : canRemember && el("mode").value === ".new" ? ".new" : "";
+  el("identity").hidden = true;
   el("connect").hidden = true;
   link("connecting");
   show("Łączenie…");
   timer = setTimeout(() => end(nowhere), 20000);
   try {
-    pc = new RTCPeerConnection({ iceServers: code.stun ? [{ urls: "stun:" + code.stun }] : [] });
+    if (mode) {
+      try {
+        const cert = await prepareIdentity();
+        if (phase !== "connecting") return;
+        identity = cert;
+      } catch (error) {
+        if (phase !== "connecting") return;
+        clearTimeout(timer);
+        phase = "ready";
+        link("idle");
+        el("identity").hidden = el("connect").hidden = false;
+        return show(error.name === "Error" ? error.message : "Przeglądarka nie może zapisać certyfikatu. Wybierz inny tryb.");
+      }
+    }
+    pc = new RTCPeerConnection({ ...(identity ? { certificates: [identity] } : {}), iceServers: code.stun ? [{ urls: "stun:" + code.stun }] : [] });
     channel = pc.createDataChannel(LABEL);
     channel.binaryType = "arraybuffer";
     channel.onmessage = receive;
     channel.onclose = () => end("Połączenie zakończone.");
     channel.onopen = () => {
       if (phase !== "connecting") return;
-      send(3, encoder.encode(code.secret));
+      send(3, encoder.encode(code.secret + mode));
       clearTimeout(timer);
       timer = setTimeout(() => end("Komputer nie zatwierdził połączenia."), 40000);
       link("verifying");
@@ -378,7 +434,9 @@ async function start() {
     engine = await createEngine(await (await fetch("./peerweft.wasm")).arrayBuffer());
     if (phase !== "start") return;
     try {
-      code = invitation(fragment, engine);
+      const restricted = fragment.startsWith("p.");
+      code = invitation(restricted ? fragment.slice(2) : fragment, engine);
+      code.restricted = restricted;
     } catch (error) {
       if (location.protocol !== "https:") throw error;
       fragment = "";
@@ -386,13 +444,21 @@ async function start() {
       return show("Nieprawidłowy kod. Wklej całe zaproszenie.");
     }
     fragment = "";
-    if ((code.stun && location.protocol !== "https:") || !trusted(code, location)) throw Error("Untrusted page");
+    if (((code.stun || code.restricted) && location.protocol !== "https:") || !trusted(code, location)) throw Error("Untrusted page");
     phase = "ready";
     el("intro").textContent = "Połącz się tylko z komputerem, z którego pochodzi kod.";
     if (code.stun) {
       el("intro").textContent = "Po wybraniu połączenia serwer STUN " + code.stun +
         " pozna Twój adres IP. Kontynuuj tylko, jeśli ufasz temu serwerowi i komputerowi.";
       el("connect").textContent = "Zgadzam się i łączę";
+    }
+    if (code.restricted) {
+      if (!canRemember) return end("To zaproszenie wymaga przeglądarki z zapisanym certyfikatem.");
+      el("mode").querySelector('[value=".pin"]').hidden = false;
+      el("mode").value = ".pin";
+      el("mode").disabled = true;
+      el("identity").open = true;
+      el("intro").textContent += " To zaproszenie wymaga użycia zapisanego certyfikatu telefonu.";
     }
     el("connect").hidden = el("stop").hidden = false;
     show("Kod jednorazowy");

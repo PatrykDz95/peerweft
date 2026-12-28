@@ -226,3 +226,12 @@ depends on possession of the full browser certificate and fresh session
 credentials. A hostile origin or compromised browser profile could use the
 certificate. Keep an independent comparison and explicit approval. Removing
 a pin does not block a person who receives a new unrestricted guest invite.
+
+Remembered mode is optional and available only for a dedicated HTTPS page.
+The browser persists its native RTCCertificate after successful enrollment.
+The code never exports a private key or saves invitations. Origin operators
+and other scripts on that origin could use the certificate. Avoid shared
+devices. Clear the browser certificate and remove the desktop entry after
+loss. Active removal in the dialog also ends that session. Desktop enrollment
+and the browser write are separate transactions. A failed write can leave
+an unusable pin and never implicitly switches a restricted invite to guest.

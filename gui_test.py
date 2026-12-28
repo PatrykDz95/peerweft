@@ -341,6 +341,14 @@ def guest_trial(w, folder):
     hosted.offer()
     assert not hosted.remote.isChecked() and not hosted.remote.isEnabled()
     w.n.direct.stun = old
+    assert hosted.allowed.count() == 1 and not hosted.remove_pin.isEnabled()
+    hosted.phones.remember("A" * 64, "Test phone")
+    hosted.offer()
+    assert hosted.allowed.count() == 2 and hosted.allowed.currentData() is None
+    hosted.allowed.setCurrentIndex(1)
+    assert hosted.allowed.currentData() == "A" * 64
+    hosted.remove_pin.click()
+    assert hosted.allowed.count() == 1 and not hosted.phones.entries()
     hosted.deleteLater()
     codes, draw = [], guest_dialog.qr
 

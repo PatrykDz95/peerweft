@@ -97,3 +97,7 @@ form button{flex:0 1 auto;width:auto;margin:0}
 #hint{margin:16px 0 0;font-size:.85rem}
 [hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){[data-state=connecting] .wire{animation:none}}
+#identity{margin:12px 0;color:var(--soft)}
+#identity select{display:block;width:100%;min-height:48px;margin-top:8px;padding:8px;border:1px solid var(--edge);border-radius:12px;background:var(--card);color:var(--ink);font:inherit}
+#identity p,#savedPin{font-size:.9rem;overflow-wrap:anywhere}
+#savedPin{color:var(--mint)}

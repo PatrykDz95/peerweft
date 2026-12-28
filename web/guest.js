@@ -82,3 +82,28 @@ export async function phoneAnswer(sdp, secret) {
   const tag = await crypto.subtle.sign("HMAC", key, encoder.encode(body));
   return body + "." + hex(new Uint8Array(tag));
 }
+
+// No invitation, address or message is written to this database.
+// The browser serializes its own RTCCertificate through structured clone.
+export async function phoneIdentity(action, certificate) {
+  if (location.protocol !== "https:" || self !== top ||
+      !["read", "add", "delete"].includes(action)) throw Error("Unavailable");
+  const db = await new Promise((resolve, reject) => {
+    const req = indexedDB.open("peerweft-phone", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("identity");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = req.onblocked = () => reject(Error("Storage unavailable"));
+  });
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction("identity", action === "read" ? "readonly" : "readwrite");
+      const store = tx.objectStore("identity");
+      const req = action === "read" ? store.get("local") :
+        action === "delete" ? store.delete("local") : store.add(certificate, "local");
+      tx.oncomplete = () => resolve(req.result);
+      tx.onerror = tx.onabort = () => reject(Error("Storage failure"));
+    });
+  } finally {
+    db.close();
+  }
+}

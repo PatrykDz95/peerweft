@@ -271,3 +271,9 @@ Pin store and admission checks implemented in web_guest.py. Four targeted
 registry and WebRTC tests passed including rejection of another certificate,
 wrong mode and removal. Blood check and all 36 VM tests passed. No UI enables
 pins yet. Next implement attended enrollment and browser-side deletion.
+
+Completed the opt-in UI on top of f8e8f2f. The local headless Chromium test
+in web/loopback.py enrolled a certificate, reloaded, returned on a new real
+WebRTC connection and deleted the browser record. 48 focused Python tests,
+22 Node tests, the Qt GUI and 36 Blood VM tests passed. No iOS test or
+external deployment. Next exercise permissions and fail-closed revocation.

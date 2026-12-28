@@ -204,6 +204,40 @@ class OneScan(unittest.IsolatedAsyncioTestCase):
             await self.ended("pin")
             self.assertTrue(self.events.empty())
 
+    async def test_enroll_return_and_revoke_while_deciding(self):
+        store = web_guest.Phones(self.node, "https://phone.example/")
+        self.link.phones = store
+        phone = self.phone()
+        certs = phone.pc._RTCPeerConnection__certificates
+        await phone.connect(first=(phone.code.secret + ".new").encode())
+        await self.event("compare")
+        self.assertFalse(store.entries())
+        self.link.outbox.put(("approve", "My phone"))
+        await self.event("connected")
+        self.assertEqual(await phone.text(), "ready")
+        pin = phone.own.replace(":", "")
+        self.assertEqual(store.entries(), [(pin, "My phone")])
+        await phone.close()
+        await self.ended()
+        for revoke in (False, True):
+            await self.again()
+            self.link.phones, self.link.expected_pin = store, pin
+            returning = self.phone()
+            returning.pc._RTCPeerConnection__certificates = certs
+            await returning.connect(first=(returning.code.secret + ".pin").encode())
+            self.assertEqual(await self.event("compare"), comparison(phone.own))
+            if revoke:
+                store.forget(pin)
+            self.link.outbox.put(("approve", True))
+            if revoke:
+                await self.ended("pin")
+                self.assertTrue(self.events.empty())
+            else:
+                await self.event("connected")
+                self.assertEqual(await returning.text(), "ready")
+                await returning.close()
+                await self.ended()
+
     async def test_declined(self):
         phone = self.phone()
         await phone.connect()

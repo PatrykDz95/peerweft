@@ -605,6 +605,17 @@ class GuestLink:
                     self.failure = "pin"
                     self.cancel()
                 elif self.step(CONFIRMED, self.ticket):
+                    if self.phone_pin and not self.expected_pin:
+                        if not isinstance(value, str) or not self.active():
+                            self.failure = "save"
+                            self.cancel()
+                            return
+                        try:
+                            self.phones.remember(self.phone_pin, value)
+                        except (sqlite3.Error, ValueError):
+                            self.failure = "save"
+                            self.cancel()
+                            return
                     self.say("ready")
                     self.emit("connected", "")
                 return

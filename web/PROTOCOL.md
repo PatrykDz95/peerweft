@@ -167,3 +167,22 @@ new invitation. The recovery button goes to that root when no downloads
 remain. A home screen shortcut also opens the root without an invitation.
 An IP change may need new candidates. This build cannot exchange them in
 the background.
+
+## Optional remembered browser
+
+Ordinary guests still send the original one-time secret. On a dedicated
+HTTPS page only, enrollment creates a fresh browser-managed RTCCertificate
+and sends the secret with a .new suffix inside DTLS. The owner compares
+codes, enters a local alias and explicitly approves. Only after ready does
+the page add the certificate to IndexedDB. A failed save needs a fresh
+enrollment and removal of the stale desktop record. One certificate per
+browser origin, up to 16 pins per desktop profile. No automatic replacement.
+
+For a return visit select the alias on the computer before generating a
+new invitation. A p. prefix requests reuse and the phone sends the secret
+with a .pin suffix. The prefix is a UI hint. The desktop independently
+checks the requested mode and pins the complete DTLS digest before
+comparison and again before approval. Neither mode grants unattended
+access. Both v2 and v3 still need fresh signaling. The certificate is
+linkable to anyone it is presented to. Use only your own trusted origin,
+device and computer. Never forward a restricted code to another person.

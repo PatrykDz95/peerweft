@@ -19,7 +19,7 @@ from guest_files import Store
 from guest_page import Page
 from node import Node
 from wasmcore import Portable
-from web_guest import GuestLink, local_addresses, phone_answer
+from web_guest import GuestLink, Phones, local_addresses, phone_answer
 
 LARGE = 40 * 1024 * 1024
 
@@ -276,15 +276,60 @@ async def other_computer(page, computer):
     await page.get_by_text("Zeskanuj nowy kod").wait_for(timeout=5000)
 
 
+async def assets(route):
+    name = route.request.url.split("/")[-1] or "index.html"
+    assert name in ("app.js", "engine.js", "guest.js", "files.js", "style.css",
+                    "peerweft.wasm", "index.html", "peerweft.svg", "peerweft.webmanifest")
+    await route.fulfill(path=(ROOT if name.endswith(".wasm") else ROOT / "web") / name)
+
+
+async def remembered_phone(browser, computer):
+    """Reuse the actual browser certificate across two separate connections."""
+    page = await browser.new_page()
+    await page.route("https://phone.invalid/**", assets)
+    store = Phones(computer.node, "https://phone.invalid/")
+    pin = None
+    for enroll in (True, False):
+        async with computer:
+            computer.link.phones = store
+            computer.link.expected_pin = pin
+            await page.goto("https://phone.invalid/")
+            invite = computer.url.split("#")[1]
+            await page.fill("#invite", invite if enroll else "p." + invite)
+            await page.click("#use")
+            await page.wait_for_selector("#connect", timeout=5000)
+            if enroll:
+                await page.click("#identity summary")
+                await page.select_option("#mode", ".new")
+            else:
+                assert await page.input_value("#mode") == ".pin"
+            await page.click("#connect")
+            assert await computer.event("compare") == await page.text_content("#code")
+            if enroll:
+                assert not store.entries()
+                computer.tell("approve", "Test phone")
+            else:
+                assert computer.link.phone_pin == pin
+                computer.tell("approve", True)
+            await computer.event("connected")
+            await page.wait_for_selector("#live", timeout=5000)
+            if enroll:
+                await page.get_by_text("Zapamiętano tę przeglądarkę.", exact=False).wait_for(timeout=5000)
+                pin = store.entries()[0][0]
+            await page.click("#stop")
+    await page.goto("https://phone.invalid/")
+    await page.click("#identity summary")
+    page.once("dialog", lambda dialog: asyncio.create_task(dialog.accept()))
+    await page.click("#forget")
+    await page.get_by_text("Usunięto certyfikat", exact=False).wait_for(timeout=5000)
+    assert await page.evaluate("async () => !(await (await import('./guest.js')).phoneIdentity('read'))")
+    store.forget(pin)
+    await page.close()
+
+
 async def manual_code(browser, computer):
     # Intercept the test origin locally. No public page or real DNS traffic.
     page = await browser.new_page()
-    async def assets(route):
-        name = route.request.url.split("/")[-1] or "index.html"
-        assert name in ("app.js", "engine.js", "guest.js", "files.js", "style.css",
-                        "peerweft.wasm", "index.html", "peerweft.svg", "peerweft.webmanifest")
-        await route.fulfill(path=(ROOT if name.endswith(".wasm") else ROOT / "web") / name)
-
     await page.route("https://phone.invalid/**", assets)
     # No external STUN. Only the browser API for this one page is substituted.
     # Exercise Web Crypto and the production parser across language boundaries.
@@ -380,6 +425,8 @@ async def main():
                             await other_computer(page, computer)
                         async with computer:
                             await manual_code(browser, computer)
+                        if name == "chromium":
+                            await remembered_phone(browser, computer)
                         assert not errors, errors
                         print(name, browser.version, "OK", flush=True)
                 finally:
