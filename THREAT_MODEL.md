@@ -184,3 +184,19 @@ The optional Windows shortcut starts only the packaged launcher after consent.
 No service, elevation or background installation. Keep the unpacked application
 in a directory writable only by its owner. Disable startup before moving it.
 The optional web origin entered in the UI lasts for this application run only.
+
+## Two-way phone ICE
+
+A v3 invitation grants the holder the ability to submit one authenticated
+candidate. The desktop user must explicitly paste and submit it. Validate a
+bounded ASCII response, session HMAC, strict field grammar, one global IPv4
+address and a non-privileged UDP port before passing any remote candidate to
+aiortc. Do not parse remote SDP. Drop early and different-source checks. The
+source filter uses the pinned aioice adapter and requires a regression test
+on dependency upgrades. DTLS verifies the returned fingerprint. Comparison
+and approval still apply. The tag proves possession, not device identity.
+An invitation holder can nominate a different public destination. Only share
+with trusted people. The STUN operator can observe interface mappings and
+misdirect checks. Both devices must opt in. Clipboard history may retain
+both codes. Browser gathering and desktop ICE consent freshness are managed
+by their respective WebRTC libraries. There is no background retry.

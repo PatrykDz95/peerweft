@@ -19,7 +19,7 @@ from guest_files import Store
 from guest_page import Page
 from node import Node
 from wasmcore import Portable
-from web_guest import GuestLink, local_addresses
+from web_guest import GuestLink, local_addresses, phone_answer
 
 LARGE = 40 * 1024 * 1024
 
@@ -244,6 +244,46 @@ async def manual_code(browser, computer):
                         "peerweft.wasm", "index.html")
         await route.fulfill(path=(ROOT if name.endswith(".wasm") else ROOT / "web") / name)
 
+    await page.route("https://phone.invalid/**", assets)
+    # No external STUN. Only the browser API for this one page is substituted.
+    # Exercise Web Crypto and the production parser across language boundaries.
+    await page.add_init_script(r"""
+      window.calls = 0;
+      window.RTCPeerConnection = class {
+        constructor(config) {
+          window.calls++;
+          window.server = config.iceServers[0].urls;
+          this.iceGatheringState = "complete";
+        }
+        createDataChannel() { return { close() {} }; }
+        async createOffer() {
+          return {sdp: "a=mid:0\r\na=ice-ufrag:abcd\r\na=ice-pwd:" + "P".repeat(22)
+            + "\r\na=fingerprint:sha-256 " + "AA:".repeat(31) + "AA\r\n"
+            + "a=candidate:1 1 UDP 12 1.1.1.1 5321 typ srflx\r\n"};
+        }
+        async setLocalDescription(local) { this.localDescription = local; }
+        async setRemoteDescription(remote) { window.twoWay = !remote.sdp.includes("a=ice-lite"); }
+        close() {}
+      };
+    """)
+    await page.goto("https://phone.invalid/")
+    fields = computer.url.split("#")[1].split(".")
+    fields[1:3] = ["09090909", "5210"]
+    await page.fill("#invite", "3.08080808.3478." + ".".join(fields))
+    await page.click("#use")
+    await page.wait_for_selector("#connect", timeout=5000)
+    assert await page.evaluate("window.calls === 0")
+    assert "8.8.8.8:3478" in await page.text_content("#intro")
+    await page.click("#connect")
+    await page.wait_for_selector("#reply", timeout=5000)
+    assert await page.evaluate("window.calls === 1 && window.server === 'stun:8.8.8.8:3478'")
+    reply = await page.input_value("#response")
+    assert phone_answer(reply, computer.link.secret)[0] == ("1.1.1.1", 5321)
+    await page.click("#resume")
+    assert await page.evaluate("window.twoWay")
+    assert not await page.input_value("#response")
+    await page.close()
+    page = await browser.new_page()
     await page.route("https://phone.invalid/**", assets)
     await page.goto("https://phone.invalid/")
     await page.fill("#invite", "123456")

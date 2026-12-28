@@ -151,3 +151,20 @@ Windows trial 52300091003 failed when switching off a temporary shortcut.
 The runner uses a short profile path. Compare filesystem identity after Qt
 resolves the shortcut and keep refusing unknown or missing targets. Recheck
 the Windows create/remove cycle before distributing the preview.
+
+### Full phone ICE · base 0cfb557
+
+1. Keep v2 unchanged. Add an explicit HTTPS-only two-code option in guest_dialog.py and web/. Use aiortc controlled ICE on the desktop and the browser as controlling peer. Allow one selected STUN service, no TURN.
+2. Authenticate the bounded response before accepting a single public numeric IPv4 endpoint and a pinned DTLS fingerprint. Reject stale, altered, oversized and private destinations. Require the existing Blood lifecycle and manual comparison.
+3. Exercise a complete offline session and consent failures. Add stage-specific diagnostics. No external traffic in CI. Keep hosting, live network switching and remembered identity gated on a verified origin and hardware tests.
+
+Implementation: full two-way IPv4 ICE is opt-in. The v3 prefix carries the
+selected STUN endpoint. The browser sends a single authenticated candidate
+via manual copy. Desktop validates and pins it, then requests approval.
+Local targeted checks passed (34 unittest cases, 21 Node cases and GUI).
+A complete aiortc loopback exchange used substituted local addresses. Browser
+CI checks the v3 response with a simulated WebRTC API and genuine Web Crypto.
+The first full run had a queue restart failure under concurrent loads. Eight
+isolated retries passed. Rerun the whole suite in isolation before handoff.
+Next: inspect Windows, browser and security CI. Keep physical cellular and
+restricted NAT claims open until verified with a dedicated HTTPS origin.

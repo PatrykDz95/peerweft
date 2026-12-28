@@ -14,10 +14,17 @@
 <h1>Połącz telefon</h1>
 <p id="intro">Na komputerze wybierz „Połącz telefon” i zeskanuj kod QR aparatem.</p>
 <div id="manual" hidden>
-<label>Kod jednorazowy<input id="invite" type="text" maxlength="160" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Wklej kod z komputera"></label>
+<label>Kod jednorazowy<input id="invite" type="text" maxlength="170" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Wklej kod z komputera"></label>
 <button id="use" type="button">Sprawdź kod</button>
 </div>
 <button id="connect" hidden>Połącz z komputerem</button>
+</div>
+<div id="reply" hidden>
+<h1>Odeślij odpowiedź</h1>
+<p>Przekaż odpowiedź prywatnie i wklej ją na komputerze. Potem od razu wybierz „Kontynuuj”. Kod może pozostać w schowku.</p>
+<input id="response" readonly aria-label="Odpowiedź dla komputera" autocomplete="off">
+<button id="copyResponse">Kopiuj odpowiedź</button>
+<button id="resume">Kontynuuj</button>
 </div>
 <div id="check" hidden>
 <h1>Porównaj kod</h1>

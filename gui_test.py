@@ -237,6 +237,12 @@ def guest_trial(w, folder):
     w.n.direct.stun = ("stun.example.org", 3478)
     hosted.offer()
     assert hosted.remote.isEnabled() and not hosted.remote.isChecked()
+    assert not hosted.full.isEnabled()
+    hosted.remote.click()
+    assert hosted.full.isEnabled() and not hosted.full.isChecked()
+    hosted.full.click()
+    hosted.remote.click()
+    assert not hosted.full.isEnabled() and not hosted.full.isChecked()
     hosted.remote.click()
     w.n.direct.stun = None
     hosted.begin()

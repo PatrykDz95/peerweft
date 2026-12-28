@@ -130,3 +130,30 @@ code into an unfamiliar page. The code is the same fragment as in the QR,
 not a short lookup PIN. The page clears the input, validates it with Blood
 and waits for an explicit connection click. Compare all four groups before
 approval. Neither party can connect unattended. No origin is deployed here.
+
+## Optional two-way ICE · v3
+
+The trusted HTTPS workflow has an additional checkbox after choosing Internet
+mode. Both devices must consent to the same STUN endpoint. The desktop uses
+aiortc's controlled ICE transport. It resolves the configured operator once
+and includes its public IPv4 address and UDP port in a versioned prefix
+before the unchanged Blood-validated v2 invitation. The browser displays the
+operator before creating its controlling WebRTC connection. No default
+service, trickle signaling, automatic downgrade or relay is configured.
+
+1. Choose full ICE, then scan or paste the invitation on the trusted HTTPS
+   page. Check the STUN operator before agreeing. The initial lifetime is
+   120 seconds including gathering time.
+2. Copy the phone's response through the same private authenticated channel.
+   It contains one public server-reflexive IPv4 candidate, ICE credentials,
+   the phone certificate fingerprint and a Web Crypto HMAC-SHA256 tag over
+   the ASCII body using the one-use invitation secret. Never log either code.
+3. Paste once on the PC, select “Sprawdź odpowiedź”, then promptly select
+   “Kontynuuj” on the phone. The PC allows 25 seconds for ICE. The browser
+   uses the remote description without the ICE-lite attribute.
+4. Verify all four groups before approval. No files or messages before
+   approval. A new attempt requires fresh codes and fresh consent.
+
+Each attempt uses a single candidate per side. Endpoint-dependent mappings,
+NAT64, IPv6-only networks, UDP filters or expired mappings may still prevent
+a connection. Keep both windows open. There is no unattended reconnection.
