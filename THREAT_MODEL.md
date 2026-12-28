@@ -200,3 +200,9 @@ with trusted people. The STUN operator can observe interface mappings and
 misdirect checks. Both devices must opt in. Clipboard history may retain
 both codes. Browser gathering and desktop ICE consent freshness are managed
 by their respective WebRTC libraries. There is no background retry.
+
+The optional web/verify.py --pages operator check allows a single DNS label
+below pages.dev. The input cannot supply a URL, port, fragment or path.
+It contacts only nine fixed paths over verified HTTPS. Unexpected responses
+fail verification. Keep deployment credentials and invitation text out of
+this tool. The operator's IP is visible to the hosting service.

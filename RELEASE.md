@@ -107,3 +107,27 @@ cross-build. Local a891387 results: PW_LOOP=1 PW_WASM=1 python -m unittest
 ran 259 cases with one skip and no failures. gui_test.py passed. Blood check
 passed and blood test reported 36 cached passes. Full portable CI and Windows
 fuzzing were pending at handoff. No physical Windows login was exercised.
+
+## Two-code phone preview · 91f3a7b06c0985ff68fe39a9c85fa66dfde2c928
+
+Use the matched pair below. Earlier guest pages lack the v3 response UI.
+
+| Archive | SHA-256 |
+| --- | --- |
+| Peerweft-0.4-Windows-x64-91f3a7b.zip | `57d432354dd731211283ce6ae6f4544a90734e51416ec9b629136ec1db24f3e8` |
+| Peerweft-Web-91f3a7b.zip | `da4dc51a62b43bde561bcddc25e4e9cfcf126a18b5c2981b6d0939ef39852fb0` |
+
+Local cross-build, extraction, CRC and byte comparison with the checkout
+and web ZIP passed. The unsigned ZIP itself has not run on a Windows machine.
+[Independent Windows build](https://github.com/PatrykDz95/peerweft/actions/runs/52303462116)
+and [Chromium, WebKit and Firefox](https://github.com/PatrykDz95/peerweft/actions/runs/52303462088)
+passed. Browser tests substituted the ICE API for the v3 exchange only. The
+real two-way ICE loopback fixture used aiortc on both ends with substituted
+addresses. No external STUN operator, phone or hosted page was used.
+PW_WASM=1 PW_LOOP=1 python -m unittest ran 262 tests with one skip and no
+failures. Node passed 21 tests, Blood check passed and 36 Blood tests were cached.
+
+Next action: review the hosting gates in WEB_SECURITY.md and verify an
+authorized dedicated origin. Run web/PROTOCOL.md v3 with Windows and iOS
+on different networks. Test short interruptions separately from IP changes.
+The latter may require a new invitation. No relay or persistent guest access.

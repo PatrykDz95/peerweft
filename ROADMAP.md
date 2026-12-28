@@ -185,3 +185,19 @@ invitation reuse, offline and online messaging and matching host checks.
 Node 21/21 and Blood 36 cached passes. Next: verify current browser and
 Windows CI, then verify the dedicated host and test on iOS before enabling
 remote access for personal data. Do not silently add an external service.
+
+### Optional hosting preflight · base 91f3a7b
+
+Add an explicit operator-only Pages verification command in web/verify.py.
+Check only a production project label, root and exact static assets, without
+redirects, shared cookies, credentials or invitations. Test entirely offline
+with mocked HTTPS, negative headers and a strict size bound. Keep deployment
+and the desktop runtime separate. Verify CI for the packaged source first.
+
+Handoff: see RELEASE.md for the 91f3a7b preview, checksums and test boundaries.
+The subsequent operator-only verifier passed 19 targeted tests including
+mocked requests, redirect refusal and oversized content. It does not alter
+either archive. Check pending portable and security jobs by revision.
+The next external dependency is a reviewed dedicated origin with owner
+approval for deployment. Until then keep auto-reconnect across IP changes,
+unattended identity and durable privileges disabled. Do not retain codes.

@@ -102,3 +102,18 @@ root page after termination and is hidden when unsaved downloads remain.
 A network status change is informational, never consent to a new session.
 Check actual home screen icon, launch URL, clipboard behavior and reload on
 iOS. The manifest alone does not demonstrate installation on a device.
+
+## Optional Pages preflight
+
+An operator who has authorized a deployment may use a dedicated Cloudflare
+Pages project with static assets and no Functions. Review the [upload options](https://developers.cloudflare.com/pages/get-started/direct-upload/)
+and [header behavior](https://developers.cloudflare.com/pages/configuration/headers/).
+Upload only the contents of the verified web ZIP. Never upload a desktop
+bundle, checkout, profile, or invitation. After deploying, run
+`python web/verify.py --pages OWNED_PROJECT` from the matched checkout.
+Use the production project label alone. This is an explicit network action.
+It checks the root and eight named assets over HTTPS. It follows no redirects,
+does not execute scripts, sends no cookies, and deletes temporary captures.
+Reject any mismatch. An offline capture check remains available for other
+origins. Passing does not establish ownership, review other routes or guarantee
+that the host will keep serving the same content.
