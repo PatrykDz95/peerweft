@@ -1,5 +1,7 @@
 # Native desktop migration
 
+**Parked on 2026-12-28.** The owner keeps the Python and Qt desktop as the product, because Blood is still too young. Protocol, policy and transfer rules stay in Blood as before. The first native Windows application, which pairs and exchanges files with this desktop, is on the branch [parked/blood-app](https://github.com/PatrykDz95/peerweft/tree/parked/blood-app) with its tests and handoff. Do not continue here without a new decision.
+
 Baseline [91b9211](https://github.com/PatrykDz95/peerweft/commit/91b9211). Keep the existing desktop and phone path available until interoperability and upgrade tests pass. Aim for Blood application code with OS and library bindings. Build scripts are tooling. Do not publish unsigned builds or open a public service.
 
 1. Windows x64. Build an isolated executable from Blood 0.0.23 using experiments/windows and a pinned toolchain in CI. Check the exit status and enforce a timeout.
@@ -102,31 +104,9 @@ CI found two faults on Windows that Linux could not show. The standard library d
 
 Everything still runs on 127.0.0.1 with disposable identities. The preview from `build.ps1` stays offline.
 
-## First application for a person · 2026-12-28
-
-[native/](native) is a program of its own, no longer a fixture. It has a separate profile in `%LOCALAPPDATA%\PeerweftBlood`, so it can run next to the daily desktop and cannot damage it. What it does:
-
-- **Identity.** A P-256 key made by OpenSSL, encrypted with a random password that DPAPI seals for the Windows user. The format is the one of [keystore.py](keystore.py). There is no path that opens or writes a plain key.
-- **Pairing.** The exchange of [pairing.py](pairing.py), with test vectors from it, in both directions and with the desktop or another native application. Trust is stored only after both people have confirmed the code.
-- **Files.** Both directions with streaming, progress and cancellation. A taken name never replaces a file.
-- **Window.** Standard Win32 controls. Workers are processes of the same executable in a job object, so they end with the window, also when it crashes.
-
-It listens on all IPv4 addresses, unlike everything before it. Windows asks about the firewall.
-
-| Check | Where |
-| --- | --- |
-| [check.py](native/check.py) runs the workers against the current desktop. Refusals, forged commitments, a wrong answer, a port scan, strangers, malformed frames, forbidden names, a wrong digest, trust that ends in the middle of a file, a damaged list, a false server, silent callers, a renewed desktop | Linux and Windows |
-| [window_check.py](native/window_check.py) presses the real buttons from another process. Pairing, receiving, sending from the file dialog and by dropping, pause, closing with an open question, restart, a killed window, removal of a device | Windows |
-
-The tests found and fixed three faults before anyone used the program: OpenSSL read a buffer that Blood had already freed, a caller that left could end the receiver on Linux, and an idle listener ignored pause and closing.
-
-A file of 2 GiB passed in both directions on Linux. Everything ran on one computer with test profiles. Nobody has used the window by hand, and no file has crossed a real network. Missing compared with the desktop: chat, clipboard, channels, phone, discovery, resuming, renewal, history and parallel connections.
-
-`native/build.ps1` builds and tests it. CI publishes no build. A manual run of [native.yml](.github/workflows/native.yml) with a certificate encrypts the unsigned test build for the holder of its key.
-
 ## Next action
 
-Pair two physical computers with this build and record the result in [TRIAL.md](TRIAL.md). In code, continue with discovery, so that nobody types an address. The native guest path remains blocked on verified passive ICE and DTLS certificate access. A physical phone trial is still outstanding.
+Open an encrypted disposable profile. Take the password from the system store, pass it to OpenSSL through a callback, read the identity files through stable handles and choose the certificate as [renewal.py](renewal.py) does. Refuse a missing or wrong password without a prompt. The native guest path remains blocked on verified passive ICE and DTLS certificate access. A physical phone trial is still outstanding.
 
 ### Profile increment · 2026-12-27
 

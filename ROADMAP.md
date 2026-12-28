@@ -1,6 +1,6 @@
 # Peerweft roadmap
 
-**Current priority: [Security](SECURITY_ROADMAP.md).** Start with its latest handoff. The [native Blood desktop](NATIVE.md) continues at step S8.
+**Current priority: [Security](SECURITY_ROADMAP.md).** Start with its latest handoff. The [native Blood desktop](NATIVE.md) is parked.
 
 **Phone trial: [Guest security](WEB_SECURITY.md) and [checklist](TRIAL.md#phone-browser).** Desktop direct connections are on main. Keep the two-desktop [N7 field trial](NAT_TRAVERSAL.md) open independently. A browser session does not close N7.
 
@@ -15,24 +15,24 @@ Use Polish UI and English documentation. Keep the existing dark navy and mint
 identity. Use AirDrop for device selection cues, Tailscale for connection
 status and Linear for typography and spacing. Keep the artwork original.
 
-- [ ] **M1 — Mobile layout.** In `web/index.html` and `web/style.css`, establish
+- [x] **M1 — Mobile layout.** In `web/index.html` and `web/style.css`, establish
   consistent type, spacing, safe areas and touch targets of at least 44 CSS px.
   Start with the connected screen. Make file transfer the main action, chat
   secondary and disconnect easy to find. Support the keyboard and large text.
-- [ ] **M2 — Device view.** Show this phone and the connected computer as two
+- [x] **M2 — Device view.** Show this phone and the connected computer as two
   icons joined by a line. Use text and shape as well as color for connecting,
   verifying, connected, interrupted and ended. Animate only during activity
   and respect reduced motion. Show “Ten komputer” until an approved display
   name is available. Render names as plain text. Never enumerate mesh peers
   or infer identity from an IP address. Any new metadata needs separate
   protocol review, explicit consent and negative tests.
-- [ ] **M3 — Transfer and connection details.** In `web/app.js` and
+- [x] **M3 — Transfer and connection details.** In `web/app.js` and
   `web/files.js`, show direction, filename, bytes, progress, measured speed,
   cancel and save. Compute speed from byte deltas over elapsed time. Reset
   per file and clear stale values on stalls. Use WebRTC stats when available
   for connection quality, with a neutral fallback for missing samples.
   Never display invented metrics or log candidate addresses.
-- [ ] **M4 — Pairing and recovery.** Apply the layout to QR, manual entry,
+- [x] **M4 — Pairing and recovery.** Apply the layout to QR, manual entry,
   full ICE reply and comparison. Keep all four groups readable, STUN consent
   explicit and rejection available. Preserve pending downloads on disconnect.
   Do not persist invitations or change trust, approval or transport behavior.
@@ -43,6 +43,19 @@ status and Linear for typography and spacing. Keep the artwork original.
   Capture before/after screenshots of entry, comparison and live transfer
   with disposable fixtures only. Label simulations and keep real iPhone
   testing separate. Record the tested commit, failures and next unchecked item.
+
+**Result · 2026-12-28.** M1–M4 are done, M5 waits for real phones. The page shows
+“Ten telefon” and “Ten komputer” with a line whose shape, sign and text name the
+state. Speed comes from moved bytes over the last four seconds and disappears
+after 2.5 seconds without data. The round trip comes from WebRTC statistics and
+is hidden when a browser has none. New messages show a counter instead of
+opening the chat over a transfer. [loopback.py](web/loopback.py) checks 320, 390
+and 430 pixels in the compare, live, transfer and ended states: no sideways
+scrolling, every control at least 44 pixels, the states and the recovery from an
+interruption. A Chromium run with text at 160% was checked by eye with a
+simulated connection. Trust, approval, transport and the asset list did not
+change. Next: the phone section of [TRIAL.md](TRIAL.md) on a real iPhone and
+Android phone.
 
 Planning baseline [f58263d](https://github.com/PatrykDz95/peerweft/commit/f58263db4a5ed93a3cb6c136f6881655f6b27b7a), 2026-12-27. Guest mode is experimental. Physical device compatibility is unverified. Start at the first unchecked item. Update the checklist and test evidence after each increment.
 

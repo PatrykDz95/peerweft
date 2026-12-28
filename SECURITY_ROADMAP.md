@@ -1,6 +1,6 @@
 # Security roadmap
 
-**This is the current priority.** The [native migration](NATIVE.md) continues at S8. A slower migration is better than a complete one that weakens security. Steps here are unrelated to S1–S4 in [WEB_SECURITY.md](WEB_SECURITY.md).
+**This is the current priority.** Steps here are unrelated to S1–S4 in [WEB_SECURITY.md](WEB_SECURITY.md).
 
 A module is finished only when its security tests pass. Use maintained libraries for TLS, WebRTC and cryptography. Blood owns application logic, the protocol, authorization and sessions, and calls those libraries through its foreign function interface.
 
@@ -13,7 +13,7 @@ A module is finished only when its security tests pass. Use maintained libraries
 | S5 | Pairing | Done: commit and reveal, F1 |
 | S6 | File transfers | Done: F2, F3, F5, F13, F15 |
 | S7 | Fuzzing and automatic security tests | Done: F6 and the list below |
-| S8 | Continue networking and the native interface | In progress: a native Windows application pairs and exchanges files with the desktop, see [NATIVE.md](NATIVE.md). Open: F18 |
+| S8 | Continue networking and the native interface | Parked by the owner on 2026-12-28, see [NATIVE.md](NATIVE.md) |
 | S9 | WebRTC, DNS and mesh | Done: F10, F11. Open: review of the WebRTC libraries with every new version |
 | S10 | Review before the first public release | Open |
 
@@ -86,6 +86,6 @@ Not checked: two physical computers, a phone, a signed bundle, an external revie
 - #10 closes F9 as planned above. While its checks ran, Windows showed that background work could still open the private key for a moment after the application had closed. `Node.close` now waits for such a reader and refuses later ones, see `test_closed_device_does_not_use_its_key`.
 - #11 continues S8 with one native window, streaming and cancellation. Results and limits are in [NATIVE.md](NATIVE.md).
 
-- #12 adds the first native application for a person, with its own profile. [NATIVE.md](NATIVE.md) lists the checks and what is missing. F18 records its limits.
+- #12 added a native application. It moved to the branch `parked/blood-app` the same day, when the owner decided to keep the Python and Qt desktop.
 
 The renewal was tested with artificial clocks and certificates that were made to end soon. Nobody has yet renewed a real device after a year. The outstanding checks of 2026-12-27 are still outstanding, and so is their next action.

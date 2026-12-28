@@ -5,6 +5,7 @@ import os
 os.environ["PW_LOOP"] = "1"
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 import asyncio
+import base64
 import hashlib
 import tempfile
 import threading
@@ -27,8 +28,10 @@ from desktop import (
     pace,
     progress,
 )
+from dialogs import Settings
 from direct import unavailable
 import keystore
+import node
 from node import Node
 from profiles import locate, selected
 
@@ -158,11 +161,9 @@ def direct_trial(w, peer, folder):
                                    ("stun.example.org", True, ("stun.example.org", 3478)),
                                    ("zła nazwa", True, ("stun.example.org", 3478)),
                                    ("", False, None)):
-        with patch.object(QInputDialog, "getItem",
-                          return_value=("Serwer STUN do połączeń bezpośrednich", True)), \
-                patch.object(QInputDialog, "getText", return_value=(value, True)), \
+        with patch.object(QInputDialog, "getText", return_value=(value, True)), \
                 patch.object(w, "ask_local", return_value=agree):
-            w.network_settings()
+            w.stun_settings()
         assert w.n.direct.stun == expected
         a.refresh()
         assert ("stun.example.org:3478" in a.note.text()) == bool(expected)
@@ -199,6 +200,96 @@ class Browser:
     def close(self):
         self.do(self.phone.close())
         self.loop.call_soon_threadsafe(self.loop.stop)
+
+
+def inside(panel, buttons):
+    """No text is long enough to push a button out of its window."""
+    app.processEvents()
+    for b in buttons:
+        right = b.mapTo(panel, b.rect().topRight()).x()
+        assert b.isVisible() and 0 < right < panel.width(), (b.accessibleName() or b.text(), right)
+
+
+def transfer_trial(app, w, peer, folder):
+    """The transfers window: a waiting file, a stopped one in each direction, a folder."""
+    release = threading.Event()
+    peer.ask = lambda _: release.wait(20)
+    first = folder / "duży & film.mp4"
+    first.write_bytes(os.urandom(3000000))
+    w.files(peer.uid, [first])
+    w.transfers()
+    wait(lambda: any(w.outbox.sending))
+    w.refresh()
+    (kind, _), = w.panel.rows
+    row, = w.panel.rows.values()
+    assert kind == "out" and row.name.textFormat() == Qt.PlainText and first.name in row.name.text()
+    assert "Czeka na drugą stronę" in row.state.text() and "(1)" in w.transfers_button.text()
+    row.show_state("↑ " + "bardzo_długa_nazwa" * 12 + ".mp4", "Od " + "x" * 45, 1, 2, "Przerwij")
+    inside(w.panel, [row.button])
+    row.button.click()
+    wait(lambda: not w.outbox.sending)
+    w.refresh()
+    assert not w.panel.rows and w.panel.empty.isVisible()
+    release.set()
+    wait(lambda: not peer.busy)
+    peer.ask = lambda _: True
+
+    # An incoming file that this person stops.
+    reached, going = threading.Event(), threading.Event()
+    real = node.send
+
+    def slow(s, kind, data):
+        real(s, kind, data)
+        if kind == 4 and isinstance(data, bytes) and len(data) > 5000:
+            reached.set()
+            going.wait(10)
+
+    with patch.object(node, "send", slow):
+        worker = threading.Thread(target=lambda: refused(peer.push, w.n.uid, first))
+        worker.start()
+        wait(reached.is_set)
+        wait(lambda: w.n.incoming and w.n.jobs)
+        w.refresh()
+        app.processEvents()
+        assert w.panel.grab().save(str(Path(tempfile.gettempdir()) / "transfers.png"))
+        ((kind, _), row), = w.panel.rows.items()
+        assert kind == "in" and row.bar.isVisible()
+        row.button.click()
+        wait(lambda: not w.n.incoming)
+        going.set()
+        worker.join(10)
+    assert not (w.n.inbox / first.name).exists() and not list(w.n.path.glob("*.part"))
+    w.n.stopped.clear()
+
+    # A dropped folder asks once and arrives as one ZIP.
+    place = tempfile.TemporaryDirectory()
+    album = Path(place.name) / "Album"
+    album.mkdir()
+    (album / "a.txt").write_text("a")
+    (album / ".ukryty").write_text("b")
+    asked = []
+    with patch.object(w, "ask", lambda text: asked.append(text) or True):
+        w.files(peer.uid, [str(album)])
+        wait(lambda: (peer.inbox / "Album.zip").exists())
+    assert len(asked) == 1 and "Pliki: 1, razem 1 B" in asked[0] and "ukryte pozycje: 1" in asked[0]
+    with patch.object(w, "ask", lambda text: False):
+        w.send_folder(peer.uid, album)
+        wait(lambda: "Nie wysłano folderu" in w.footer.text())
+    # The profile itself is never packed.
+    with patch.object(w, "ask", side_effect=AssertionError("Asked")):
+        w.send_folder(peer.uid, folder)
+        wait(lambda: "zawiera profil" in w.footer.text())
+    place.cleanup()
+    w.panel.close()
+    wait(lambda: not w.outbox.items())
+
+
+def refused(call, *args):
+    try:
+        call(*args)
+    except (OSError, EOFError, ValueError):
+        return
+    raise AssertionError("Finished a stopped transfer")
 
 
 def guest_trial(w, folder):
@@ -437,10 +528,25 @@ with tempfile.TemporaryDirectory() as d:
             w.peer_network(peers[0].uid)
         assert "studio.peerweft.home.arpa" in w.details.text()
         w.select(peers[1].uid)
-        with patch.object(QInputDialog, "getItem", return_value=("Znajdź po nazwie DNS", True)), \
-                patch.object(QInputDialog, "getText", return_value=("studio.peerweft.home.arpa", True)):
-            w.network_settings()
+        settings = Settings(w)
+        assert not {"dns", "stun", "origin", "fresh"} & set(settings.buttons)
+        settings.buttons["advanced"].click()
+        with patch.object(QInputDialog, "getText", return_value=("studio.peerweft.home.arpa", True)):
+            settings.buttons["find"].click()
         assert w.key() == peers[0].uid
+        with patch.object(w, "ask_local", return_value=True):
+            settings.buttons["visible"].click()
+            assert w.n.hidden and settings.buttons["visible"].text() == "Pokaż"
+            settings.buttons["visible"].click()
+        assert not w.n.hidden
+        settings.buttons["advanced"].click()
+        assert "dns" not in settings.buttons
+        settings.show()
+        app.processEvents()
+        inside(settings, settings.buttons.values())
+        assert settings.grab().save(str(Path(tempfile.gettempdir()) / "settings.png"))
+        settings.close()
+        transfer_trial(app, w, peers[0], path)
         direct_trial(w, peers[2], path)
         guest_trial(w, path)
         # The file above appears in the inbox a moment before its job ends.
@@ -484,8 +590,7 @@ with tempfile.TemporaryDirectory() as d:
         assert seen == [("<img src='//host/x'>", Qt.PlainText)]
         assert w.n.history()
         w.ask_local = lambda _: True
-        with patch.object(QInputDialog, "getItem", return_value=("Wyczyść historię", True)):
-            w.settings()
+        Settings(w).buttons["history"].click()
         assert not w.n.history()
         w.ask_local = lambda _: False
         w.fresh_profile()
@@ -523,3 +628,10 @@ with tempfile.TemporaryDirectory() as d:
         w.n.close()
         for p in peers:
             p.close()
+if os.getenv("PW_SHOTS"):
+    for name in ("gui", "settings", "transfers", "guest"):
+        shot = Path(tempfile.gettempdir()) / f"{name}.png"
+        if shot.exists():
+            print("BEGIN", shot.name)
+            print(base64.encodebytes(shot.read_bytes()).decode(), end="")
+            print("END", shot.name)

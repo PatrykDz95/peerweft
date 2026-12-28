@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createEngine } from "./engine.js";
-import { HELD, PART, TO_COMPUTER, TO_PHONE, transfers } from "./files.js";
+import { HELD, meter, PART, TO_COMPUTER, TO_PHONE, transfers } from "./files.js";
 
 const wasm = await readFile(new URL("../peerweft.wasm", import.meta.url));
 const BLOCK = 262144;
@@ -161,4 +161,35 @@ test("held files have a limit that removal releases", async () => {
   assert.deepEqual(a.events.at(-1), ["asked", "a"]);
   b.files.close();
   await b.files.receive(new Uint8Array());
+});
+
+test("the speed comes from moved bytes and disappears in a stall", () => {
+  let time = 0;
+  const m = meter(() => time);
+  assert.equal(m.rate(), 0);
+  m.add(0);
+  assert.equal(m.rate(), 0, "One reading is no speed");
+  for (let pos = 100000; pos <= 2000000; pos += 100000) {
+    time += 100;
+    m.add(pos);
+  }
+  assert.equal(m.rate(), 1000000);
+  // Slower. The old speed leaves the window after a few seconds.
+  for (let i = 1; i <= 60; i++) {
+    time += 100;
+    m.add(2000000 + i * 1000);
+  }
+  assert.ok(Math.abs(m.rate() - 10000) < 500, String(m.rate()));
+  time += 2400;
+  assert.ok(m.rate() > 0);
+  time += 200;
+  assert.equal(m.rate(), 0, "Stalled");
+  m.add(0);
+  assert.equal(m.rate(), 0, "Started again");
+  // Thousands of packets stay a short list.
+  for (let i = 0; i < 100000; i++) {
+    time += .01;
+    m.add(i * 100);
+  }
+  assert.ok(Math.abs(m.rate() - 1e7) < 5e5, String(m.rate()));
 });

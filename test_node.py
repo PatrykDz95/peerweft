@@ -1,3 +1,4 @@
+import ctypes
 import os
 import socket
 import ssl
@@ -6,16 +7,18 @@ import tempfile
 import threading
 import time
 import unittest
+import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import node
-from extras import Backup, Outbox
+from extras import Backup, Outbox, pack_folder, survey
 from node import Node
-from wire import digest, filename, recv, send
+from wire import digest, filename, hang_up, recv, send
 
 
-class Local(unittest.TestCase):
+class Pair(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.path = Path(self.temp.name)
@@ -45,6 +48,14 @@ class Local(unittest.TestCase):
         time.sleep(0.03)
         self.temp.cleanup()
 
+    def wait(self, predicate, seconds=8):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and not predicate():
+            time.sleep(0.02)
+        self.assertTrue(predicate())
+
+
+class Local(Pair):
     def test_reload(self):
         port = self.b.port
         self.b.close()
@@ -256,6 +267,105 @@ class Local(unittest.TestCase):
         self.assertEqual((self.b.inbox / second.name).read_bytes(), b"next")
         self.wait(lambda: not self.b.busy)
 
+    def test_cancel_ends_a_pending_question(self):
+        with patch("extras.bg"):
+            q = Outbox(self.a)
+        asked, release = threading.Event(), threading.Event()
+
+        def ask(_):
+            asked.set()
+            release.wait(20)
+            return True
+
+        self.b.ask = ask
+        path = self.path / "pytanie.bin"
+        path.write_bytes(b"x" * 5000)
+        q.add(self.key, [path])
+        worker = threading.Thread(target=q.once)
+        worker.start()
+        try:
+            self.assertTrue(asked.wait(5))
+            q.remove(q.items()[0][0])
+            # The sender does not wait for the other person any more.
+            worker.join(3)
+            self.assertFalse(worker.is_alive())
+        finally:
+            release.set()
+        # A late "yes" finds nobody to receive from.
+        self.wait(lambda: not self.b.busy)
+        self.assertFalse((self.b.inbox / path.name).exists())
+        self.assertFalse(q.items() or q.sending)
+
+    def test_cancel_works_where_a_shutdown_wakes_nobody(self):
+        # Windows leaves a blocked reader waiting. Every system can check that.
+        with patch("wire.hang_up"):
+            self.test_cancel_ends_a_pending_question()
+
+    def test_receiver_stops_a_file(self):
+        with patch("extras.bg"):
+            q = Outbox(self.a)
+        first, second = self.path / "niechciany.bin", self.path / "chciany.txt"
+        first.write_bytes(os.urandom(900000))
+        second.write_bytes(b"next")
+        q.add(self.key, [first, second])
+        reached, release = threading.Event(), threading.Event()
+
+        def intercept(sock, kind, data):
+            send(sock, kind, data)
+            if kind == 4 and isinstance(data, bytes) and len(data) > 5000 and not reached.is_set():
+                reached.set()
+                release.wait(5)
+
+        with patch("node.send", intercept):
+            worker = threading.Thread(target=q.once)
+            worker.start()
+            try:
+                self.assertTrue(reached.wait(5))
+                self.wait(lambda: self.b.incoming and self.b.jobs)
+                token, = self.b.incoming
+                self.assertFalse(self.b.stop_receiving("0" * 64))
+                self.assertTrue(self.b.stop_receiving(token))
+                self.wait(lambda: not self.b.busy)
+            finally:
+                release.set()
+                worker.join(8)
+        self.assertFalse(worker.is_alive())
+        self.assertFalse(list(self.b.path.glob("*.part")), "Kept an unwanted file")
+        self.assertEqual((self.b.inbox / second.name).read_bytes(), b"next")
+        self.assertEqual([Path(row[2]).name for row in q.items()], [first.name])
+        # The automatic retry gets a final answer without a new question.
+        with patch.object(self.b, "ask", side_effect=AssertionError("Asked again")):
+            q.once()
+        self.assertFalse(q.items() or self.b.stopped or self.b.incoming)
+        self.assertFalse((self.b.inbox / first.name).exists())
+        # Sent again on purpose it is an ordinary file.
+        self.a.push(self.key, first)
+        self.assertEqual((self.b.inbox / first.name).read_bytes(), first.read_bytes())
+
+    def test_hang_up_never_drops_encryption(self):
+        ready, server = threading.Event(), []
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+
+        def accept():
+            raw, _ = listener.accept()
+            server.append(self.b.context(True, self.a.pem).wrap_socket(raw, server_side=True))
+            ready.set()
+
+        threading.Thread(target=accept, daemon=True).start()
+        s = self.a.context_for(self.a.peers[self.key]).wrap_socket(
+            socket.create_connection(listener.getsockname()))
+        self.assertTrue(ready.wait(5))
+        self.addCleanup(server[0].close)
+        self.addCleanup(s.close)
+        hang_up(s)
+        # SSLSocket.shutdown would leave an unencrypted socket object here.
+        self.assertIsNotNone(s.version())
+        with self.assertRaises(OSError):
+            for _ in range(3):
+                s.sendall(b"secret" * 1000)
+        hang_up(s)
+
     def test_upgrade_legacy_queue(self):
         path = self.path / "legacy"
         path.write_bytes(b"old")
@@ -358,12 +468,6 @@ class Local(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.a.publish("room", "x" * 4001)
         self.assertEqual(history, self.a.history())
-
-    def wait(self, predicate, seconds=8):
-        end = time.monotonic() + seconds
-        while time.monotonic() < end and not predicate():
-            time.sleep(0.02)
-        self.assertTrue(predicate())
 
     def test_hashing_an_existing_file_does_not_block_the_node(self):
         f = self.path / "same.bin"
@@ -640,44 +744,90 @@ class Local(unittest.TestCase):
             again.close()
 
 
-class FolderSnapshot(unittest.TestCase):
+class Folders(Pair):
     def setUp(self):
-        from extras import pack_folder
-        self.pack = pack_folder
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.source, self.target, self.home = root / "album", root / "album.zip", root / "profile"
-        self.source.mkdir()
-        (self.source / "empty").mkdir()
+        super().setUp()
+        with patch("extras.bg"):
+            self.q = Outbox(self.a)
+        self.source = self.path / "Zdjęcia & plany"
+        (self.source / "puste").mkdir(parents=True)
         (self.source / "abc.txt").write_bytes(b"abc")
+        (self.source / "głębiej").mkdir()
+        (self.source / "głębiej" / "b.bin").write_bytes(os.urandom(300000))
 
-    def test_snapshot(self):
-        import zipfile
-        self.pack(self.source, self.target, self.home)
-        with zipfile.ZipFile(self.target) as z:
-            self.assertEqual(z.read("album/abc.txt"), b"abc")
-            self.assertIn("album/empty/", z.namelist())
+    def survey(self):
+        return survey(self.source, self.a.path)
+
+    def test_folder_arrives_as_one_zip(self):
+        (self.source / ".ukryty").write_bytes(b"secret")
+        (self.source / ".git").mkdir()
+        (self.source / ".git" / "config").write_bytes(b"secret")
+        entries, total, skipped = self.survey()
+        self.assertEqual((total, skipped), (300003, 2))
+        self.q.add_folder(self.key, entries, total)
+        packed, = self.q.packed.glob("*/*.zip")
+        self.q.clean()
+        self.assertTrue(packed.exists(), "Deleted a waiting file")
+        self.q.once()
+        self.q.clean()
+        self.assertFalse(list(self.q.packed.iterdir()), "Left a copy")
+        with zipfile.ZipFile(self.b.inbox / "Zdjęcia & plany.zip") as z:
+            self.assertEqual(sorted(z.namelist()), [
+                "Zdjęcia & plany/", "Zdjęcia & plany/abc.txt", "Zdjęcia & plany/głębiej/",
+                "Zdjęcia & plany/głębiej/b.bin", "Zdjęcia & plany/puste/"])
+            self.assertEqual(z.read("Zdjęcia & plany/abc.txt"), b"abc")
+            self.assertIsNone(z.testzip())
+        # The receiver keeps one ZIP. Nothing is unpacked.
+        self.assertEqual([p.name for p in self.b.inbox.iterdir()], ["Zdjęcia & plany.zip"])
+
+    def test_removed_entry_and_crash_leave_nothing(self):
+        entries, total, _ = self.survey()
+        self.q.add_folder(self.key, entries, total)
+        self.q.remove(self.q.items()[0][0])
+        (self.q.packed / "po-awarii").mkdir()
+        self.q.clean()
+        self.assertFalse(list(self.q.packed.iterdir()))
+        with self.assertRaises(ValueError):
+            self.q.add_folder("0" * 64, entries, total)
+        self.assertFalse(list(self.q.packed.iterdir()))
+        with patch("extras.shutil.disk_usage", return_value=SimpleNamespace(free=total)), \
+                self.assertRaisesRegex(ValueError, "miejsca"):
+            self.q.add_folder(self.key, entries, total)
+
+    def test_profile_is_never_packed(self):
+        for source in (self.a.path, self.a.path.parent, self.a.inbox):
+            with self.assertRaises(ValueError):
+                survey(source, self.a.path)
+
+    def test_links_and_changes(self):
+        entries, _, _ = self.survey()
+        target = self.path / "x.zip"
+        (self.source / "abc.txt").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "abc.txt"):
+            pack_folder(entries, target)
+        self.assertFalse(target.exists())
+        # A name that existed before is never replaced or deleted.
+        target.write_bytes(b"mine")
         with self.assertRaises(FileExistsError):
-            self.pack(self.source, self.target, self.home)
-
-    def test_refuse_private_or_nested(self):
-        for target, private in ((self.source / "self.zip", self.home),
-                                (self.target, self.source / "profile")):
-            with self.assertRaises(ValueError):
-                self.pack(self.source, target, private)
-            self.assertFalse(target.exists())
-        for name in (".env", "private.pem", "activity.db"):
-            path = self.source / name
-            path.touch()
-            with self.assertRaises(ValueError):
-                self.pack(self.source, self.target, self.home)
-            self.assertFalse(self.target.exists())
-            path.unlink()
-
-    def test_skip_links(self):
+            pack_folder(self.survey()[0], target)
+        self.assertEqual(target.read_bytes(), b"mine")
+        with patch("extras.FOLDER_ENTRIES", 2), self.assertRaisesRegex(ValueError, "za duży"):
+            self.survey()
+        with patch("extras.FOLDER_BYTES", 10), self.assertRaisesRegex(ValueError, "4 GB"):
+            self.survey()
         try:
-            (self.source / "alias").symlink_to(self.source / "abc.txt")
+            (self.source / "link").symlink_to(self.path)
         except OSError:
             self.skipTest("symlinks unavailable")
-        with self.assertRaises(ValueError):
-            self.pack(self.source, self.target, self.home)
-        self.assertFalse(self.target.exists())
+        with self.assertRaisesRegex(ValueError, "link"):
+            self.survey()
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_hidden_windows_files_are_skipped(self):
+        for name in ("desktop.ini", "Thumbs.db"):
+            path = self.source / name
+            path.write_bytes(b"x")
+            self.assertTrue(ctypes.windll.kernel32.SetFileAttributesW(str(path), 6))
+        entries, _, skipped = self.survey()
+        self.assertEqual(skipped, 2)
+        self.assertFalse([e for e in entries if e[0].name in ("desktop.ini", "Thumbs.db")])

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="pl">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="theme-color" content="#111f2e">
@@ -10,9 +10,16 @@
 <title>Peerweft · Połącz telefon</title>
 <link rel="stylesheet" href="style.css">
 <main>
-<header><svg viewBox="0 0 42 42" width="38" aria-hidden="true"><path d="M9 29 20 9 33 29Z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="29" r="6"/><circle cx="20" cy="9" r="6"/><circle cx="33" cy="29" r="6"/></svg>Peerweft <small>WEB</small></header>
+<header><svg viewBox="0 0 42 42" width="32" aria-hidden="true"><path d="M9 29 20 9 33 29Z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="29" r="6"/><circle cx="20" cy="9" r="6"/><circle cx="33" cy="29" r="6"/></svg>Peerweft <small>WEB</small></header>
 <section>
+<div id="link" data-state="idle">
+<figure><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="14" y="5" width="20" height="38" rx="5"/><path d="M21 37h6"/></svg><figcaption>Ten telefon</figcaption></figure>
+<svg id="line" viewBox="0 0 120 48" aria-hidden="true"><path class="wire" d="M4 24h112"/><circle class="disc" cx="60" cy="24" r="15"/>
+<path class="mark yes" d="m53 24 5 6 10-12"/><path class="mark ask" d="M55 20a5 5 0 1 1 7 5q-2 1-2 3m0 4v.2"/><path class="mark warn" d="M60 16v9m0 6v.2"/><path class="mark no" d="m54 18 12 12m0-12-12 12"/><path class="mark wait" d="M53 24h.2m6.8 0h.2m6.8 0h.2"/></svg>
+<figure><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="5" y="8" width="38" height="25" rx="4"/><path d="M17 41h14m-7-8v8"/></svg><figcaption>Ten komputer</figcaption></figure>
+</div>
 <p id="status" role="status">Uruchamianie…</p>
+<p id="quality" hidden></p>
 <div id="start">
 <h1>Połącz telefon</h1>
 <p id="intro">Na komputerze wybierz „Połącz telefon” i zeskanuj kod QR aparatem.</p>
@@ -35,16 +42,16 @@
 <p>Jeśli komputer pokazuje te same cztery grupy, zatwierdź połączenie na komputerze. Jeśli kod jest inny, zakończ sesję.</p>
 </div>
 <div id="live" hidden>
-<label id="choose" class="button">Wyślij zdjęcia i pliki<input id="pick" type="file" multiple></label>
+<label id="choose" class="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6m-6 6 6-6 6 6"/></svg>Wyślij zdjęcia i pliki<input id="pick" type="file" multiple></label>
 <ul id="files"></ul>
-<details id="chat"><summary>Wiadomości</summary>
+<details id="chat"><summary>Wiadomości<span id="unread" hidden></span></summary>
 <div role="log" id="history"></div>
-<form><input aria-label="Wiadomość" id="message" maxlength="1024" autocomplete="off" required placeholder="Napisz wiadomość…"><button>Wyślij</button></form>
+<form><input aria-label="Wiadomość" enterkeyhint="send" id="message" maxlength="1024" autocomplete="off" required placeholder="Napisz wiadomość…"><button>Wyślij</button></form>
 </details>
 <p id="hint">Zostaw tę kartę otwartą i nie wygaszaj ekranu. Odebrane pliki zapisz przed zakończeniem sesji.</p>
 </div>
 <button id="stop" class="quiet" hidden>Zakończ sesję</button>
-<button id="restart" class="quiet" hidden>Użyj nowego kodu</button>
+<button id="restart" hidden>Użyj nowego kodu</button>
 </section>
 <footer>Sesja gościnna · Bez zapisywania historii</footer>
 </main>

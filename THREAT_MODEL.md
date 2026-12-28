@@ -37,7 +37,6 @@ Reviewed against [bc0bae8](https://github.com/PatrykDz95/peerweft/commit/bc0bae8
 | Direct connection | Invitation signed by the paired key, then the same mutual TLS inside | `invitation.py`, `direct.py` |
 | Private DNS | Loopback only, private zone only | `private_dns.py` |
 | Identity key | Encrypted at rest, fails closed | `keystore.py` |
-| Native test application | Its own profile and key. The same TLS rules, pairing exchange and message checks. One pairing port that exists only with an invitation | `native/` |
 | Load | Budgets per device, separate places for strangers, whole-message timeouts | `Node.greet`, `Node.enter`, `policy.blood` |
 
 ## Open findings
@@ -51,10 +50,6 @@ Encrypting an existing profile replaces the file. Old blocks on a drive, snapsho
 ### F8 · Low · Received files are not encrypted (S3)
 
 Received files, the names of paired devices and the paths in the queue are readable for someone with a copy of the profile folder. Use full-disk encryption.
-
-### F18 · Low · The native test application serves one caller at a time (S8)
-
-A stranger in the network can hold its data port for two seconds per connection, a paired device for as long as a question or a transfer lasts. Paired devices then see it as unreachable. Nobody gets further by this. Blood 0.0.23 cannot call OpenSSL from several threads. The application also has no renewal, so its certificate ends after one year, and it does not encrypt the list of devices. The daily desktop is not affected.
 
 ## Fixed findings
 
@@ -168,17 +163,27 @@ channel used to forward it. The comparison must use an authenticated channel.
 
 ## Desktop convenience controls
 
-Cancellation removes one persistent queue entry and stops its specific worker
-at the next check. A blocked socket, connection or hash may finish first.
-It cannot retract delivered bytes. The receiver treats interruption like a
-disconnect and retains private resumable parts under its normal expiry policy.
+Either side can end one transfer. The sender removes its queue entry, the
+receiver deletes its unfinished file. Both close the connection at once, also
+while the other person still decides. A running hash, or on Windows a write to
+a peer that has stopped reading, finishes or times out first.
+Delivered bytes cannot be retracted. The receiver answers the next automatic
+attempt for the same file within ten minutes with a refusal, without a question.
+After a lost connection the receiver keeps the private part for a resume.
 
-Folder sending creates a user-selected new ZIP outside the source and profile.
-Confirm the destination peer and local copy first. Use only a stable trusted
-source. Reject links, reparse points, hidden or ambiguous names, profile data,
-non-regular entries, nested targets, over 10,000 entries, depth over 32 and
-payloads above 4 GiB. Never auto-extract on receipt. The ZIP is unencrypted
-on disk. Concurrent hostile local filesystem changes are outside this model.
+Another thread ends a TLS connection only through `wire.hang_up`. Python's
+`SSLSocket.shutdown` drops the encryption before it closes the socket, so the
+transfer thread could have sent or accepted plain bytes in between.
+
+Folder sending first lists the folder and asks with the number of files, the
+size and the device. It then packs exactly the listed files into a ZIP in the
+profile, readable only by the user, and deletes it with the queue entry or at
+the next start. Hidden and system files are skipped and counted, for example
+`.env`, `.git` or `desktop.ini`. Links, reparse points, other volumes, special
+files, ambiguous names, the profile itself, over 10,000 entries, depth over 32
+and more than 4 GB are refused. A file that changes meanwhile ends the packing.
+The receiver never unpacks by itself. The ZIP is unencrypted on disk like the
+source. Concurrent hostile local filesystem changes are outside this model.
 
 The optional Windows shortcut starts only the packaged launcher after consent.
 No service, elevation or background installation. Keep the unpacked application

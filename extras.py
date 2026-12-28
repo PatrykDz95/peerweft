@@ -1,12 +1,16 @@
 import json
-import threading
+import os
+import secrets
+import shutil
+import stat
 import time
+import zipfile
 from enum import IntEnum
 from pathlib import Path
 
 from keystore import replace
-from node import bg
-from wire import core
+from node import RESERVE, bg
+from wire import Halt, core, filename
 
 
 class Backup:
@@ -111,6 +115,7 @@ class Outbox:
         self.retries = {}
         self.active = set()
         self.sending = {}
+        self.packed, self.packing = node.path / "outgoing", set()
         # A worker may still finish an entry after the UI removed it.
         # Never assign that ID to another file, even when the queue is empty.
         with node.lock, node.db as db:
@@ -143,6 +148,36 @@ class Outbox:
                     "insert into queue(peer,path,size,stamp,state) values(?,?,?,?,?)",
                     (k, str(f), st.st_size, st.st_mtime_ns, "ready"),
                 )
+
+    def add_folder(self, k, entries, total):
+        """Queue a private ZIP of a surveyed folder. It goes away with its entry."""
+        if shutil.disk_usage(self.n.path).free < total + RESERVE:
+            raise ValueError("Za mało miejsca na dysku, aby spakować folder")
+        place = self.packed / secrets.token_hex(8)
+        self.packing.add(place.name)
+        place.mkdir(parents=True, mode=0o700)
+        target = place / (entries[0][1] + ".zip")
+        try:
+            pack_folder(entries, target, lambda: not self.n.closed.is_set())
+            with self.n.lock:
+                if self.n.closed.is_set() or k not in self.n.peers:
+                    raise ValueError("Urządzenie nie jest już dostępne")
+                self.add(k, [target])
+        except BaseException:
+            shutil.rmtree(place, ignore_errors=True)
+            raise
+        finally:
+            self.packing.discard(place.name)
+
+    def clean(self):
+        """Delete packed folders that no entry needs, also after a crash."""
+        with self.n.lock:
+            if self.n.closed.is_set() or not self.packed.is_dir():
+                return
+            needed = {Path(row[2]).parent.name for row in self.items()}
+            for place in self.packed.iterdir():
+                if place.name not in needed and place.name not in self.packing:
+                    shutil.rmtree(place, ignore_errors=True)
 
     def items(self):
         with self.n.lock:
@@ -215,7 +250,7 @@ class Outbox:
                     if i in self.sending or not self.n.db.execute(
                             "select 1 from queue where id=?", (i,)).fetchone():
                         continue
-                    stop = self.sending[i] = threading.Event()
+                    stop = self.sending[i] = Halt()
                 try:
                     self.n.push(k, f, stop)
                     self.remove(i)
@@ -242,6 +277,7 @@ class Outbox:
         # One worker per device, so that a pending approval or a slow transfer
         # does not hold back files for the others.
         while not self.n.closed.wait(2):
+            self.clean()
             for k in {row[1] for row in self.items()}:
                 with self.n.lock:
                     if k in self.active:
@@ -256,70 +292,87 @@ class Outbox:
             with self.n.lock:
                 self.active.discard(k)
 
-def pack_folder(source, target, private):
-    """Create one user-owned snapshot. No extraction and no new wire operations."""
-    import os
-    import stat
-    import zipfile
-    from wire import filename
 
-    source, target = Path(source), Path(target)
+FOLDER_ENTRIES, FOLDER_DEPTH, FOLDER_BYTES = 10000, 32, 4 * 1024**3
+
+
+def hidden(path, meta):
+    """Files that a person does not see, for example desktop.ini or .env."""
+    flags = stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM
+    return path.name.startswith(".") or bool(getattr(meta, "st_file_attributes", 0) & flags)
+
+
+def survey(source, private):
+    """List what a folder contains. Returns the files, their size and the skipped ones."""
+    source = Path(source)
     root, profile = source.resolve(strict=True), Path(private).resolve()
-    if (source.is_symlink() or source.is_junction() or not root.is_dir()
-            or root.is_relative_to(profile) or profile.is_relative_to(root)
-            or target.resolve().is_relative_to(root) or target.resolve().is_relative_to(profile)):
-        raise ValueError("Wybierz osobny folder i zapisz ZIP poza nim i profilem Peerweft.")
-    filename(target.name)
-    if target.suffix.lower() != ".zip":
-        raise ValueError("Wybierz nowy plik ZIP.")
-    names = set()
-    total = 0
+    if source.is_symlink() or source.is_junction() or not root.is_dir() or not root.name:
+        raise ValueError("Wybierz zwykły folder")
+    if root.is_relative_to(profile) or profile.is_relative_to(root):
+        raise ValueError("Ten folder zawiera profil Peerweft. Wybierz inny")
+    device, seen = root.stat().st_dev, set()
+    entries, skipped, total = [], 0, 0
 
-    def visit(path, archive, depth):
-        nonlocal total
-        if depth > 32 or len(names) >= 10000:
-            raise ValueError("Folder przekracza limit 10 000 pozycji lub 32 poziomów.")
-        filename(path.name)
+    def visit(path, depth):
+        nonlocal skipped, total
         name = path.relative_to(root.parent).as_posix()
         meta = path.lstat()
-        flags = getattr(meta, "st_file_attributes", 0)
-        if (flags & (stat.FILE_ATTRIBUTE_REPARSE_POINT | stat.FILE_ATTRIBUTE_HIDDEN)
-                or name.casefold() in names or path.resolve(strict=True) != path
-                or meta.st_dev != root_device or path.name.casefold() in {
-                    "private.pem", "key-store.json", "active-profile", "activity.db"}):
-            raise ValueError("Folder zawiera ukryte, niejednoznaczne lub chronione dane.")
-        names.add(name.casefold())
-        if stat.S_ISDIR(meta.st_mode):
-            archive.mkdir(name)
-            for child in path.iterdir():
-                visit(child, archive, depth + 1)
+        if depth and hidden(path, meta):
+            skipped += 1
             return
-        if not stat.S_ISREG(meta.st_mode) or meta.st_nlink != 1:
-            raise ValueError("Folder może zawierać tylko zwykłe pliki i katalogi.")
+        folder = stat.S_ISDIR(meta.st_mode)
+        flags = getattr(meta, "st_file_attributes", 0)
+        if not folder and not stat.S_ISREG(meta.st_mode) or flags & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError(f"{name}: folder może zawierać tylko zwykłe pliki, bez skrótów systemowych")
+        if meta.st_dev != device:
+            raise ValueError(f"{name}: ten podfolder leży na innym dysku")
+        try:
+            filename(path.name)
+        except ValueError:
+            raise ValueError(f"{name}: tej nazwy nie można bezpiecznie zapisać na innym komputerze") from None
+        if name.casefold() in seen:
+            raise ValueError(f"{name}: dwie nazwy różnią się tylko wielkością liter")
+        seen.add(name.casefold())
+        entries.append((path, name, folder, meta))
+        if len(entries) > FOLDER_ENTRIES or depth > FOLDER_DEPTH:
+            raise ValueError("Folder jest za duży: najwyżej 10 000 pozycji i 32 poziomy")
+        if folder:
+            for child in sorted(path.iterdir()):
+                visit(child, depth + 1)
+            return
         total += meta.st_size
-        if total > 4 * 1024**3:
-            raise ValueError("Folder przekracza limit 4 GB.")
-        with path.open("rb") as src:
-            if not os.path.samestat(meta, os.fstat(src.fileno())):
-                raise ValueError("Plik zmienił się podczas pakowania.")
-            with archive.open(name, "w", force_zip64=True) as dst:
-                remaining = meta.st_size
-                while remaining:
-                    data = src.read(min(remaining, 262144))
-                    if not data:
-                        raise ValueError("Plik zmienił się podczas pakowania.")
-                    dst.write(data)
-                    remaining -= len(data)
-                if src.read(1) or os.fstat(src.fileno()).st_mtime_ns != meta.st_mtime_ns:
-                    raise ValueError("Plik zmienił się podczas pakowania.")
+        if total > FOLDER_BYTES:
+            raise ValueError("Folder przekracza 4 GB. Wyślij go w częściach")
 
-    root_device = root.stat().st_dev
+    visit(root, 0)
+    return entries, total, skipped
+
+
+def pack_folder(entries, target, running=lambda: True):
+    """Write the listed files into a new ZIP. The receiver never unpacks it by itself."""
+    changed = "Plik zmienił się podczas pakowania: "
     with open(target, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as stream:
         try:
             with zipfile.ZipFile(stream, "w") as archive:
-                visit(root, archive, 0)
-            stream.flush()
+                for path, name, folder, meta in entries:
+                    if folder:
+                        archive.mkdir(name)
+                        continue
+                    with path.open("rb") as src, archive.open(name, "w", force_zip64=True) as dst:
+                        if not os.path.samestat(meta, os.fstat(src.fileno())):
+                            raise ValueError(changed + name)
+                        left = meta.st_size
+                        while left:
+                            if not running():
+                                raise ConnectionAbortedError("Przerwano")
+                            data = src.read(min(left, 262144))
+                            if not data:
+                                raise ValueError(changed + name)
+                            dst.write(data)
+                            left -= len(data)
+                        if src.read(1) or os.fstat(src.fileno()).st_mtime_ns != meta.st_mtime_ns:
+                            raise ValueError(changed + name)
         except BaseException:
             stream.close()
-            target.unlink(missing_ok=True)
+            Path(target).unlink(missing_ok=True)
             raise

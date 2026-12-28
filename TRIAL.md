@@ -52,16 +52,3 @@ This is steps W3 and W4 of [ROADMAP.md](ROADMAP.md). Start with an iPhone and a 
 ## Result template
 
 Record only OS versions, Peerweft commit, test names, pass/fail/skipped, and a short description of the first unexpected result. Omit IP addresses, device names, pairing codes, keys, profiles, chat logs and screenshots of personal files. Leave hardware results unchecked until actually observed.
-
-## Native test application
-
-Use the unsigned test build of [native/](native) on a Windows computer that you own and the desktop on a second one. Read `CZYTAJ.txt` in its folder first. Compare the SHA-256 of the archive before you extract it.
-
-| Check | Action | Expected result |
-| --- | --- | --- |
-| First start | Start the program and allow it in the firewall for private networks only. | The window shows the address of this computer. |
-| Pairing | Click “Zaproś urządzenie” and type one of the shown addresses into the desktop. Decline once, then repeat and accept. | The same code on both screens. After the refusal neither side trusts the other. |
-| Other direction | Remove the device on both sides. Open an invitation on the desktop and type its address here. | The same result. |
-| Files | Send a photo and a file of at least 1 GB in both directions. | Every file asks first. Name, size and checksum match. |
-| Cancel | Click “Przerwij transfer” during the large file. | No partial file remains in “Odebrane pliki”. |
-| Restart | Close and start both programs. | Pairing and transfers still work. |

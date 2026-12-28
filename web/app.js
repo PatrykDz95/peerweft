@@ -1,13 +1,16 @@
-import { transfers, PART } from "./files.js";
+import { meter, transfers, PART } from "./files.js";
 import { createEngine } from "./engine.js";
 import { LABEL, answer, comparison, invitation, trusted, phoneAnswer } from "./guest.js";
 
 const el = id => document.getElementById(id);
 const show = text => { el("status").textContent = text; };
+// idle, connecting, verifying, connected, interrupted or ended. The text above
+// always says the same. Color is never the only sign.
+const link = state => { el("link").dataset.state = state; };
 const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { fatal: true });
 let fragment = location.hash.slice(1);
 history.replaceState(null, "", location.pathname);
-let code, engine, pc, channel, files, timer;
+let code, engine, pc, channel, files, timer, ticker;
 let phase = "start";
 
 // A hidden tab may lose its lock. A request can also finish after Stop.
@@ -51,6 +54,9 @@ function end(reason) {
   el("resume").onclick = null;
   syncScreen();
   clearTimeout(timer);
+  clearInterval(ticker);
+  link("ended");
+  el("quality").hidden = true;
   code = null;
   files?.close();
   channel?.close();
@@ -70,13 +76,39 @@ function end(reason) {
 el("restart").onclick = () => {
   if (phase === "ended" && !el("restart").hidden) location.replace("/");
 };
+const connected = () => {
+  link("connected");
+  show("Połączono bezpośrednio");
+};
+function interrupted(text) {
+  link("interrupted");
+  el("quality").hidden = true;
+  show(text);
+}
 addEventListener("offline", () => {
-  if (phase === "live") show("Brak sieci. Czekam na powrót połączenia…");
+  if (phase === "live") interrupted("Brak sieci. Czekam na powrót połączenia…");
 });
 addEventListener("online", () => {
-  if (phase === "live") show(pc.connectionState === "connected" ?
-    "Połączono bezpośrednio" : "Sprawdzam połączenie. Po zmianie sieci może być potrzebny nowy kod.");
+  if (phase !== "live") return;
+  if (pc.connectionState === "connected") connected();
+  else interrupted("Sprawdzam połączenie. Po zmianie sieci może być potrzebny nowy kod.");
 });
+
+// Once a second: fresh speeds and the round trip that the browser measured.
+async function tick() {
+  for (const file of moving) speed(file);
+  let trip = null;
+  try {
+    const stats = await pc.getStats();
+    for (const s of stats.values()) {
+      if (s.type === "candidate-pair" && s.nominated && s.state === "succeeded" &&
+          Number.isFinite(s.currentRoundTripTime)) trip = s.currentRoundTripTime;
+    }
+  } catch { /* Not every browser has these numbers. Show none then. */ }
+  if (phase !== "live") return;
+  el("quality").hidden = trip === null || el("link").dataset.state !== "connected";
+  if (trip !== null) el("quality").textContent = "Opóźnienie " + Math.max(1, Math.round(trip * 1000)) + "\u00a0ms";
+}
 el("stop").onclick = () => end("Sesja zakończona.");
 // A second code opened in the same tab would otherwise change only the address.
 addEventListener("hashchange", () => { if (location.hash) location.reload(); });
@@ -90,11 +122,21 @@ function send(kind, data) {
 }
 
 // Messages.
+let unread = 0;
+el("chat").ontoggle = () => {
+  if (!el("chat").open) return;
+  unread = 0;
+  el("unread").hidden = true;
+  el("history").scrollTop = el("history").scrollHeight;
+};
 function log(text, mine = false) {
   const box = el("history"), row = document.createElement("p");
   row.textContent = text;
   if (mine) row.className = "mine";
-  else el("chat").open = true;
+  else if (!el("chat").open) {
+    el("unread").textContent = ++unread;
+    el("unread").hidden = false;
+  }
   box.append(row);
   if (box.children.length > 200) box.firstChild.remove();
   box.scrollTop = box.scrollHeight;
@@ -113,7 +155,19 @@ const UNITS = ["B", "kB", "MB", "GB"];
 function bytes(n) {
   let unit = 0;
   while (n >= 1000 && unit < 3) { n /= 1000; unit++; }
-  return n.toLocaleString("pl", { maximumFractionDigits: unit && n < 100 ? 1 : 0 }) + " " + UNITS[unit];
+  return n.toLocaleString("pl", { maximumFractionDigits: unit && n < 100 ? 1 : 0 }) + "\u00a0" + UNITS[unit];
+}
+const moving = new Set();
+function left(seconds) {
+  if (seconds < 60) return "ok.\u00a0" + Math.max(1, Math.ceil(seconds)) + "\u00a0s";
+  return "ok.\u00a0" + Math.ceil(seconds / 60) + "\u00a0min";
+}
+// Only measured numbers. A stalled file shows no speed.
+function speed(file) {
+  const pos = file.moved, rate = file.meter.rate();
+  let text = bytes(pos) + " z " + bytes(file.size);
+  if (rate && pos < file.size) text += " · " + bytes(rate) + "/s · " + left((file.size - pos) / rate);
+  file.row.note.textContent = text;
 }
 const PHOTOS = { jpg: "jpeg", jpeg: "jpeg", png: "png", gif: "gif", webp: "webp", heic: "heic", avif: "avif" };
 const ENDED = {
@@ -139,6 +193,8 @@ function addRow(file) {
 function update(kind, file, value) {
   if (!file.row) addRow(file);
   const { row, note, bar, choice, link, image, cancel } = file.row;
+  row.dataset.state = kind;
+  if (kind !== "progress") moving.delete(file);
   choice.hidden = kind !== "asked";
   bar.hidden = kind !== "progress";
   if (kind === "queued") note.textContent = bytes(file.size) + " · w kolejce";
@@ -146,7 +202,13 @@ function update(kind, file, value) {
   else if (kind === "asked") note.textContent = bytes(file.size) + " · komputer chce wysłać ten plik";
   else if (kind === "progress") {
     bar.value = file.size ? value / file.size : 1;
-    note.textContent = bytes(value) + " z " + bytes(file.size);
+    file.meter ||= meter();
+    file.meter.add(value);
+    file.moved = value;
+    if (!moving.has(file)) {
+      moving.add(file);
+      speed(file);
+    }
   } else {
     row.classList.add("done");
     note.textContent = bytes(file.size) + " · " + (ENDED[kind] || "Odebrano i sprawdzono");
@@ -199,7 +261,9 @@ function receive({ data }) {
     phase = "live";
     files = transfers(engine, data => send(4, data), update);
     screen("live");
-    show("Połączono bezpośrednio");
+    connected();
+    ticker = setInterval(tick, 1000);
+    tick();
     // Only pages over HTTPS may keep the screen on.
     syncScreen();
   } catch {
@@ -224,6 +288,7 @@ el("connect").onclick = async () => {
   if (phase !== "ready") return;
   phase = "connecting";
   el("connect").hidden = true;
+  link("connecting");
   show("Łączenie…");
   timer = setTimeout(() => end(nowhere), 20000);
   try {
@@ -237,13 +302,15 @@ el("connect").onclick = async () => {
       send(3, encoder.encode(code.secret));
       clearTimeout(timer);
       timer = setTimeout(() => end("Komputer nie zatwierdził połączenia."), 40000);
+      link("verifying");
       show("Czekam na zgodę komputera");
       screen("check");
     };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === "failed") end(phase === "live" ? "Utracono połączenie. Po zmianie sieci użyj nowego kodu." : nowhere);
       else if (phase === "live") {
-        show(pc.connectionState === "connected" ? "Połączono bezpośrednio" : "Wznawiam połączenie…");
+        if (pc.connectionState === "connected") connected();
+        else interrupted("Wznawiam połączenie…");
       }
     };
     const offer = await pc.createOffer();

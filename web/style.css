@@ -1,39 +1,99 @@
+/* Sizes in rem follow the text size that the person chose for the phone. */
+:root{--ink:#ebf4fa;--soft:#b4c6d6;--mint:#6be0c3;--deep:#072321;--panel:#111f2e;--card:#1a2d3d;--edge:#335164;--warn:#ffd08a;--stop:#ffbfae;color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;color:#ebf4fa;background:radial-gradient(ellipse at top,#163548,transparent 70%),#09121e;min-height:100vh;font:16px/1.5 system-ui,sans-serif}
-main{width:min(100%,520px);margin:auto;padding:24px 16px}
-header{display:flex;align-items:center;gap:12px;font-size:23px;font-weight:700;margin-bottom:24px}
-small{margin-left:auto;color:#6be0c3;letter-spacing:1px;font-size:13px}
-svg{color:#6be0c3;fill:#6be0c3}
-section{padding:22px;border:1px solid #335164;border-radius:22px;background:#111f2e}
-h1{font-size:27px;line-height:1.2;letter-spacing:-.7px;margin:14px 0}
-p,footer{color:#b4c6d6}
-#status{margin:0;color:#6be0c3;font-size:15px}
-input,button,.button{display:block;width:100%;margin-top:10px;padding:13px;border-radius:12px;font:inherit;border:1px solid #426176;background:#0a1623;color:inherit}
-button,.button{color:#072321;background:#6be0c3;border-color:#6be0c3;font-weight:700;text-align:center;cursor:pointer}
-.quiet{background:transparent;color:#b4c6d6;border-color:#426176}
-#stop{color:#ffbfae;margin-top:18px}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{margin:0;color:var(--ink);background:radial-gradient(ellipse at top,#163548,transparent 70%) no-repeat,#09121e;min-height:100vh;min-height:100dvh;font:1rem/1.5 system-ui,sans-serif}
+main{display:flex;flex-direction:column;gap:16px;width:min(100%,520px);min-height:100vh;min-height:100dvh;margin:auto;
+ padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+header{display:flex;align-items:center;gap:10px;font-size:1.2rem;font-weight:700}
+header svg{color:var(--mint);fill:var(--mint);flex:none}
+small{margin-left:auto;color:var(--mint);letter-spacing:1px;font-size:.8rem}
+section{padding:20px;border:1px solid var(--edge);border-radius:22px;background:var(--panel)}
+h1{font-size:1.6rem;line-height:1.2;letter-spacing:-.02em;margin:20px 0 8px}
+p{margin:0 0 12px}
+p,footer{color:var(--soft)}
+footer{font-size:.8rem;text-align:center;margin-top:auto}
+a{color:var(--mint)}
+
+/* Two devices and what is between them. */
+#link{display:flex;align-items:flex-start;justify-content:center;gap:4px}
+figure{flex:0 1 7rem;min-width:min-content;margin:0;text-align:center}
+figure svg{width:56px;height:56px;fill:#1a2d3d;stroke:var(--ink);stroke-width:2;stroke-linecap:round}
+figcaption{color:var(--soft);font-size:.85rem;line-height:1.3}
+#line{flex:1 1 60px;min-width:36px;max-width:150px;height:56px;fill:none;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;color:#5c7689}
+.wire{stroke:currentColor}
+.disc{fill:var(--panel);stroke:currentColor}
+.mark{display:none;stroke:currentColor}
+[data-state=idle] .wire,[data-state=ended] .wire{stroke-dasharray:1 10}
+[data-state=idle] .disc{display:none}
+[data-state=connecting] #line{color:var(--ink)}
+[data-state=connecting] .wire{stroke-dasharray:8 8;animation:flow .8s linear infinite}
+[data-state=connecting] .wait,[data-state=verifying] .ask,[data-state=connected] .yes,[data-state=interrupted] .warn,[data-state=ended] .no{display:inline}
+[data-state=connecting] .wait{stroke-width:4}
+[data-state=verifying] #line{color:var(--warn)}
+[data-state=verifying] .wire{stroke-dasharray:8 8}
+[data-state=connected] #line{color:var(--mint)}
+[data-state=interrupted] #line{color:var(--warn)}
+[data-state=interrupted] .wire{stroke-dasharray:22 14}
+[data-state=ended] #line{color:var(--stop)}
+@keyframes flow{to{stroke-dashoffset:-16}}
+#status{margin:10px 0 0;color:var(--ink);font-weight:600;text-align:center}
+[data-state=connected]~#status{color:var(--mint)}
+[data-state=ended]~#status{margin:16px 0 4px;font-size:1.1rem}
+#quality{margin:2px 0 0;font-size:.85rem;text-align:center;font-variant-numeric:tabular-nums}
+
+/* Controls. At least 48 pixels high, more with larger text. */
+input,button,.button{display:block;width:100%;min-height:48px;margin-top:10px;padding:12px 14px;border:1px solid #426176;border-radius:14px;font:inherit;background:#0a1623;color:inherit}
+input::placeholder{color:#8fa5b8;opacity:1}
+label{display:block}
+button,.button{color:var(--deep);background:var(--mint);border-color:var(--mint);font-weight:700;text-align:center;cursor:pointer;touch-action:manipulation}
+button:active,.button:active{filter:brightness(.88)}
+.quiet{background:transparent;color:var(--soft);border-color:#426176}
+#stop,#restart{margin-top:20px}
+#stop{color:var(--stop);border-color:#7d5149}
+#choose{display:flex;align-items:center;justify-content:center;gap:10px;min-height:60px;margin-top:20px;font-size:1.1rem}
+#choose svg{width:1.5rem;height:1.5rem;flex:none;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
 /* Hidden from sight, still reachable with a keyboard and a screen reader. */
-#pick{position:absolute;width:1px;height:1px;margin:0;padding:0;opacity:0}
-.button:focus-within,button:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #fff;outline-offset:2px}
-#code{display:block;color:#6be0c3;font:700 clamp(18px,5.6vw,28px) ui-monospace,monospace;text-align:center;padding:12px 0;white-space:nowrap}
-ul{list-style:none;margin:18px 0 0;padding:0}
-li{display:flex;gap:12px;align-items:flex-start;padding:12px;margin-top:8px;border-radius:12px;background:#1a2d3d}
+#pick{position:absolute;width:1px;height:1px;min-height:0;margin:0;padding:0;opacity:0}
+.button:focus-within,button:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #fff;outline-offset:2px}
+
+/* Four groups in one line, or two and two when they do not fit. */
+#code{display:block;margin:12px 0;padding:16px 8px;border-radius:14px;background:#0a1623;color:var(--mint);font:700 clamp(1.15rem,6vw,1.75rem)/1.6 ui-monospace,monospace;text-align:center;text-wrap:balance}
+
+/* Files. */
+ul{list-style:none;margin:14px 0 0;padding:0}
+li{display:flex;gap:12px;align-items:flex-start;padding:12px 8px 12px 14px;margin-top:8px;border-radius:14px;background:var(--card)}
 li div{flex:1;min-width:0}
 li b,li span,li a{display:block;overflow-wrap:anywhere}
-li b{font-weight:600}
-li span{color:#b4c6d6;font-size:14px}
-li img{width:84px;max-height:120px;object-fit:cover;border-radius:8px}
+li b{font-weight:600;line-height:1.35}
+li span{margin-top:2px;color:var(--soft);font-size:.875rem;font-variant-numeric:tabular-nums}
+li img{width:72px;max-height:110px;object-fit:cover;border-radius:8px}
 li p{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
-li p button{flex:1 1 auto;width:auto;margin:0;padding:11px 12px}
+li p button{flex:1 1 auto;width:auto;margin:0}
 li .accept{flex-basis:100%}
-li a{margin-top:8px;font-weight:700}
-.cancel{width:44px;height:44px;margin:0;padding:0;flex:none}
-progress{width:100%;height:8px;margin-top:8px;accent-color:#6be0c3}
-summary{padding:14px 0 4px;cursor:pointer;font-weight:600}
-#history{max-height:42vh;overflow:auto;overflow-wrap:anywhere}
-#history p{padding:10px 12px;margin:8px 0;background:#23384a;border-radius:12px}
-#history .mine{margin-left:24px;background:#144441;color:white}
-#hint,footer{font-size:13px}
-footer{text-align:center;margin-top:20px}
-a{color:#6be0c3}
+/* “Odrzuć” does the same and has a name. */
+li[data-state=asked] .cancel{display:none}
+li[data-state=asked]{padding-right:14px}
+li a{display:flex;align-items:center;justify-content:center;min-height:48px;margin-top:10px;padding:10px;border:1px solid var(--mint);border-radius:14px;font-weight:700;text-align:center;text-decoration:none}
+.cancel{width:48px;height:48px;margin:0;padding:0;flex:none;border-color:transparent}
+progress{display:block;appearance:none;width:100%;height:8px;margin-top:10px;border:0;border-radius:4px;overflow:hidden;background:#0a1623}
+progress::-webkit-progress-bar{background:#0a1623}
+progress::-webkit-progress-value{background:var(--mint)}
+progress::-moz-progress-bar{background:var(--mint)}
+
+/* Messages. */
+#chat{margin-top:16px;border-top:1px solid var(--edge)}
+summary{display:flex;align-items:center;gap:10px;min-height:52px;cursor:pointer;font-weight:600;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"";width:9px;height:9px;margin:0 6px 4px auto;border:solid var(--soft);border-width:0 2px 2px 0;transform:rotate(45deg)}
+[open]>summary::after{margin-bottom:-4px;transform:rotate(225deg)}
+#unread{min-width:1.6rem;padding:1px 7px;border-radius:1rem;background:var(--mint);color:var(--deep);font-size:.85rem;text-align:center}
+#history{max-height:38vh;max-height:38dvh;overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}
+#history p{margin:8px 40px 0 0;padding:9px 13px;background:#23384a;border-radius:14px;color:var(--ink)}
+#history .mine{margin:8px 0 0 40px;background:#144441}
+form{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+form input{flex:1 1 10rem;width:auto;min-width:0;margin:0}
+form button{flex:0 1 auto;width:auto;margin:0}
+#hint{margin:16px 0 0;font-size:.85rem}
 [hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){[data-state=connecting] .wire{animation:none}}

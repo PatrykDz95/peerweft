@@ -21,16 +21,21 @@ Using the desktop
   the list switches to its six-device page. Icons depend on device names.
   Mint progress lines show one active transfer per link. Pulsing lines indicate
   availability. Only direct connections appear.
-- “Kolejka” shows pending files and approximate retry delays at opening. Unchanged files resume from the last saved
-  chunk. Retries wait 2 to 60 seconds. Restarting resets the delay. Removing
-  a queue entry does not cancel a transfer already in progress.
+- “Transfery” shows files on their way in both directions and the waiting ones.
+  “Przerwij” stops a transfer at once, on the sending or the receiving side.
+  Data that the other side already has cannot be taken back. Unchanged files
+  resume from the last saved chunk after a lost connection. Retries wait 2 to
+  60 seconds. Restarting resets the delay.
+- “Wyślij folder”, or a folder dropped on a device, sends one ZIP file. Peerweft
+  first shows the number of files and skips hidden ones. The limit is 4 GB. The
+  temporary copy disappears with the queue entry. The receiver unpacks the ZIP.
 - “Dostęp i kopie” controls automatic acceptance, local trust and one-way
   folder copies. Every 15 seconds Peerweft checks regular top-level files.
   It skips hidden dotfiles, symbolic links and subdirectories. Conflicting
   versions get a prefix. Deletions do not propagate.
 - “Ustawienia” → “Wyczyść historię” erases messages and transfer entries on
   this computer. Received files stay.
-- “Ustawienia” → “Sieć i prywatny DNS” → “Ukryj ten komputer w sieci lokalnej”
+- “Ustawienia” → “Widoczność w sieci lokalnej” → “Ukryj”
   stops the announcement completely. Others then pair by typing the address.
 - “Kanały” joins a named channel. Click again to send a message. Other
   subscribers can read and relay the content. Use test messages only.
