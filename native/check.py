@@ -220,14 +220,20 @@ def attacks_on_pairing(app, desk):
     ok("Forged commitments")
 
     # A port scan does not use the invitation. Closing it does.
-    worker, port = app.invite()
-    for _ in range(3):
-        with socket.create_connection(("127.0.0.1", port), 2) as raw:
-            raw.sendall(b"GET / HTTP/1.1\r\n\r\n")
-    assert worker.poll() is None and (app.path / "inviting").exists()
-    (app.path / "cancel").touch()
-    assert worker.wait(5) == 22 and not App.open(port)
-    (app.path / "cancel").unlink()
+    took = []
+    for scans in (3, 0, 1, 3, 3):
+        worker, port = app.invite()
+        for _ in range(scans):
+            with socket.create_connection(("127.0.0.1", port), 2) as raw:
+                raw.sendall(b"GET / HTTP/1.1\r\n\r\n")
+        assert worker.poll() is None and (app.path / "inviting").exists()
+        (app.path / "cancel").touch()
+        started = time.monotonic()
+        assert worker.wait(30) == 22 and not App.open(port)
+        took.append(round(time.monotonic() - started, 1))
+        (app.path / "cancel").unlink()
+    print("Seconds until a cancelled invitation ended", took, flush=True)
+    assert max(took) < 5
     ok("Scan and cancelled invitation")
 
 
