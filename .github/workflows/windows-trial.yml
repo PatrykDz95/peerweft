@@ -4,12 +4,16 @@ on:
     branches: [main]
     paths: ['*.py', 'web/**', 'peerweft.wasm', 'requirements*.txt', 'win.c', 'build-launcher.sh', '.github/workflows/windows-trial.yml']
   workflow_dispatch:
+    inputs:
+      recipient:
+        description: 'Certificate (base64 of DER) that may open the test build'
+        required: true
 permissions:
   contents: read
 jobs:
   trial:
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -19,4 +23,55 @@ jobs:
           python-version: "3.12"
       - run: 'python -m pip install --only-binary=:all: -r requirements-ci.txt'
       - run: python -m unittest test_windows_trial
-      - run: python windows_trial.py
+      # This branch differs from main 47c0b98 only in this file.
+      - run: python windows_trial.py --revision 47c0b982007b24873ba6fac6de3fd0db8db9f854
+      # Nothing unsigned leaves in the clear. Only the holder of the key can open it.
+      - name: Encrypt for the recipient
+        shell: pwsh
+        env:
+          RECIPIENT: ${{ inputs.recipient }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $openssl = "$env:ProgramFiles\Git\mingw64\bin\openssl.exe"
+          if (!(Test-Path $openssl)) { $openssl = "$env:ProgramFiles\Git\usr\bin\openssl.exe" }
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\to.der", [Convert]::FromBase64String($env:RECIPIENT))
+          & $openssl x509 -inform DER -in "$env:RUNNER_TEMP\to.der" -out "$env:RUNNER_TEMP\to.pem"
+          if ($LASTEXITCODE) { throw 'Invalid certificate' }
+          $zip = 'build/Peerweft-0.4-Windows-x64.zip'
+          & $openssl cms -encrypt -binary -stream -aes-256-cbc -outform DER -in $zip -out "$env:RUNNER_TEMP\app.cms" "$env:RUNNER_TEMP\to.pem"
+          if ($LASTEXITCODE) { throw 'Encryption failed' }
+          "ZIP $((Get-Item $zip).Length) $((Get-FileHash $zip).Hash)"
+          "CMS $((Get-Item "$env:RUNNER_TEMP\app.cms").Length) $((Get-FileHash "$env:RUNNER_TEMP\app.cms").Hash)"
+          if ((Get-Item "$env:RUNNER_TEMP\app.cms").Length -gt 16 * 12582912) { throw 'Too large for the log' }
+      - name: Part 0
+        run: python -c "import base64,os; f=open(os.environ['RUNNER_TEMP']+'/app.cms','rb'); f.seek(0*12582912); b=base64.b64encode(f.read(12582912)).decode(); print('BEGIN part 0'); [print(b[k:k+4096]) for k in range(0,len(b),4096)]; print('END part 0')"
+      - name: Part 1
+        run: python -c "import base64,os; f=open(os.environ['RUNNER_TEMP']+'/app.cms','rb'); f.seek(1*12582912); b=base64.b64encode(f.read(12582912)).decode(); print('BEGIN part 1'); [print(b[k:k+4096]) for k in range(0,len(b),4096)]; print('END part 1')"
+      - name: Part 2
+        run: python -c "import base64,os; f=open(os.environ['RUNNER_TEMP']+'/app.cms','rb'); f.seek(2*12582912); b=base64.b64encode(f.read(12582912)).decode(); print('BEGIN part 2'); [print(b[k:k+4096]) for k in range(0,len(b),4096)]; print('END part 2')"
+      - name: Part 3
+        run: python -c "import base64,os; f=open(os.environ['RUNNER_TEMP']+'/app.cms','rb'); f.seek(3*12582912); b=base64.b64encode(f.read(12582912)).decode(); print('BEGIN part 3'); [print(b[k:k+4096]) for k in range(0,len(b),4096)]; print('END part 3')"
+      - name: Part 4
+        run: python -c "import base64,os; f=open(os.environ['RUNNER_TEMP']+'/app.cms','rb'); f.seek(4*12582912); b=base64.b64encode(f.read(12582912)).decode(); print('BEGIN part 4'); [print(b[k:k+4096]) for k in range(0,len(b),4096)]; print('END part 4')"
+      - name: Part 5
+        run: python -c "import base64,os; f=open(os.environ['RUNNER_TEMP']+'/app.cms','rb'); f.seek(5*12582912); b=base64.b64encode(f.read(12582912)).decode(); print('BEGIN part 5'); [print(b[k:k+4096]) for k in range(0,len(b),4096)]; print('END part 5')"
+      - name: Part 6
+        run: python -c "import base64,os; f=open(os.environ['RUNNER_TEMP']+'/app.cms','rb'); f.seek(6*12582912); b=base64.b64encode(f.read(12582912)).decode(); print('BEGIN part 6'); [print(b[k:k+4096]) for k in range(0,len(b),4096)]; print('END part 6')"
+      - name: Part 7
+        run: python -c "import base64,os; f=open(os.environ['RUNNER_TEMP']+'/app.cms','rb'); f.seek(7*12582912); b=base64.b64encode(f.read(12582912)).decode(); print('BEGIN part 7'); [print(b[k:k+4096]) for k in range(0,len(b),4096)]; print('END part 7')"
+      - name: Part 8
+        run: python -c "import base64,os; f=open(os.environ['RUNNER_TEMP']+'/app.cms','rb'); f.seek(8*12582912); b=base64.b64encode(f.read(12582912)).decode(); print('BEGIN part 8'); [print(b[k:k+4096]) for k in range(0,len(b),4096)]; print('END part 8')"
+      - name: Part 9
+        run: python -c "import base64,os; f=open(os.environ['RUNNER_TEMP']+'/app.cms','rb'); f.seek(9*12582912); b=base64.b64encode(f.read(12582912)).decode(); print('BEGIN part 9'); [print(b[k:k+4096]) for k in range(0,len(b),4096)]; print('END part 9')"
+      - name: Part 10
+        run: python -c "import base64,os; f=open(os.environ['RUNNER_TEMP']+'/app.cms','rb'); f.seek(10*12582912); b=base64.b64encode(f.read(12582912)).decode(); print('BEGIN part 10'); [print(b[k:k+4096]) for k in range(0,len(b),4096)]; print('END part 10')"
+      - name: Part 11
+        run: python -c "import base64,os; f=open(os.environ['RUNNER_TEMP']+'/app.cms','rb'); f.seek(11*12582912); b=base64.b64encode(f.read(12582912)).decode(); print('BEGIN part 11'); [print(b[k:k+4096]) for k in range(0,len(b),4096)]; print('END part 11')"
+      - name: Part 12
+        run: python -c "import base64,os; f=open(os.environ['RUNNER_TEMP']+'/app.cms','rb'); f.seek(12*12582912); b=base64.b64encode(f.read(12582912)).decode(); print('BEGIN part 12'); [print(b[k:k+4096]) for k in range(0,len(b),4096)]; print('END part 12')"
+      - name: Part 13
+        run: python -c "import base64,os; f=open(os.environ['RUNNER_TEMP']+'/app.cms','rb'); f.seek(13*12582912); b=base64.b64encode(f.read(12582912)).decode(); print('BEGIN part 13'); [print(b[k:k+4096]) for k in range(0,len(b),4096)]; print('END part 13')"
+      - name: Part 14
+        run: python -c "import base64,os; f=open(os.environ['RUNNER_TEMP']+'/app.cms','rb'); f.seek(14*12582912); b=base64.b64encode(f.read(12582912)).decode(); print('BEGIN part 14'); [print(b[k:k+4096]) for k in range(0,len(b),4096)]; print('END part 14')"
+      - name: Part 15
+        run: python -c "import base64,os; f=open(os.environ['RUNNER_TEMP']+'/app.cms','rb'); f.seek(15*12582912); b=base64.b64encode(f.read(12582912)).decode(); print('BEGIN part 15'); [print(b[k:k+4096]) for k in range(0,len(b),4096)]; print('END part 15')"
