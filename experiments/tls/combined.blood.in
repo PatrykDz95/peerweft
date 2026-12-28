@@ -30,8 +30,9 @@ pub fn main() -> u8 needs { std.sys.Env } fails { std.sys.IoError, std.Malformed
         "--ask-no" => 5,
         "--ask-close" => 6,
         "--ask-pause" => 7,
+        "--ui-drop" => 8,
         _ => 255
     }
     if scenario==255 {return 9}
-    provide { Win, Wide, Worker, std.sys.SystemFs } { window(false,port,scenario)? }
+    provide { Win, Wide, Drop, Worker, std.sys.SystemFs } { window(false,port,scenario)? }
 }

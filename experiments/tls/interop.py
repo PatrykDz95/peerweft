@@ -323,7 +323,7 @@ def finish(proc, limit):
     return code, time.monotonic() - started
 
 
-def native_sender(binary, mode):
+def native_sender(binary, mode, verb="--send"):
     """A chosen file goes out in pieces. A stop signal works at every point."""
     with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
         local, peer, client, _ = pair_folders(tmp)
@@ -344,7 +344,7 @@ def native_sender(binary, mode):
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
         listener.settimeout(5)
-        proc = subprocess.Popen([binary, str(listener.getsockname()[1]), "--send"], cwd=local)
+        proc = subprocess.Popen([binary, str(listener.getsockname()[1]), verb], cwd=local)
         try:
             with listener.accept()[0] as raw:
                 raw.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
@@ -382,7 +382,7 @@ def native_sender(binary, mode):
                     assert code == expected, (mode, code, took)
                     if mode == "stalled":
                         assert took > 5, took
-            print("native sender", mode, "OK", flush=True)
+            print("native sender", verb, mode, "OK", flush=True)
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -498,6 +498,8 @@ if __name__ == "__main__":
     for mode in ("full", "cancel-waiting", "pause-waiting", "cancel-sending", "shrink", "stalled",
                  "folder", "missing", *(() if sys.platform == "win32" else ("link",))):
         native_sender(Path(sys.argv[1]).resolve(), mode)
+    if sys.platform == "win32":
+        native_sender(Path(sys.argv[1]).resolve(), "full", "--ui-drop")
     for mode in ("listening", "cancel", "pause"):
         native_receiver_stop(Path(sys.argv[1]).resolve(), mode)
     native_stream(Path(sys.argv[1]).resolve(), 60)

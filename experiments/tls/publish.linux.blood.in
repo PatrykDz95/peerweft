@@ -6,7 +6,7 @@ extern service MoveFile {
 }
 
 // Received files are created without execute permission. Linux needs no mark.
-fn mark_origin(_part:str) needs { std.sys.Fs } {}
+fn mark_origin(_part:str) needs { MoveFile } {}
 
 fn publish(part:str,target:str) -> bool needs { MoveFile, std.mem.Arena } {
     let from=std.ffi.CStr.from_str(part) ?? c""

@@ -9,11 +9,11 @@ try {
     Copy-Item "$PSScriptRoot/profile.blood","$root/experiments/windows/storage.blood" .
     Copy-Item "$PSScriptRoot/combined.blood.in" entry.blood
     Copy-Item "$PSScriptRoot/publish.windows.blood.in" publish.blood
-    foreach ($module in 'host','worker','question','text') { Copy-Item "$root/experiments/windows/$module.blood" . }
+    foreach ($module in 'host','worker','question','text','drop') { Copy-Item "$root/experiments/windows/$module.blood" . }
     $win = Get-Content -Raw "$root/experiments/windows/package.blood"
     $symbols = [regex]::Match($win, 'symbols: \[(.*)\]').Groups[1].Value
     $manifest = Get-Content -Raw "$PSScriptRoot/package.blood"
-    $manifest.Replace('"pw_*"', $symbols).Replace('"renameat2"', '"MoveFileExW"').Replace('"libssl"', '"user32","kernel32","libssl"') |
+    $manifest.Replace('"pw_*"', $symbols).Replace('"renameat2"', '"MoveFileExW","CreateFileW","WriteFile"').Replace('"libssl"', '"user32","kernel32","shell32","libssl"') |
         Set-Content -Encoding utf8NoBOM package.blood
     foreach ($module in 'engine','main','map','policy','protocol','hash') {
         $src = Get-Content -Raw -Encoding utf8 "$root/$module.blood"
