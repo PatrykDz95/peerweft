@@ -263,3 +263,10 @@ Only 256 recent source records stay in process memory. Shared addresses may
 share a cooldown. Rotation or restart may evict it. Already admitted work
 can finish. This supplements the single-use invitation and comparison.
 Keep protocol exceptions and source addresses out of the pairing log.
+
+Settings shows the current profile's computers and phone records across
+origins, including inactive records. Validate the displayed phone fields,
+treat legacy grants as empty and recheck the selected record after explicit
+confirmation. Deletion is scoped to the origin and full pin. No change to
+guest access. The security list is a 50-entry memory-only summary of local
+events using fixed labels, not a persistent audit log.

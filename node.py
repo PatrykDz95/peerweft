@@ -11,7 +11,7 @@ import sqlite3
 import ssl
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from pathlib import Path
 
 from zeroconf import IPVersion, ServiceBrowser, ServiceInfo, Zeroconf
@@ -265,6 +265,7 @@ class Node(Discovery):
         self.budgets = {}
         self.questions = {}
         self.expected = {}
+        self.security_events = deque(maxlen=50)
         self.pair_failures = OrderedDict()
         self.onepair = threading.Lock()
         self.near, self.up, self.jobs, self.busy, self.feeds = {}, {}, {}, set(), {}
@@ -469,6 +470,10 @@ class Node(Discovery):
             ).fetchall()
         return [self.entry(*row) for row in rows]
 
+    def security_event(self, label):
+        with self.lock:
+            self.security_events.appendleft(time.strftime("%H:%M") + " · " + label)
+
     def forget(self, k):
         with self.lock:
             self.direct.stop(k)
@@ -487,6 +492,7 @@ class Node(Discovery):
                 ).fetchone():
                     self.db.execute("delete from queue where peer=?", (k,))
             self.save()
+            self.security_event("Usunięto komputer")
 
     def listen(self, s, pairing):
         while not self.closed.is_set():
@@ -638,6 +644,7 @@ class Node(Discovery):
         except (OSError, EOFError, ValueError, KeyError, TypeError, RuntimeError) as e:
             if pairing:
                 blocked = self.pair_failed(ip)
+                self.security_event("Blokada parowania na minutę" if blocked else "Nieudane parowanie")
                 self.log("Parowanie", "Wstrzymano próby z jednego adresu na minutę."
                          if blocked else "Nie udało się sparować urządzenia.")
         finally:
@@ -718,6 +725,7 @@ class Node(Discovery):
                 self.renewal.forget(uid)
                 self.recognize(ip)
                 self.save()
+            self.security_event("Sparowano komputer")
             self.log(name, "Sparowano")
             return uid
         finally:

@@ -349,3 +349,13 @@ unattended approval disabled. N7 and network switching remain open.
 Desktop cooldown implemented. python -m unittest test_node -k pair passed
 6 tests after correcting an initial test selector. Blood check and 36 VM
 tests passed. Next add profile-wide device review and removal.
+
+Review trusted computers and all HTTPS phone origins in Settings. Use
+existing removal paths and reject stale selections. Add a bounded local
+security event list with fixed labels, explicit clearing and no addresses.
+Test cancellation, origin isolation, old schema and malformed records.
+
+Trust manager and bounded event list complete. python gui_test.py passed
+including cancellation, stale grants and same pin under different origins.
+python -m unittest test_web_guest.PhonePins passed 5 tests. Next add
+manual package integrity verification without installation or network.

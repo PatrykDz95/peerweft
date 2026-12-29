@@ -290,6 +290,7 @@ class GuestDialog(QDialog):
         if self.phones and pin and not self.link:
             try:
                 self.phones.forget(pin)
+                self.node.security_event("Usunięto telefon")
             except sqlite3.Error:
                 self.status.setText("Nie udało się usunąć wpisu.")
                 return
@@ -302,6 +303,7 @@ class GuestDialog(QDialog):
             self.stop()
             try:
                 self.phones.forget(pin)
+                self.node.security_event("Usunięto telefon")
             except sqlite3.Error:
                 self.offer()
                 self.status.setText("Rozłączono, ale nie udało się usunąć wpisu.")
@@ -538,6 +540,8 @@ class GuestDialog(QDialog):
         e.acceptProposedAction()
 
     def conclude(self, reason, outcome=None):
+        if outcome in ("pin", "permission", "revoked", "identity", "protocol"):
+            self.node.security_event(FAILURES[outcome])
         self.record(outcome)
         live = self.live
         self.stop()

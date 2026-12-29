@@ -636,6 +636,14 @@ class PhonePins(unittest.TestCase):
         self.store.forget(self.pin)
         self.assertFalse(link.matches())
 
+    def test_review_rejects_malformed_and_legacy_grants(self):
+        self.store.remember(self.pin, "Phone", 1)
+        self.node.db.execute("update phone_pins set grants=8")
+        with self.assertRaises(ValueError):
+            web_guest.Phones.review(self.node)
+        self.node.db.execute("alter table phone_pins drop column grants")
+        self.assertEqual(web_guest.Phones.review(self.node)[0][-1], 0)
+
     def test_migration_grants_nothing(self):
         self.node.db.execute("alter table phone_pins drop column grants")
         self.node.db.execute("insert into phone_pins values(?,?,?,?)",

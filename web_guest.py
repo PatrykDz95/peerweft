@@ -314,6 +314,26 @@ class Phones:
             if "grants" not in {row[1] for row in db.execute("pragma table_info(phone_pins)")}:
                 db.execute("alter table phone_pins add column grants integer not null default 0")
 
+    @classmethod
+    def review(cls, node):
+        """Read all profile origins without requiring a configured web page."""
+        with node.lock:
+            if not node.db.execute(
+                    "select 1 from sqlite_master where type='table' and name='phone_pins'").fetchone():
+                return []
+            has_grants = any(row[1] == "grants" for row in node.db.execute(
+                "pragma table_info(phone_pins)"))
+            rows = node.db.execute(
+                "select origin,pin,alias,created," + ("grants" if has_grants else "0") +
+                " from phone_pins order by origin,alias limit ?", (cls.LIMIT,)).fetchall()
+            for origin, pin, alias, created, grants in rows:
+                if not (isinstance(origin, str) and re.fullmatch(r"https://[a-z0-9.-]{1,253}/", origin)
+                        and isinstance(pin, str) and re.fullmatch(r"[0-9A-F]{64}", pin)
+                        and isinstance(alias, str) and re.fullmatch(r"[\w .-]{1,32}", alias)
+                        and type(created) is int and type(grants) is int and 0 <= grants <= ALL_GRANTS):
+                    raise ValueError("Invalid phone record")
+            return rows
+
     def entries(self):
         with self.node.lock:
             now = int(time.time())

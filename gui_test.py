@@ -552,7 +552,30 @@ with tempfile.TemporaryDirectory() as d:
             w.peer_network(peers[0].uid)
         assert "studio.peerweft.home.arpa" in w.details.text()
         w.select(peers[1].uid)
+        from web_guest import Phones
+        a = Phones(w.n, "https://a.example/")
+        b = Phones(w.n, "https://b.example/")
+        pin = "B" * 64
+        a.remember(pin, "Test", 1)
+        b.remember(pin, "Test", 2)
         settings = Settings(w)
+        settings.buttons["trust"].click()
+        first = ("phone", a.origin, pin)
+        with patch.object(w, "ask_local", return_value=False):
+            settings.buttons[first].click()
+            settings.buttons[("pc", peers[0].uid)].click()
+        assert a.entries() and peers[0].uid in w.n.peers
+        with patch.object(w, "ask_local", return_value=True):
+            a.change(pin, 3)
+            settings.buttons[first].click()
+            assert a.entries()
+            settings.buttons[first].click()
+            assert not a.entries() and b.entries()
+            settings.buttons[("phone", b.origin, pin)].click()
+        assert "Usunięto telefon" in w.n.security_events[0]
+        settings.buttons["events"].click()
+        assert not w.n.security_events
+        settings.buttons["trust"].click()
         assert not {"dns", "stun", "origin", "fresh"} & set(settings.buttons)
         settings.buttons["advanced"].click()
         with patch.object(QInputDialog, "getText", return_value=("studio.peerweft.home.arpa", True)):

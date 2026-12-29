@@ -1,6 +1,8 @@
 """Transfers and settings windows of the desktop."""
 
 import re
+import sqlite3
+import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -142,6 +144,7 @@ class Settings(Panel):
 
     def __init__(self, owner):
         super().__init__(owner, "Ustawienia", 660, 560)
+        self.reviewing = False
         self.advanced = False
         self.buttons = {}
         self.body = None
@@ -178,6 +181,10 @@ class Settings(Panel):
                   "Pokaż" if node.hidden else "Ukryj", ui.toggle_visible)
         self.line(box, "history", "Historia", "Wiadomości i transfery zapisane na tym komputerze.",
                   "Wyczyść", ui.clear_history)
+        self.line(box, "trust", "Zaufane urządzenia", "Komputery, telefony i zdarzenia bezpieczeństwa.",
+                  "Zwiń" if self.reviewing else "Rozwiń", self.toggle_trust)
+        if self.reviewing:
+            self.trust(box)
         box.addWidget(words(ui.key_text()))
 
         self.line(box, "advanced", "Zaawansowane", "DNS, STUN, strona telefonu i nowy profil.",
@@ -227,6 +234,64 @@ class Settings(Panel):
         line.addWidget(button)
         box.addWidget(card)
         self.buttons[ident] = button
+
+    def toggle_trust(self):
+        self.reviewing = not self.reviewing
+
+    def trust(self, box):
+        from web_guest import Phones, CHAT, UPLOAD, DOWNLOAD
+        node = self.ui.n
+        with node.lock:
+            peers = list(node.peers.items())
+            events = list(node.security_events)
+        for key, peer in peers:
+            self.line(box, ("pc", key), peer["name"], "Komputer · " + key, "Usuń",
+                      lambda k=key, p=peer: self.remove_pc(k, p))
+        try:
+            rows = Phones.review(node)
+        except (sqlite3.Error, ValueError):
+            box.addWidget(words("Nie można odczytać listy telefonów."))
+            rows = None
+        if not peers and rows == []:
+            box.addWidget(words("Brak zapisanych urządzeń."))
+        for row in rows or ():
+            origin, pin, alias, created, grants = row
+            rights = ", ".join(label for bit, label in (
+                (CHAT, "czat"), (UPLOAD, "telefon → komputer"), (DOWNLOAD, "komputer → telefon"))
+                if grants & bit) or "brak uprawnień"
+            if not 0 <= time.time() - created < Phones.LIFETIME:
+                rights = "wpis nieaktywny"
+            self.line(box, ("phone", origin, pin), alias, origin + " · " + rights, "Zapomnij",
+                      lambda r=row: self.remove_phone(r))
+        self.line(box, "events", "Bezpieczeństwo · bieżąca sesja",
+                  "\n".join(events) or "Brak zdarzeń.", "Wyczyść", self.clear_events)
+
+    def clear_events(self):
+        with self.ui.n.lock:
+            self.ui.n.security_events.clear()
+
+    def remove_pc(self, key, peer):
+        if not self.ui.ask_local(f"Usunąć komputer {peer['name']} i jego kolejkę transferów?\n{key}"):
+            return
+        with self.ui.n.lock:
+            if self.ui.n.peers.get(key) is not peer:
+                return
+            self.ui.backup.toggle(key)
+            self.ui.n.forget(key)
+
+    def remove_phone(self, row):
+        from web_guest import Phones
+        origin, pin, alias, _, _ = row
+        if not self.ui.ask_local(f"Zapomnieć telefon {alias} na tym komputerze?\n{origin}"):
+            return
+        node = self.ui.n
+        try:
+            with node.lock:
+                if row in Phones.review(node):
+                    Phones(node, origin).forget(pin)
+                    node.security_event("Usunięto telefon")
+        except (sqlite3.Error, ValueError):
+            self.ui.message("Nie udało się usunąć telefonu.")
 
     def fold(self):
         self.advanced = not self.advanced
