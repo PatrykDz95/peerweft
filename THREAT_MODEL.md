@@ -276,3 +276,20 @@ trusted full SHA-256. It does not authenticate a publisher, detect rollback,
 inspect ZIP contents, install software or protect against later replacement.
 Keep automatic updates disabled until signed metadata and publisher trust
 are available. A digest obtained with a compromised package is insufficient.
+
+### Rendezvous prototype (not linked to the UI or exposed over a network)
+
+The model only filters local availability for up to 16 previously verified
+pairs per browser context. A host must assign slots from verified bindings,
+serialize access, supply monotonic time and derive trust from local state.
+Never treat the bit mask or generation as authorization. No message from
+a broker may select a local operation, approve access or set trust.
+Availability expires after 60 seconds. Manual approval is consumed once
+within at most 10 seconds. Loss of trust cancels the lease. Neither a
+lease nor approval replaces WebRTC identity verification or file grants.
+
+No network authentication or cross-restart replay protection is implied.
+A broker could learn contact timing or correlate identifiers. Before
+connecting a transport, review pairwise identifiers, revocation, offline
+expiry, authenticated fresh requests and metadata exposure. Keep QR and
+manual codes usable without a broker. Never publish raw invitations.

@@ -370,3 +370,28 @@ test_web_guest.ReturnCode passed 5 tests including all response truncations.
 python gui_test.py passed match, mismatch and invalid input. Blood check and
 36 VM tests passed. No update service or signing key was added.
 Next implement the local rendezvous lifecycle in Blood with no deployment.
+
+Rendezvous stage 1: a host-local state machine in rendezvous.blood per
+verified phone and profile. Gate a short availability lease, one request,
+manual consent and single consumption. Exercise stale tickets, deadline,
+clock reversal, denial and loss of trust. Keep outside the production ABI
+until a reviewed authenticated transport exists. Rebuild and compare WASM.
+
+## Local rendezvous handoff · 2026-12-29
+
+Security changes dfdb745, 75eddfd and a127d52: python -m unittest with
+PW_LOOP=1 and PW_WASM=1 ran 282 tests, 2 skipped, no failures. No Actions
+runs returned for these SHAs. Earlier ZIPs do not include these changes.
+
+Stage 1 on a127d52: rendezvous.blood simulates discovery of 16 local
+bindings, consent, expiry, cancellation and one-time consumption. Blood
+0.0.23 check, VM and native tests passed (39). Initial rebuild lacked
+Clang. With LLVM 19 the WASM rebuild compared byte-for-byte identical.
+No network service, automatic approval or deployment. No hardware run.
+
+Next: model an untrusted mailbox with two isolated local clients, fake
+time and synthetic identifiers only. Verify stale messages across restart,
+duplicate delivery, cancellation and pair isolation before transport
+selection. See THREAT_MODEL.md. Do not send live codes to a broker.
+Then audit transfers (extras.Outbox already resumes and retries desktop
+transfers, guest_files.py already checks SHA-256). Keep stage order above.

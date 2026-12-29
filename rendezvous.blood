@@ -1,0 +1,125 @@
+namespace peerweft
+
+// Local prototype only. The caller owns a zeroed slot per verified pair.
+// Never accept an operation number or trust decision from a network frame.
+// Slot: generation, monotonic deadline (ms), last observed time, phase.
+// Phases: offline, available, awaiting desktop consent, approved.
+// Events: 0 inspect, 1 advertise, 2 request, 3 approve, 4 consume, 5 cancel.
+// Generation numbers reject stale callbacks. They are NOT credentials.
+fn rendezvous(mut slot:[u8], event:u8, now:u64, generation:u64, trusted:bool) -> u64 {
+    if slot.len()!=25 {return 0}
+    let current=std.bytes.load_u64_le(slot,0)
+    let deadline=std.bytes.load_u64_le(slot,8)
+    let last=std.bytes.load_u64_le(slot,16)
+    if !trusted || now<last || slot[24]>3 || (slot[24]!=0 && current==0) {
+        slot[24]=0
+        return 0
+    }
+    write64(mut slot,16,now)
+    if now>=deadline {slot[24]=0}
+    let phase=slot[24]
+    if event==0 {return phase.to_u64()}
+    if event==1 {
+        if generation!=0 || phase!=0 || current==std.u64.MAX || now>std.u64.MAX-60000 {return 0}
+        write64(mut slot,0,current+1)
+        write64(mut slot,8,now+60000)
+        slot[24]=1
+        return current+1
+    }
+    if phase==0 || current!=generation {return 0}
+    if event==5 {
+        slot[24]=0
+        return 1
+    }
+    if event==2 && phase==1 {
+        slot[24]=2
+        return 1
+    }
+    if event==3 && phase==2 {
+        // Approval can shorten the original lease but never extend it.
+        if deadline-now>10000 {write64(mut slot,8,now+10000)}
+        slot[24]=3
+        return 1
+    }
+    if event==4 && phase==3 {
+        slot[24]=0
+        return 1
+    }
+    0
+}
+
+test "rendezvous requires fresh consent and consumes approval once" {
+    let a=[0u8;25]
+    let b=[0u8;25]
+    assert rendezvous(mut a,1,1,0,false)==0
+    assert rendezvous(mut a,1,1,0,true)==1
+    assert rendezvous(mut b,2,2,1,true)==0
+    assert rendezvous(mut a,3,2,1,true)==0
+    assert rendezvous(mut a,2,3,1,true)==1
+    assert rendezvous(mut a,2,3,1,true)==0
+    assert rendezvous(mut a,4,4,1,true)==0
+    assert rendezvous(mut a,3,5,1,true)==1
+    assert rendezvous(mut a,3,6,1,true)==0
+    assert rendezvous(mut a,4,10004,1,true)==1
+    assert rendezvous(mut a,4,10004,1,true)==0
+    assert rendezvous(mut a,1,10005,0,true)==2
+    assert rendezvous(mut a,2,10006,1,true)==0
+    assert rendezvous(mut a,5,10007,1,true)==0
+    assert rendezvous(mut a,0,10008,0,true)==1
+}
+
+test "rendezvous cancellation expiry and revocation" {
+    let s=[0u8;25]
+    assert rendezvous(mut s,1,0,0,true)==1
+    assert rendezvous(mut s,2,59000,1,true)==1
+    assert rendezvous(mut s,3,59999,1,true)==1
+    assert rendezvous(mut s,4,60000,1,true)==0
+    assert rendezvous(mut s,1,60000,0,true)==2
+    assert rendezvous(mut s,2,60000,2,true)==1
+    assert rendezvous(mut s,5,60001,2,true)==1
+    assert rendezvous(mut s,3,60002,2,true)==0
+    assert rendezvous(mut s,1,60003,0,true)==3
+    assert rendezvous(mut s,2,60004,3,true)==1
+    assert rendezvous(mut s,3,60005,3,true)==1
+    assert rendezvous(mut s,4,60006,3,false)==0
+    assert rendezvous(mut s,4,60007,3,true)==0
+    assert rendezvous(mut s,1,60008,0,true)==4
+    assert rendezvous(mut s,2,60007,4,true)==0
+    assert rendezvous(mut s,0,60009,0,true)==0
+    assert rendezvous(mut s,1,std.u64.MAX,0,true)==0
+}
+
+// Within one authenticated browser context the host assigns a stable
+// index to each paired computer. Do not reuse slots across identities.
+// Return only the availability mask, never an address or a credential.
+fn available_computers(mut slots:[u8], now:u64, trusted_mask:u64) -> u64 {
+    if slots.len()!=400 {return 0}
+    let available=0u64
+    let bit=1u64
+    for i in 0..16u64 {
+        let start=i*25
+        let trusted=(trusted_mask/bit)%2==1
+        if rendezvous(mut slots[start..start+25],0,now,0,trusted)==1 {
+            available+=bit
+        }
+        bit*=2
+    }
+    available
+}
+
+test "local discovery exposes only available previously paired computers" {
+    let devices=[0u8;400]
+    assert rendezvous(mut devices[..25],1,0,0,true)==1
+    assert rendezvous(mut devices[25..50],1,100,0,true)==1
+    assert rendezvous(mut devices[375..400],1,500,0,true)==1
+    assert available_computers(mut devices,500,32771)==32771
+    assert available_computers(mut devices,501,32769)==32769
+    assert available_computers(mut devices,502,32771)==32769
+    assert available_computers(mut devices,60000,32771)==32768
+    assert rendezvous(mut devices[375..400],2,60001,1,true)==1
+    assert available_computers(mut devices,60002,32771)==0
+    assert available_computers(mut devices[..399],60002,32771)==0
+    assert rendezvous(mut devices[375..400],3,60003,1,true)==1
+    assert rendezvous(mut devices[375..400],4,60004,1,true)==1
+    assert rendezvous(mut devices[375..400],4,60005,1,true)==0
+}
