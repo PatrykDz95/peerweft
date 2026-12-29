@@ -415,3 +415,22 @@ carry over phone authorization after disconnect. Keep per-file approval.
 Next offline task: add an opt-in desktop outbound bandwidth cap with
 bounded waits, cancellation, aggregate fairness and no change by default.
 Test with a fake clock and rerun transfer tests. Keep web resume separate.
+
+## 2026-12-29 · owner reprioritization · dfb762a
+
+Defer bandwidth shaping. Implement optional remembered phone → PC resume
+in guest_files.py, web_guest.py and web/files.js with fresh approval,
+bounded retention and prefix verification. Test interrupted, changed,
+expired, revoked, unauthorized and cancelled transfers. Then add explicit
+read-only folder sharing from the desktop to the phone. Keep hosting and
+physical checks deferred. No background reconnect.
+
+Resume implemented on dfb762a. The two new Python tests passed (actual
+WebRTC reapproval, origin isolation, expiry, cancellation and mutation).
+node --test web/*.test.mjs passed 23 tests. Chromium 158 local loopback
+passed with real browser storage, interruption, reconnect and exact inbox
+comparison. No public traffic or hardware. Rebuild both clients together.
+Next: a read-only session file list in guest_dialog.py and web/app.js,
+bounded desktop-selected snapshot, permission checks, withdrawal and
+stale request tests. No arbitrary path requests or disk writes to shares.
+Final focused rerun: 51 Python tests and 41 Blood VM tests passed.

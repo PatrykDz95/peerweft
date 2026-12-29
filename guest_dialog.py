@@ -235,8 +235,9 @@ class GuestDialog(QDialog):
         asking.setContentsMargins(0, 0, 0, 0)
         self.question = text("", "status")
         asking.addWidget(self.question)
+        self.accept_all = button("Odbieraj wszystkie", lambda: self.decide("all"))
         self.line(asking, button("Odbierz", lambda: self.decide(True), True),
-                  button("Odbieraj wszystkie", lambda: self.decide("all")),
+                  self.accept_all,
                   button("Odrzuć", lambda: self.decide(False)))
         self.request.hide()
         talk.addWidget(self.request)
@@ -619,8 +620,10 @@ class GuestDialog(QDialog):
                                 if value else "Połączono z telefonem")
         elif kind == "chat":
             self.note("Telefon · " + value)
-        elif kind == "file":
-            self.question.setText(f"Telefon wysyła {value[0]} ({amount(value[1])})")
+        elif kind in ("file", "resumable"):
+            self.accept_all.setVisible(kind == "file")
+            hint = " · wznowienie, fragment do 10 min na dysku" if kind == "resumable" else ""
+            self.question.setText(f"Telefon wysyła {value[0]} ({amount(value[1])})" + hint)
             self.request.show()
         elif kind == "progress":
             name, pos, size = value

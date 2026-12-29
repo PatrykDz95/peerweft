@@ -90,7 +90,7 @@ The computer accepts files up to 4 GiB. It writes to a temporary file, checks
 free space first and moves a verified file into the usual inbox under a new name
 if needed. The browser accepts up to 200 MiB per file and holds 500 MiB until the
 person removes saved files, because it keeps them in memory. "Accept all" lasts
-until the end of the session. There is no partial resume.
+until the end of the session. Ordinary guest sessions have no partial resume.
 
 A session ends when either side stops it, when the network is paused, after 15
 minutes without messages or files, or after 2 minutes without a sign of the phone.
@@ -195,3 +195,16 @@ Bit 1 allows chat, bit 2 upload to the desktop and bit 4 download to the phone.
 The browser enforces the selection and hides unavailable controls. Desktop
 enforcement is independent of the UI. File offers still require acceptance.
 The default one-shot exchange uses the original ready message.
+
+### Optional phone upload resume
+
+Deploy matching browser and desktop builds. A remembered phone with upload
+permission receives an additional `:r` suffix on ready. Older pages reject
+the extended reply. A new page accepts older replies without enabling resume.
+Only an explicitly opted-in offer adds a third array item, "resume". Always
+ask on desktop, even after accept-all. Y normally has an empty body. For
+a checkpoint it has a big-endian uint32 byte offset followed by the 32-byte
+SHA-256 of exactly that prefix. Require a positive 256 KiB multiple below
+the file size. The browser reads and verifies the selected prefix locally
+before sending any remaining data. On mismatch send C and require reselection.
+The final E verifies the complete file. No credit is spent on skipped bytes.

@@ -193,3 +193,33 @@ test("the speed comes from moved bytes and disappears in a stall", () => {
   }
   assert.ok(Math.abs(m.rate() - 1e7) < 5e5, String(m.rate()));
 });
+
+test("resume verifies the local prefix and sends only the suffix", async () => {
+  const data = randomBytes(BLOCK + 10);
+  const engine = await createEngine(wasm);
+  const reply = new Uint8Array(38);
+  reply.set([89, 1]);
+  new DataView(reply.buffer).setUint32(2, BLOCK);
+  const hash = (await import("node:crypto")).createHash;
+  reply.set(hash("sha256").update(data.subarray(0, BLOCK)).digest(), 6);
+  for (const kind of ["ok", "changed", "bad offset", "guest"]) {
+    const out = [];
+    const files = transfers(engine, p => out.push(p), () => {});
+    files.add([named("a", data)], kind !== "guest");
+    const packet = reply.slice();
+    if (kind === "changed") packet[6] ^= 1;
+    if (kind === "bad offset") packet[5]++;
+    if (kind === "guest" || kind === "bad offset") {
+      await assert.rejects(files.receive(packet));
+      continue;
+    }
+    await files.receive(packet);
+    if (kind === "changed") {
+      assert.deepEqual(out.map(p => p[0]), [79, 67]);
+      continue;
+    }
+    assert.deepEqual(out.map(p => p[0]), [79, 68, 69]);
+    assert.deepEqual(Buffer.from(out[1].slice(2)), data.subarray(BLOCK));
+    assert.deepEqual(Buffer.from(out[2].slice(2)), hash("sha256").update(data).digest());
+  }
+});

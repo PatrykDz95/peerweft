@@ -289,7 +289,9 @@ async def remembered_phone(browser, computer):
     await page.route("https://phone.invalid/**", assets)
     store = Phones(computer.node, "https://phone.invalid/")
     pin = None
-    for enroll in (True, False):
+    sample = os.urandom(600001)
+    for step in range(3):
+        enroll = step == 0
         async with computer:
             computer.link.phones = store
             computer.link.expected_pin = pin
@@ -310,14 +312,40 @@ async def remembered_phone(browser, computer):
                 computer.tell("approve", ("Test phone", 1))
             else:
                 assert computer.link.phone_pin == pin
-                computer.tell("approve", ("", 1))
+                computer.tell("approve", ("", 3))
             await computer.event("connected")
             await page.wait_for_selector("#live", timeout=5000)
-            assert await page.locator("#choose").is_hidden()
+            assert await page.locator("#choose").is_hidden() == enroll
             assert await page.locator("#chat").is_visible()
             if enroll:
                 await page.get_by_text("Zapamiętano tę przeglądarkę.", exact=False).wait_for(timeout=5000)
                 pin = store.entries()[0][0]
+            else:
+                await page.check("#resumeUpload")
+                if step == 1:
+                    # Stall the second read, then lose the first session.
+                    await page.evaluate("""() => {
+                      const slice = File.prototype.slice;
+                      File.prototype.slice = function(start, end) {
+                        if (start) return {arrayBuffer: () => new Promise(() => {})};
+                        return slice.call(this, start, end);
+                      };
+                    }""")
+                await page.set_input_files("#pick", {"name": "retry.bin",
+                    "mimeType": "application/octet-stream", "buffer": sample})
+                assert await computer.event("resumable") == ("retry.bin", len(sample))
+                computer.tell("decide", True)
+                if step == 1:
+                    async with asyncio.timeout(10):
+                        while getattr(computer.link.files.incoming, "pos", 0) != 262144:
+                            await asyncio.sleep(.02)
+                    await page.click("#stop")
+                    await asyncio.wait_for(computer.task, 10)
+                    assert computer.node.guest_resume[4] == 262144
+                    continue
+                assert await computer.event("saved") == "retry.bin"
+                assert (computer.node.inbox / "retry.bin").read_bytes() == sample
+                assert computer.node.guest_resume is None
             await page.click("#stop")
     await page.goto("https://phone.invalid/")
     await page.click("#identity summary")

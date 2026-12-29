@@ -202,6 +202,7 @@ function speed(file) {
 }
 const PHOTOS = { jpg: "jpeg", jpeg: "jpeg", png: "png", gif: "gif", webp: "webp", heic: "heic", avif: "avif" };
 const ENDED = {
+  changed: "Inna zawartość pliku. Wybierz ponownie, aby wysłać od początku.",
   sent: "Wysłano i sprawdzono", declined: "Komputer odrzucił plik", stopped: "Przerwano",
   failed: "Nie udało się odczytać pliku", refused: "Odrzucono", unsuitable: "Plik jest większy niż 4 GB",
   full: "Usuń zapisane pliki z listy, żeby odebrać ten"
@@ -229,6 +230,7 @@ function update(kind, file, value) {
   choice.hidden = kind !== "asked";
   bar.hidden = kind !== "progress";
   if (kind === "queued") note.textContent = bytes(file.size) + " · w kolejce";
+  else if (kind === "checking") note.textContent = "Sprawdzam zapisany fragment · " + bytes(value);
   else if (kind === "offered") note.textContent = bytes(file.size) + " · czeka na zgodę komputera";
   else if (kind === "asked") note.textContent = bytes(file.size) + " · komputer chce wysłać ten plik";
   else if (kind === "progress") {
@@ -266,7 +268,7 @@ function update(kind, file, value) {
   };
 }
 el("pick").onchange = () => {
-  if (phase === "live" && grants & 2) files.add([...el("pick").files]);
+  if (phase === "live" && grants & 2) files.add([...el("pick").files], !el("resumeBox").hidden && el("resumeUpload").checked);
   el("pick").value = "";
 };
 
@@ -292,8 +294,10 @@ function receive({ data }) {
       return log(text);
     }
     if (text === "declined") return end("Komputer odrzucił połączenie.");
-    if (mode ? !/^ready:[1-7]$/.test(text) : text !== "ready") throw Error("Unexpected reply");
-    grants = mode ? Number(text.at(-1)) : 7;
+    if (mode ? !/^ready:[1-7](:r)?$/.test(text) : text !== "ready") throw Error("Unexpected reply");
+    grants = mode ? Number(text[6]) : 7;
+    el("resumeBox").hidden = !(grants & 2) || !text.endsWith(":r");
+    el("resumeUpload").checked = false;
     el("choose").hidden = !(grants & 2);
     el("chat").hidden = !(grants & 1);
     el("permissions").hidden = !mode;

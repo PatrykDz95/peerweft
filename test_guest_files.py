@@ -67,6 +67,40 @@ class GuestFiles(unittest.TestCase):
     def leftovers(self):
         return [p.name for s in (self.a, self.b) for p in s.node.path.glob("*.part")]
 
+    def test_resume_scope_expiry_cancel_and_revocation(self):
+        from unittest.mock import patch
+        node, files = self.b.node, self.b.files
+        node.closed = threading.Event()
+        self.addCleanup(guest_files.discard_resume, node)
+        offer = b'Ox["a",300000,"resume"]'
+        with self.assertRaises(ValueError):
+            files.receive(offer)
+        owner = ("https://one.example/", "A" * 64)
+        files.owner = owner
+        for action in ("expire", "revoke", "cancel", "change"):
+            files.receive(offer)
+            files.decide("all")
+            for _ in range(16):
+                files.receive(b"Dx" + bytes(16384))
+            path = files.incoming.path
+            if action == "cancel":
+                files.stop()
+            else:
+                files.close(interrupted=True)
+                self.assertTrue(path.exists())
+                key = ("a", 300000)
+                self.assertIsNone(files.store.take(("other", owner[1]), key))
+                self.assertIsNone(files.store.take(owner, ("b", 300000)))
+                if action == "expire":
+                    with patch("guest_files.time.monotonic", return_value=node.guest_resume[6]):
+                        self.assertIsNone(files.store.take(owner, key))
+                elif action == "change":
+                    path.write_bytes(b"changed")
+                    self.assertIsNone(files.store.take(owner, key))
+                else:
+                    guest_files.discard_resume(node, owner)
+            self.assertFalse(path.exists())
+
     def test_sizes_and_receipts(self):
         for size in (0, 1, 16384, 16385, BLOCK - 1, BLOCK, BLOCK + 1, 3 * BLOCK + 7):
             with self.subTest(size=size):

@@ -165,6 +165,51 @@ class OneScan(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.event("saved"), "IMG_1.HEIC")
         self.assertEqual((self.node.inbox / "IMG_1.HEIC").read_bytes(), data)
 
+    async def test_resume_after_reapproval_on_same_certificate(self):
+        store = web_guest.Phones(self.node, "https://phone.example/")
+        data = os.urandom(262151)
+        pin = None
+        for first in (True, False):
+            self.link.phones, self.link.expected_pin = store, pin
+            phone = self.phone()
+            if first:
+                certs = phone.pc._RTCPeerConnection__certificates
+            else:
+                phone.pc._RTCPeerConnection__certificates = certs
+            await phone.connect(first=(phone.code.secret + (".new" if first else ".pin")).encode())
+            await self.event("compare")
+            self.link.outbox.put(("approve", ("Test", web_guest.UPLOAD)))
+            await self.event("connected")
+            self.assertEqual(await phone.text(), "ready:2:r")
+            pin = self.link.phone_pin
+            phone.channel.send(phone.frame(b'Ox["test.bin",262151,"resume"]', 4))
+            self.assertEqual(await self.event("resumable"), ("test.bin", len(data)))
+            self.assertTrue(phone.got.empty())
+            self.link.outbox.put(("decide", True))
+            reply = (await asyncio.wait_for(phone.got.get(), 5))[8:]
+            if first:
+                self.assertEqual(reply, b"Yx")
+                for i in range(0, 262144, 16384):
+                    phone.channel.send(phone.frame(b"Dx" + data[i:i+16384], 4))
+                phone.channel.send(phone.frame(b"Dx123", 4))
+                async with asyncio.timeout(5):
+                    while self.link.files.incoming.pos != 262147:
+                        await asyncio.sleep(.01)
+                await phone.close()
+                await self.ended()
+                self.assertEqual(self.node.guest_resume[4], 262144)
+                self.assertFalse((self.node.inbox / "test.bin").exists())
+                while not self.events.empty():
+                    self.assertEqual(self.events.get_nowait()[0], "progress")
+                await self.again()
+            else:
+                self.assertEqual(reply, b"Yx" + (262144).to_bytes(4, "big") +
+                                 hashlib.sha256(data[:262144]).digest())
+                phone.channel.send(phone.frame(b"Dx" + data[262144:], 4))
+                phone.channel.send(phone.frame(b"Ex" + hashlib.sha256(data).digest(), 4))
+                self.assertEqual(await self.event("saved"), "test.bin")
+                self.assertEqual((self.node.inbox / "test.bin").read_bytes(), data)
+
     async def test_nothing_works_before_approval(self):
         for early in (Phone.frame(b"hello"), Phone.frame(b'O\x01["x",1]', 4)):
             with self.subTest(early[3]):
@@ -277,7 +322,7 @@ class OneScan(unittest.IsolatedAsyncioTestCase):
         await self.event("compare")
         self.link.outbox.put(("approve", ("Upload", web_guest.UPLOAD)))
         await self.event("connected")
-        self.assertEqual(await phone.text(), "ready:2")
+        self.assertEqual(await phone.text(), "ready:2:r")
         phone.channel.send(phone.frame(b'O\x01["example.txt",10]', 4))
         self.assertEqual(await self.event("file"), ("example.txt", 10))
         phone.channel.send(phone.frame(b"denied"))

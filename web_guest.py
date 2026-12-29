@@ -20,7 +20,7 @@ import sqlite3
 import string
 import time
 
-from guest_files import PART, Files
+from guest_files import PART, Files, discard_resume
 from node import addresses
 
 LABEL = "peerweft-guest-v2"
@@ -354,6 +354,8 @@ class Phones:
         with self.node.lock, self.node.db as db:
             if pin not in dict(self.entries()) or type(grants) is not int or not 1 <= grants <= ALL_GRANTS:
                 raise ValueError("Invalid grant")
+            if not grants & UPLOAD:
+                discard_resume(self.node, (self.origin, pin))
             db.execute("update phone_pins set grants=? where origin=? and pin=?",
                        (grants, self.origin, pin))
 
@@ -370,9 +372,11 @@ class Phones:
             if db.execute("select count(*) from phone_pins").fetchone()[0] >= self.LIMIT:
                 raise ValueError("Lista telefonów jest pełna. Usuń jeden z wpisów.")
             db.execute("insert into phone_pins values(?,?,?,?,?)", (self.origin, pin, alias, now, grants))
+            discard_resume(self.node, (self.origin, pin))
 
     def forget(self, pin):
         with self.node.lock, self.node.db as db:
+            discard_resume(self.node, (self.origin, pin))
             db.execute("delete from phone_pins where origin=? and pin=?", (self.origin, pin))
 
 
@@ -563,7 +567,7 @@ class GuestLink:
         finally:
             live = self.phase() == "live"
             self.cancel()
-            self.files.close()
+            self.files.close(interrupted=live and self.active() and self.failure in (None, "silent", "ice"))
             if work:
                 work.cancel()
                 await asyncio.gather(work, return_exceptions=True)
@@ -683,7 +687,10 @@ class GuestLink:
                             self.cancel()
                             return
                         self.grants = grants
-                    self.say(f"ready:{self.grants}" if self.phone_pin else "ready")
+                    if self.phone_pin and self.grants & UPLOAD:
+                        self.files.owner = (self.phones.origin, self.phone_pin)
+                    suffix = ":r" if self.files.owner else ""
+                    self.say(f"ready:{self.grants}{suffix}" if self.phone_pin else "ready")
                     self.emit("connected", "")
                 return
             if phase != "live":

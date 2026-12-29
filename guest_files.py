@@ -14,6 +14,7 @@ import re
 import secrets
 import shutil
 import time
+import threading
 from pathlib import Path
 
 import origin
@@ -38,11 +39,62 @@ def safe_name(name):
     return filename("plik-" + secrets.token_hex(3))
 
 
+def discard_resume(node, owner=None):
+    """At most one private partial per running profile."""
+    with node.lock:
+        item = getattr(node, "guest_resume", None)
+        if item and (owner is None or item[0] == owner):
+            node.guest_resume = None
+            item[1].cancel()
+            with contextlib.suppress(OSError):
+                item[3].unlink(missing_ok=True)
+
+
 class Store:
     """The same inbox and the same naming as files from paired computers."""
 
     def __init__(self, node):
         self.node = node
+
+    def retain(self, owner, key, path, offset, digest):
+        node = self.node
+        def expire():
+            with node.lock:
+                if node.guest_resume is item:
+                    discard_resume(node)
+        with node.lock:
+            if node.closed.is_set():
+                return False
+            discard_resume(node)
+            timer = threading.Timer(600, expire)
+            timer.daemon = True
+            item = (owner, timer, key, path, offset, digest, time.monotonic() + 600, path.stat())
+            node.guest_resume = item
+            timer.start()
+            return True
+
+    def take(self, owner, key):
+        node = self.node
+        with node.lock:
+            item = getattr(node, "guest_resume", None)
+            if not item or item[0] != owner or item[2] != key:
+                return None
+            _, timer, _, path, offset, digest, deadline, before = item
+            try:
+                current = path.lstat()
+                if (time.monotonic() >= deadline or current.st_size != offset
+                        or current.st_mtime_ns != before.st_mtime_ns
+                        or current.st_ctime_ns != before.st_ctime_ns
+                        or current.st_ino != before.st_ino or current.st_dev != before.st_dev):
+                    discard_resume(node)
+                    return None
+                handle = path.open("ab")
+            except OSError:
+                discard_resume(node)
+                return None
+            timer.cancel()
+            node.guest_resume = None
+            return path, handle, offset, digest
 
     def room(self):
         return shutil.disk_usage(self.node.inbox).free
@@ -84,7 +136,7 @@ class Incoming:
 
     def offer(self, number, body):
         fields = json.loads(body.decode())
-        if (self.state != "idle" or type(fields) is not list or len(fields) != 2
+        if (self.state != "idle" or type(fields) is not list or not (len(fields) == 2 or (len(fields) == 3 and fields[2] == "resume" and self.files.owner))
                 or type(fields[0]) is not str or not 0 < len(fields[0]) <= 1024
                 or type(fields[1]) is not int or not 0 <= fields[1] <= TO_COMPUTER):
             raise ValueError("Invalid offer")
@@ -93,7 +145,11 @@ class Incoming:
             raise ValueError("Too many refused files")
         self.number, self.name, self.size = number, safe_name(fields[0]), fields[1]
         self.state = "asked"
-        if self.trusted:
+        self.resume = len(fields) == 3
+        self.key = (fields[0], self.size)
+        if self.resume:
+            self.files.emit("resumable", (self.name, self.size))
+        elif self.trusted:
             self.decide(True)
         else:
             self.files.emit("file", (self.name, self.size))
@@ -104,18 +160,39 @@ class Incoming:
         if not answer:
             return self.refuse("refused")
         self.refused = 0
-        self.trusted = self.trusted or answer == "all"
+        self.trusted = self.trusted or (not self.resume and answer == "all")
+        self.pos, self.hash = 0, hashlib.sha256()
         try:
-            if self.size + (1 << 20) > self.files.store.room():
+            saved = self.files.store.take(self.files.owner, self.key) if self.resume else None
+            if saved:
+                self.path, self.handle, self.pos, self.hash = saved
+            if self.size - self.pos + (1 << 20) > self.files.store.room():
                 return self.refuse("full")
-            self.path, self.handle = self.files.store.create()
+            if not saved:
+                self.path, self.handle = self.files.store.create()
         except OSError:
             return self.refuse("failed")
-        self.flow, self.pos = Transfer(self.size, 0, lambda: True), 0
-        self.boundary = self.flow.remaining_chunk
-        self.window, self.hash = C.create_string_buffer(24), hashlib.sha256()
+        self.checkpoint = self.pos, self.hash.copy()
+        self.flow = Transfer(self.size, self.pos, lambda: True)
+        self.boundary = self.pos + self.flow.remaining_chunk
+        self.window = C.create_string_buffer(24)
         self.state = "receiving"
-        self.files.send(b"Y" + self.number)
+        prefix = self.pos.to_bytes(4, "big") + self.hash.digest() if self.pos else b""
+        self.files.send(b"Y" + self.number + prefix)
+
+    def suspend(self):
+        if self.state != "receiving" or not self.resume:
+            return
+        offset, digest = self.checkpoint
+        if not offset:
+            return
+        try:
+            self.handle.truncate(offset)
+            self.handle.close()
+            if self.files.store.retain(self.files.owner, self.key, self.path, offset, digest):
+                self.path = None
+        except OSError:
+            pass
 
     def receive(self, tag, number, body):
         if tag == b"O":
@@ -138,6 +215,8 @@ class Incoming:
             self.hash.update(body)
             self.pos += len(body)
             if self.pos == self.boundary:
+                if self.resume and self.pos < self.size:
+                    self.checkpoint = self.pos, self.hash.copy()
                 self.flow.accepted(self.flow.remaining_chunk)
                 self.boundary += self.flow.remaining_chunk
             credit = self.files.window(self.window, CONSUMED, len(body))
@@ -248,6 +327,7 @@ class Outgoing:
 class Files:
     def __init__(self, send, emit, store, engine):
         self.send, self.emit, self.store, self.engine = send, emit, store, engine
+        self.owner = None
         self.reported = 0.0
         self.incoming, self.outgoing = Incoming(self), Outgoing(self)
         self.add, self.decide, self.pump = (
@@ -281,7 +361,9 @@ class Files:
         if self.incoming.state != "idle":
             self.incoming.refuse("stopped")
 
-    def close(self):
+    def close(self, interrupted=False):
+        if interrupted:
+            self.incoming.suspend()
         self.outgoing.queue.clear()
         self.outgoing.reset()
         self.incoming.reset()

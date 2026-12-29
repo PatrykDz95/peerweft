@@ -50,7 +50,7 @@ export function transfers(engine, send, emit) {
         continue;
       }
       out = Object.assign(file, { state: "offered", number: ++count % 256 });
-      packet("O", file.number, encoder.encode(JSON.stringify([file.name, file.size])));
+      packet("O", file.number, encoder.encode(JSON.stringify(file.resume ? [file.name, file.size, "resume"] : [file.name, file.size])));
       emit("offered", file);
     }
   }
@@ -158,9 +158,9 @@ export function transfers(engine, send, emit) {
   }
 
   return {
-    add(files) {
+    add(files, resume = false) {
       for (const blob of files) {
-        const file = { blob, name: blob.name, size: blob.size, block: [], at: 0 };
+        const file = { blob, resume, name: blob.name, size: blob.size, block: [], at: 0 };
         queue.push(file);
         emit("queued", file);
       }
@@ -202,6 +202,25 @@ export function transfers(engine, send, emit) {
         if (tag === "N") leave(out.state === "offered" ? "declined" : "stopped");
         else if (tag === "Y" && out.state === "offered") {
           out.rules = engine.file(0, out.size);
+          if (body.length) {
+            const file = out;
+            if (!file.resume || body.length !== 36) throw Error("Unexpected resume");
+            const offset = new DataView(body.buffer, body.byteOffset, 4).getUint32(0);
+            if (!offset || offset >= file.size || offset % 262144) throw Error("Invalid offset");
+            file.state = "checking";
+            emit("checking", file, offset);
+            while (file.rules.pos < offset) {
+              const start = file.rules.pos;
+              let chunk;
+              try {
+                chunk = new Uint8Array(await file.blob.slice(start, start + 262144).arrayBuffer());
+              } catch { /* Treat an unreadable prefix as a cancelled upload. */ }
+              if (closed || out !== file) return;
+              if (chunk?.length !== 262144) return abandon("failed");
+              file.rules.add(chunk);
+            }
+            if (!same(file.rules.prefix(), body.subarray(4))) return abandon("changed");
+          }
           out.state = "sending";
           await pump();
         } else if (tag === "K" && ["sending", "receipt"].includes(out.state)) {

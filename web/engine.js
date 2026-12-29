@@ -97,6 +97,11 @@ export async function createEngine(bytes) {
             boundary += flow.chunk;
           }
         },
+        prefix() {
+          const saved = view(at, HASH).slice();
+          try { return digest.finish(); }
+          finally { view(at, HASH).set(saved); }
+        },
         digest: () => digest.finish(),
         finish: () => flow.finish()
       };

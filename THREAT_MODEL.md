@@ -300,3 +300,13 @@ are test fixtures, not a way to authenticate network messages. Delivery
 may request the local prompt only. A trusted host must independently issue
 approval. After restart require a new authenticated session before accepting
 any request, even if a generation number repeats.
+
+Opt-in remembered uploads may retain one private incomplete file per
+running profile for up to ten minutes after transport loss or browser
+disconnect. This is plaintext in the private profile directory. Checkpoint
+metadata and hash state stay in memory. A crash can leave a part until
+startup cleanup. The timer, profile close, phone removal and upload grant
+removal discard retained state. Resume requires the same HTTPS origin,
+certificate, exact offered name and size plus fresh approval. Matching
+name and size alone do not authenticate content. Verify the prefix and
+complete file. Explicit transfer cancellation does not retain active data.

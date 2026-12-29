@@ -385,6 +385,8 @@ class Node(Discovery):
                 return
             self.paused = True
             self.closed.set()
+            from guest_files import discard_resume
+            discard_resume(self)
             self.beacon.set()
             self.db.close()
             self.dns.close()
