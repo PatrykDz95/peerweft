@@ -293,3 +293,10 @@ A broker could learn contact timing or correlate identifiers. Before
 connecting a transport, review pairwise identifiers, revocation, offline
 expiry, authenticated fresh requests and metadata exposure. Keep QR and
 manual codes usable without a broker. Never publish raw invitations.
+
+The mailbox tests assume the caller has verified the recipient binding,
+session and generation together. Synthetic session numbers and a boolean
+are test fixtures, not a way to authenticate network messages. Delivery
+may request the local prompt only. A trusted host must independently issue
+approval. After restart require a new authenticated session before accepting
+any request, even if a generation number repeats.

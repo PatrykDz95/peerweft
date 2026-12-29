@@ -395,3 +395,23 @@ duplicate delivery, cancellation and pair isolation before transport
 selection. See THREAT_MODEL.md. Do not send live codes to a broker.
 Then audit transfers (extras.Outbox already resumes and retries desktop
 transfers, guest_files.py already checks SHA-256). Keep stage order above.
+
+Stage 2 in rendezvous.blood: simulate a mailbox that delays, duplicates
+or misroutes requests between two verified client contexts. The recipient
+can only process a request, never approval. Use synthetic sessions only.
+
+Stage 2 from 4d25a52: simulated recipient checks for two clients passed
+misrouting, duplicates, cancellation, expiry, trust loss and restart with a
+new synthetic session. blood check, blood test --engine vm and blood test
+passed (41 each suite), rebuilt WASM identical. No live mailbox, browser
+discovery or new network listener. Production integration requires the
+deferred dedicated origin and reviewed authenticated session binding.
+
+Transfer audit: desktop resume and retries exist in extras.Outbox and
+test_node (test_resume, test_queue_restart_and_retry), direct reconnect
+has test_direct.test_break_and_resume. Desktop measured() and web/app.js
+speed() already show ETA. History is bounded (test_hardening). Do not
+carry over phone authorization after disconnect. Keep per-file approval.
+Next offline task: add an opt-in desktop outbound bandwidth cap with
+bounded waits, cancellation, aggregate fairness and no change by default.
+Test with a fake clock and rerun transfer tests. Keep web resume separate.

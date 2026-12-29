@@ -123,3 +123,44 @@ test "local discovery exposes only available previously paired computers" {
     assert rendezvous(mut devices[375..400],4,60004,1,true)==1
     assert rendezvous(mut devices[375..400],4,60005,1,true)==0
 }
+
+// A synthetic mailbox can deliver a previously verified request out of
+// order. Inputs below represent authenticated claims, never wire bytes.
+// These integers model bindings only. Equality does not authenticate data.
+fn deliver_request(mut slot:[u8], now:u64, local_pair:u64, local_session:u64,
+                   claim_pair:u64, claim_session:u64, claim_generation:u64,
+                   authenticated:bool, still_trusted:bool) -> u64 {
+    if !still_trusted {return rendezvous(mut slot,5,now,0,false)}
+    if !authenticated || local_pair==0 || local_session==0 ||
+       local_pair!=claim_pair || local_session!=claim_session {return 0}
+    rendezvous(mut slot,2,now,claim_generation,true)
+}
+
+test "a mailbox cannot redirect a verified request or obtain consent" {
+    let a=[0u8;25]
+    let b=[0u8;25]
+    assert rendezvous(mut a,1,100,0,true)==1
+    assert rendezvous(mut b,1,100,0,true)==1
+    assert deliver_request(mut b,101,2,10,1,10,1,true,true)==0
+    assert deliver_request(mut a,102,1,10,1,10,1,false,true)==0
+    assert deliver_request(mut a,103,1,10,1,10,1,true,true)==1
+    assert deliver_request(mut a,104,1,10,1,10,1,true,true)==0
+    assert rendezvous(mut a,4,105,1,true)==0
+    assert rendezvous(mut b,0,105,0,true)==1
+    assert rendezvous(mut a,5,106,1,true)==1
+    assert rendezvous(mut a,1,107,0,true)==2
+    assert deliver_request(mut a,108,1,10,1,10,1,true,true)==0
+    assert deliver_request(mut b,60100,2,10,2,10,1,true,true)==0
+}
+
+test "a restarted recipient rejects delayed delivery even when counters repeat" {
+    let old=[0u8;25]
+    let fresh=[0u8;25]
+    assert rendezvous(mut old,1,100,0,true)==1
+    assert rendezvous(mut fresh,1,1,0,true)==1
+    assert deliver_request(mut fresh,2,1,11,1,10,1,true,true)==0
+    assert deliver_request(mut fresh,3,1,11,1,11,1,true,true)==1
+    assert rendezvous(mut fresh,3,4,1,true)==1
+    assert deliver_request(mut fresh,5,1,11,1,11,1,true,false)==0
+    assert rendezvous(mut fresh,4,6,1,true)==0
+}
