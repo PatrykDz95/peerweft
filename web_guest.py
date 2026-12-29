@@ -634,12 +634,18 @@ class GuestLink:
         if not self.grants & grant:
             self.failure = "permission"
             raise ValueError("Operation denied")
-        if data[3] == 4:
+        if data[3] == 4 and payload[:1] != b"G":
             self.files.receive(payload)
             return
+        if data[3] == 4 and not self.phone_pin:
+            self.failure = "permission"
+            raise ValueError("No guest folder access")
         if len(self.recent) == 20 and self.used - self.recent[0] < 1:
             raise ValueError("Too many messages")
         self.recent.append(self.used)
+        if data[3] == 4:
+            self.files.receive(payload)
+            return
         self.emit("chat", payload.decode())
 
     def matches(self):
@@ -697,6 +703,9 @@ class GuestLink:
                 continue
             if kind == "chat" and self.grants & CHAT:
                 self.say(value)
+            elif kind == "share" and self.phone_pin and self.grants & DOWNLOAD:
+                self.files.publish_share(value)
+                self.emit("sharing", value.label if value else "")
             elif kind == "files" and self.grants & DOWNLOAD:
                 for path in value:
                     self.files.add(path)

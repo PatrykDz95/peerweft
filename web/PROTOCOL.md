@@ -208,3 +208,15 @@ SHA-256 of exactly that prefix. Require a positive 256 KiB multiple below
 the file size. The browser reads and verifies the selected prefix locally
 before sending any remaining data. On mismatch send C and require reselection.
 The final E verifies the complete file. No credit is spent on skipped bytes.
+
+### Session-only read-only folder inventory
+
+Only the desktop can offer a folder, only for a remembered phone approved
+for downloads. File-channel L followed by 16 opaque bytes and a UTF-8 JSON
+array of [relative display name, size] rows replaces the inventory. L0
+withdraws it. G followed by exactly those 16 bytes and one zero-based byte
+index requests an item. Never interpret incoming text as a path. B0 means
+busy and B1 means unavailable. A successful request uses normal O/Y file
+transfer and normal size, credit, integrity and acceptance rules. No write,
+rename, delete, polling or automatic refresh. An ordinary guest cannot
+request entries. Deploy both sides from the same commit.

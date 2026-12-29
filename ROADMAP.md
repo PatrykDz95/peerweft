@@ -434,3 +434,16 @@ Next: a read-only session file list in guest_dialog.py and web/app.js,
 bounded desktop-selected snapshot, permission checks, withdrawal and
 stale request tests. No arbitrary path requests or disk writes to shares.
 Final focused rerun: 51 Python tests and 41 Blood VM tests passed.
+
+Read-only sharing scope: reuse extras.survey and guest file transport.
+Explicit desktop selection and confirmation only for remembered download
+sessions. Test stale selections, withdrawal, replaced files, hostile
+requests, browser display and permission denial. No remote path inputs.
+
+Read-only inventory implemented. 17 focused Python tests, Qt GUI, 23 JS
+and 41 Blood tests passed. Chromium 158 local loopback initially failed
+when the test used fetch on a blob URL. Kept CSP unchanged and tested a
+real browser download instead. Passed resume, folder download including
+exact contents, withdrawal and existing flows. Next run full regression
+and package both clients. Physical devices, signed release, external
+review and hosting remain unverified. No remote writes or unattended access.

@@ -365,6 +365,29 @@ def guest_trial(w, folder):
     HistoryTimer.singleShot(0, clear_history)
     hosted.history()
     assert not w.n.phone_history
+    from types import SimpleNamespace
+    import queue
+    import tempfile as test_temp
+    hosted.link = SimpleNamespace(phone_pin="A" * 64, grants=guest_dialog.DOWNLOAD, outbox=queue.Queue())
+    hosted.live = True
+    hosted.controls(True)
+    with test_temp.TemporaryDirectory() as shared:
+        (Path(shared) / "photo.jpg").write_bytes(b"test")
+        with patch.object(QFileDialog, "getExistingDirectory", return_value=shared):
+            with patch.object(w, "ask_local", return_value=False):
+                hosted.share_button.click()
+                wait(hosted.share_button.isEnabled)
+                assert hosted.link.outbox.empty()
+            with patch.object(w, "ask_local", return_value=True):
+                hosted.share_button.click()
+                wait(lambda: not hosted.link.outbox.empty())
+                cmd, manifest = hosted.link.outbox.get()
+                assert cmd == "share" and len(manifest.items) == 1
+                hosted.update_session(hosted.turn, "sharing", manifest.label)
+                hosted.share_button.click()
+                assert hosted.link.outbox.get_nowait() == ("share", None)
+    hosted.live = False
+    hosted.link = None
     hosted.deleteLater()
     codes, draw = [], guest_dialog.qr
 
@@ -421,6 +444,7 @@ def guest_trial(w, folder):
         d.match.click()
         assert phone.do(phone.phone.text()) == "ready"
         wait(lambda: d.live and d.pages.currentIndex() == 3)
+        assert d.share_button.isHidden()
         phone.send("Zdjęcia z wakacji".encode())
         wait(lambda: "Telefon · Zdjęcia z wakacji" in d.transcript.toPlainText())
         d.entry.setText("Dzięki <b>")

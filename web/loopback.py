@@ -15,7 +15,7 @@ from playwright.async_api import async_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from guest_files import Store
+from guest_files import FolderShare, Store
 from guest_page import Page
 from node import Node
 from wasmcore import Portable
@@ -312,7 +312,7 @@ async def remembered_phone(browser, computer):
                 computer.tell("approve", ("Test phone", 1))
             else:
                 assert computer.link.phone_pin == pin
-                computer.tell("approve", ("", 3))
+                computer.tell("approve", ("", 7))
             await computer.event("connected")
             await page.wait_for_selector("#live", timeout=5000)
             assert await page.locator("#choose").is_hidden() == enroll
@@ -346,6 +346,23 @@ async def remembered_phone(browser, computer):
                 assert await computer.event("saved") == "retry.bin"
                 assert (computer.node.inbox / "retry.bin").read_bytes() == sample
                 assert computer.node.guest_resume is None
+                folder = computer.node.path.parent / "album"
+                folder.mkdir()
+                (folder / "test.txt").write_bytes(b"example")
+                computer.tell("share", FolderShare(folder, computer.node.path))
+                assert await computer.event("sharing") == "album"
+                await page.click("#catalog summary", timeout=5000)
+                await page.click("#catalogFiles button", timeout=5000)
+                await page.click(".accept:visible", timeout=5000)
+                assert await computer.event("sent") == "test.txt"
+                async with page.expect_download(timeout=5000) as pending:
+                    await page.locator("li.keep a").click()
+                download = await pending.value
+                assert download.suggested_filename == "test.txt"
+                assert (await download.path()).read_bytes() == b"example"
+                computer.tell("share", None)
+                assert await computer.event("sharing") == ""
+                await page.locator("#catalog").wait_for(state="hidden", timeout=5000)
             await page.click("#stop")
     await page.goto("https://phone.invalid/")
     await page.click("#identity summary")

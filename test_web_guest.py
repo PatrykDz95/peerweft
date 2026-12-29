@@ -303,6 +303,11 @@ class OneScan(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.events.empty())
         self.assertFalse((self.node.inbox / "secret.txt").exists())
 
+    async def test_guest_cannot_request_folder_items(self):
+        phone = await self.live()
+        phone.channel.send(phone.frame(b"G" + bytes(17), 4))
+        await self.ended("permission")
+
     async def test_changed_grant_disconnects_live_phone(self):
         store = web_guest.Phones(self.node, "https://phone.example/")
         self.link.phones = store

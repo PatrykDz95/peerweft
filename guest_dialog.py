@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from direct import library
-from guest_files import Store
+from guest_files import FolderShare, Store
 from guest_page import Page
 from web_guest import CHAT, DOWNLOAD, UPLOAD, Phones, GuestLink, local_addresses
 from wire import core
@@ -258,6 +258,10 @@ class GuestDialog(QDialog):
         self.file = button("Wyślij pliki", self.choose, True)
         self.interrupt = button("Przerwij pliki", lambda: self.tell("stop"))
         self.line(talk, self.file, self.interrupt, button("Odebrane ↗", self.folder))
+        self.share_button = button("Udostępnij folder", self.toggle_share)
+        self.share_button.hide()
+        self.shared = False
+        talk.addWidget(self.share_button)
         self.again = button("Nowy kod", self.offer)
         self.revoke = button("Zapomnij telefon i rozłącz", self.revoke_live)
         self.revoke.hide()
@@ -516,6 +520,44 @@ class GuestDialog(QDialog):
             self.note("Ty · " + value)
             self.entry.clear()
 
+    def toggle_share(self):
+        if not (self.live and self.link and self.link.phone_pin and self.link.grants & DOWNLOAD):
+            return
+        if self.shared:
+            if self.tell("share", None):
+                self.share_button.setEnabled(False)
+            return
+        turn = self.turn
+        folder = QFileDialog.getExistingDirectory(self, "Wybierz folder tylko do odczytu")
+        if not folder or self.turn != turn or not self.live:
+            return
+        self.share_button.setEnabled(False)
+        self.status.setText("Sprawdzam zawartość folderu…")
+
+        def scan():
+            try:
+                result = FolderShare(folder, self.node.path)
+            except (OSError, ValueError, RuntimeError) as error:
+                result = str(error)
+            self.post(turn, "inventory", result)
+
+        threading.Thread(target=scan, daemon=True).start()
+
+    def confirm_share(self, value):
+        self.share_button.setEnabled(True)
+        self.status.setText("Połączono z telefonem")
+        if isinstance(value, str):
+            self.status.setText(value)
+            return
+        turn = self.turn
+        question = (f"Udostępnić folder {value.label} do końca sesji?\\n"
+                    f"Pliki: {len(value.items)} · pominięto: {value.skipped}.\\n"
+                    "Telefon zobaczy nazwy i będzie mógł pobierać pliki z podfolderów "
+                    "bez dodatkowej zgody na komputerze. Nie może ich zmieniać.")
+        if (self.parent().ask_local(question) and self.turn == turn and self.live
+                and self.tell("share", value)):
+            self.share_button.setEnabled(False)
+
     def choose(self):
         paths, _ = QFileDialog.getOpenFileNames(self, "Wyślij na telefon")
         self.files(paths)
@@ -557,6 +599,10 @@ class GuestDialog(QDialog):
     def controls(self, live):
         for w in (self.entry, self.send_button, self.file, self.interrupt):
             w.setEnabled(live)
+        self.shared = False
+        self.share_button.setText("Udostępnij folder")
+        self.share_button.setEnabled(live)
+        self.share_button.setVisible(bool(live and self.link and self.link.phone_pin and self.link.grants & DOWNLOAD))
         self.again.setVisible(not live)
         self.leave.setText("Zakończ sesję" if live else "Zamknij")
 
@@ -615,6 +661,13 @@ class GuestDialog(QDialog):
             self.pages.setCurrentIndex(3)
             self.status.setText("Połączono z telefonem")
             self.entry.setFocus()
+        elif kind == "inventory" and self.live:
+            self.confirm_share(value)
+        elif kind == "sharing" and self.live:
+            self.shared = bool(value)
+            self.share_button.setText("Przestań udostępniać" if value else "Udostępnij folder")
+            self.share_button.setEnabled(True)
+            self.note("Udostępniono tylko do odczytu: " + value if value else "Zakończono udostępnianie.")
         elif kind == "quiet":
             self.status.setText("Telefon nie odpowiada. Odblokuj ekran i wróć do karty Peerweft."
                                 if value else "Połączono z telefonem")

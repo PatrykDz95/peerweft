@@ -10,6 +10,8 @@ import contextlib
 import ctypes as C
 import hashlib
 import json
+import os
+import stat
 import re
 import secrets
 import shutil
@@ -236,15 +238,64 @@ class Incoming:
             self.files.emit("saved", name)
 
 
+class FolderShare:
+    """A fixed session inventory. Remote requests are indices, never paths."""
+
+    def __init__(self, source, private):
+        from extras import survey
+        entries, _, self.skipped = survey(source, private)
+        self.items = []
+        rows = []
+        for path, name, folder, meta in entries:
+            if folder:
+                continue
+            if meta.st_size > TO_PHONE or meta.st_nlink != 1:
+                self.skipped += 1
+                continue
+            if len(rows) == 100:
+                raise ValueError("Wybierz folder zawierający do 100 plików.")
+            self.items.append((path, meta))
+            rows.append([name, meta.st_size])
+        if not rows:
+            raise ValueError("Brak dostępnych plików do 200 MiB.")
+        self.label = entries[0][0].name
+        self.token = secrets.token_bytes(16)
+        self.packet = b"L" + self.token + json.dumps(rows, ensure_ascii=False).encode()
+        if len(self.packet) > PART + 2:
+            raise ValueError("Lista nazw jest za długa. Wybierz mniejszy folder.")
+
+    @staticmethod
+    def unchanged(before, now):
+        return (os.path.samestat(before, now) and now.st_nlink == 1
+                and stat.S_ISREG(now.st_mode) and before.st_size == now.st_size
+                and before.st_mtime_ns == now.st_mtime_ns and before.st_ctime_ns == now.st_ctime_ns)
+
+    def open(self, index):
+        path, meta = self.items[index]
+        if path.resolve(strict=True) != path or not self.unchanged(meta, path.lstat()):
+            raise ValueError("File changed")
+        handle = open(path, "rb", opener=lambda name, flags: os.open(
+            name, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)))
+        try:
+            if not self.unchanged(meta, os.fstat(handle.fileno())):
+                raise ValueError("File changed")
+            return handle, path.name, meta
+        except BaseException:
+            handle.close()
+            raise
+
+
 class Outgoing:
     def __init__(self, files):
         self.files = files
         self.queue = collections.deque()
+        self.share_meta = None
         self.state, self.handle, self.count = "idle", None, 0
 
     def reset(self):
         if self.handle:
             self.handle.close()
+        self.share_meta = None
         self.state, self.handle = "idle", None
 
     def add(self, path):
@@ -259,6 +310,22 @@ class Outgoing:
         self.reset()
         self.files.emit(event, self.name)
 
+    def offer(self):
+        self.count += 1
+        self.number = bytes((self.count % 256,))
+        self.state = "offered"
+        self.files.send(b"O" + self.number + json.dumps([self.name, self.size]).encode())
+
+    def request(self, share, index):
+        if self.state != "idle" or self.queue:
+            return self.files.send(b"B0")
+        try:
+            self.handle, self.name, self.share_meta = share.open(index)
+        except (OSError, ValueError, RuntimeError):
+            return self.files.send(b"B1")
+        self.size = self.share_meta.st_size
+        self.offer()
+
     def pump(self):
         """Offer the next file, or send as much as the phone has asked for."""
         if self.state == "idle" and self.queue:
@@ -270,11 +337,10 @@ class Outgoing:
             except OSError:
                 self.reset()
                 return self.files.emit("failed", self.name)
-            self.count += 1
-            self.number = bytes((self.count % 256,))
-            self.state = "offered"
-            self.files.send(b"O" + self.number + json.dumps([self.name, self.size]).encode())
+            self.offer()
         while self.state == "sending":
+            if self.share_meta and not FolderShare.unchanged(self.share_meta, os.fstat(self.handle.fileno())):
+                return self.abandon("failed")
             if self.pos == self.size:
                 self.state = "receipt"
                 self.files.send(b"E" + self.number + self.hash.digest())
@@ -327,6 +393,7 @@ class Outgoing:
 class Files:
     def __init__(self, send, emit, store, engine):
         self.send, self.emit, self.store, self.engine = send, emit, store, engine
+        self.share = None
         self.owner = None
         self.reported = 0.0
         self.incoming, self.outgoing = Incoming(self), Outgoing(self)
@@ -342,10 +409,23 @@ class Files:
             self.reported = now
             self.emit("progress", (arrow + " " + name, pos, size))
 
+    def publish_share(self, share):
+        if self.outgoing.share_meta is not None:
+            self.outgoing.abandon("stopped")
+        self.share = share
+        self.send(share.packet if share else b"L0")
+
     def receive(self, packet):
         tag, number, body = packet[:1], packet[1:2], packet[2:]
         if not number:
             raise ValueError("Short packet")
+        if tag == b"G":
+            if len(packet) != 18:
+                raise ValueError("Invalid selection")
+            if (not self.share or packet[1:17] != self.share.token
+                    or packet[17] >= len(self.share.items)):
+                return self.send(b"B1")
+            return self.outgoing.request(self.share, packet[17])
         if tag in (b"O", b"D", b"E", b"C"):
             self.incoming.receive(tag, number, body)
         elif tag in (b"Y", b"N", b"K", b"V"):
@@ -362,6 +442,7 @@ class Files:
             self.incoming.refuse("stopped")
 
     def close(self, interrupted=False):
+        self.share = None
         if interrupted:
             self.incoming.suspend()
         self.outgoing.queue.clear()

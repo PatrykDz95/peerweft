@@ -79,3 +79,19 @@ aliases and certificate fingerprints out of the report.
 
 Repeat with cellular data only after reviewing the HTTPS and STUN gates.
 Use a fresh invitation for each attempt. Record failed direct paths too.
+
+### Resume uploads and browse a read-only folder
+
+Use the matching web and desktop builds, a dedicated verified HTTPS
+origin and disposable files. Enroll a phone with both file directions.
+Enable “Wznawiaj wysyłanie”, select a large file and approve it on the
+computer. After several MiB interrupt the connection without cancelling
+the file. Within ten minutes reconnect with a new restricted invitation,
+approve, enable the option and choose the same file. Confirm again and
+verify the complete file. Try a changed prefix and expect cancellation.
+
+On desktop choose “Udostępnij folder” and confirm a small test folder.
+On the phone expand “Folder z komputera”, select an item and accept
+the transfer. Check the saved file. Add a new desktop file, confirm it
+does not appear, then withdraw and verify that the list disappears.
+Repeat with chat-only grants and verify that sharing is unavailable.

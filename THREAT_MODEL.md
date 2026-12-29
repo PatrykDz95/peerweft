@@ -310,3 +310,16 @@ removal discard retained state. Resume requires the same HTTPS origin,
 certificate, exact offered name and size plus fresh approval. Matching
 name and size alone do not authenticate content. Verify the prefix and
 complete file. Explicit transfer cancellation does not retain active data.
+
+The folder button is a separate, explicit grant per foreground session,
+restricted to a remembered phone approved for downloads. Confirmation
+discloses relative names, sizes and file contents including nested files.
+The desktop surveys a fixed list, excludes the profile, hidden descendants,
+hard-linked files and files over 200 MiB, rejects links and bounds the
+listing to 100 files and one frame. New files require another share.
+Requests use a session inventory nonce and one index under the chat rate
+limit. There is no remote path parser. Reject replacement or metadata
+changes before serving and recheck the handle during transfer. This is
+not isolation from malicious local administrators or a transactional
+filesystem snapshot. Withdrawal cancels the shared outgoing offer or
+transfer and drops the inventory. Already received data cannot be recalled.

@@ -81,6 +81,8 @@ function end(reason) {
   // Received files stay available. Everything else goes away.
   const saved = el("files").querySelector("a[href]");
   phase = "ended";
+  el("catalogFiles").replaceChildren();
+  el("catalog").hidden = true;
   fragment = el("invite").value = el("response").value = "";
   el("resume").onclick = null;
   syncScreen();
@@ -272,6 +274,40 @@ el("pick").onchange = () => {
   el("pick").value = "";
 };
 
+// The PC supplies a bounded inventory. A selection contains no pathname.
+function inventory(packet) {
+  const box = el("catalog"), list = el("catalogFiles");
+  if (packet[0] === 66) {
+    if (packet.length !== 2) throw Error("Invalid folder status");
+    el("catalogNote").textContent = packet[1] === 48 ?
+      "Trwa inne wysyłanie. Spróbuj później." : "Plik jest już niedostępny.";
+    return;
+  }
+  list.replaceChildren();
+  box.hidden = true;
+  if (packet.length === 2 && packet[1] === 48) return;
+  if (packet.length < 18) throw Error("Short inventory");
+  const token = packet.slice(1, 17);
+  const rows = JSON.parse(decoder.decode(packet.subarray(17)));
+  if (!Array.isArray(rows) || !rows.length || rows.length > 100) throw Error("Invalid inventory");
+  for (const [i, row] of rows.entries()) {
+    if (!Array.isArray(row) || row.length !== 2 || typeof row[0] !== "string" ||
+        !row[0].length || !Number.isSafeInteger(row[1]) || row[1] < 0 ||
+        row[1] > 200 * 2 ** 20) throw Error("Invalid item");
+    const button = document.createElement("button");
+    button.className = "quiet";
+    button.textContent = row[0] + " · " + bytes(row[1]);
+    button.onclick = () => {
+      if (phase !== "live" || !button.isConnected || !(grants & 4)) return;
+      send(4, Uint8Array.of(71, ...token, i));
+      el("catalogNote").textContent = "Wybierz „Odbierz” przy pliku poniżej.";
+    };
+    list.append(button);
+  }
+  el("catalogNote").textContent = "Tylko do odczytu. Wybierz plik do pobrania.";
+  box.hidden = false;
+}
+
 // Connection.
 function receive({ data }) {
   if (phase === "ended") return;
@@ -282,6 +318,10 @@ function receive({ data }) {
     }
     const body = packet.subarray(8);
     if (packet[3] === 4 && phase === "live") {
+      if (body[0] === 76 || body[0] === 66) {
+        if (!mode || !(grants & 4)) throw Error("Folder not permitted");
+        return inventory(body);
+      }
       const incoming = "ODEC".includes(String.fromCharCode(body[0]));
       if (!(grants & (incoming ? 4 : 2))) throw Error("File permission denied");
       files.receive(body).catch(() => end("Nieprawidłowe dane. Sesja zamknięta."));

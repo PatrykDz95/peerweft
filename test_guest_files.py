@@ -101,6 +101,55 @@ class GuestFiles(unittest.TestCase):
                     guest_files.discard_resume(node, owner)
             self.assertFalse(path.exists())
 
+    def test_share_only_serves_explicit_unchanged_files(self):
+        folder = self.root / "shared"
+        folder.mkdir()
+        (folder / ".hidden").write_bytes(b"private")
+        visible = folder / "test.txt"
+        visible.write_bytes(b"original")
+        files = self.b.files
+        share = guest_files.FolderShare(folder, self.b.node.path)
+        self.assertEqual(len(share.items), 1)
+        self.assertNotIn(b".hidden", share.packet)
+        self.assertNotIn(str(self.root).encode(), share.packet)
+        files.publish_share(share)
+        get = b"G" + share.token + bytes([0])
+        with self.assertRaises(ValueError):
+            files.receive(b"G../secret")
+        for bad in (b"G" + bytes(17), get[:-1] + bytes([1])):
+            files.receive(bad)
+            self.assertEqual(self.b.out[-1], b"B1")
+        files.receive(get)
+        self.assertEqual(self.b.out[-1][:1], b"O")
+        files.receive(get)
+        self.assertEqual(self.b.out[-1], b"B0")
+        files.publish_share(None)
+        self.assertEqual(files.outgoing.state, "idle")
+        self.assertEqual(self.b.out[-2][:1], b"C")
+        files.receive(get)
+        self.assertEqual(self.b.out[-1], b"B1")
+        files.publish_share(share)
+        visible.write_bytes(b"changed")
+        files.receive(get)
+        self.assertEqual(self.b.out[-1], b"B1")
+        with self.assertRaises(ValueError):
+            guest_files.FolderShare(self.b.node.path, self.b.node.path)
+
+    def test_share_rejects_replaced_files_and_oversized_inventory(self):
+        folder = self.root / "photos"
+        folder.mkdir()
+        item = folder / "test"
+        item.write_bytes(b"photo")
+        share = guest_files.FolderShare(folder, self.b.node.path)
+        item.rename(folder / "old")
+        item.write_bytes(b"other")
+        with self.assertRaises(ValueError):
+            share.open(0)
+        for i in range(100):
+            (folder / str(i)).touch()
+        with self.assertRaises(ValueError):
+            guest_files.FolderShare(folder, self.b.node.path)
+
     def test_sizes_and_receipts(self):
         for size in (0, 1, 16384, 16385, BLOCK - 1, BLOCK, BLOCK + 1, 3 * BLOCK + 7):
             with self.subTest(size=size):
