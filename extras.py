@@ -3,6 +3,7 @@ import os
 import secrets
 import shutil
 import stat
+import tempfile
 import time
 import zipfile
 from enum import IntEnum
@@ -22,12 +23,25 @@ class Backup:
         self.rules = json.loads(self.db.read_text()) if self.db.exists() else {}
         # Versions that failed for a reason of their own, until the next start.
         self.refused = {}
+        self.running = {}
+        self.errors = {}
+        self.cache = node.path / "copy-staging"
+        if self.cache.is_dir() and not self.cache.is_symlink() and not self.cache.is_junction():
+            for old in self.cache.glob("copy-*"):
+                shutil.rmtree(old, ignore_errors=True)
         bg(self.run)
 
-    def toggle(self, k, path=None):
+    def toggle(self, k, path=None, *, recursive=False):
+        if path:
+            path = watch_root(path, self.n.path)
+            meta = path.stat()
         with self.n.lock:
+            if k in self.running:
+                self.running[k].set()
+            self.refused = {pair: v for pair, v in self.refused.items() if pair[0] != k}
             if path:
-                self.rules[k] = {"dir": str(path), "sent": {}}
+                self.rules[k] = {"dir": str(path), "sent": {}, "recursive": recursive,
+                                 "identity": [meta.st_dev, meta.st_ino]}
             else:
                 self.rules.pop(k, None)
             self.save()
@@ -36,12 +50,22 @@ class Backup:
         replace(self.db, json.dumps(self.rules).encode())
 
     def once(self, k, rule):
-        for f in Path(rule["dir"]).iterdir():
+        root = watch_root(rule["dir"], self.n.path)
+        meta = root.stat()
+        if rule.get("recursive") and str(root) != rule["dir"]:
+            raise ValueError("Zmieniono ścieżkę folderu. Wybierz go ponownie.")
+        if "identity" in rule and rule["identity"] != [meta.st_dev, meta.st_ino]:
+            raise ValueError("Folder został zastąpiony. Wybierz go ponownie.")
+        if rule.get("recursive") is True:
+            return self.tree(k, rule, root)
+        for f in root.iterdir():
             if self.rules.get(k) is not rule or self.n.paused:
                 return
-            if f.is_symlink() or f.name.startswith(".") or not f.is_file():
+            if f.is_symlink() or f.is_junction() or hidden(f, f.lstat()) or not f.is_file():
                 continue
             stat = f.stat()
+            if stat.st_nlink != 1:
+                continue
             stamp = [stat.st_size, stat.st_mtime_ns]
             previous = rule["sent"].get(f.name)
             age = max(0, (time.time_ns() - stat.st_mtime_ns) // 1000000)
@@ -49,8 +73,12 @@ class Backup:
                 *stamp, *(previous or [0, 0]), int(previous is not None), age
             ) or self.refused.get((k, f)) == stamp:
                 continue
+            with self.n.lock:
+                if self.rules.get(k) is not rule or k in self.running:
+                    return
+                stop = self.running[k] = Halt()
             try:
-                self.n.push(k, f)
+                self.n.push(k, f, stop)
             except (OSError, EOFError, ValueError) as error:
                 if self.n.paused or self.rules.get(k) is not rule:
                     return
@@ -60,9 +88,70 @@ class Backup:
                 self.refused[k, f] = stamp
                 self.n.log("Kopie", f"{f.name}: {getattr(error, 'strerror', None) or error}")
                 continue
+            finally:
+                with self.n.lock:
+                    self.running.pop(k, None)
             with self.n.lock:
+                if self.rules.get(k) is not rule:
+                    return
                 rule["sent"][f.name] = stamp
                 self.save()
+
+    def tree(self, k, rule, root):
+        """One receipt per incremental batch. Never mirror deletions."""
+        entries, _, _ = survey(root, self.n.path)
+        batch, versions, present = [], {}, set()
+        total = 0
+        for path, name, folder, meta in entries:
+            if folder:
+                continue
+            if meta.st_nlink != 1:
+                raise ValueError("Kopie automatyczne nie obsługują dowiązań twardych")
+            present.add(name)
+            stamp = [meta.st_size, meta.st_mtime_ns]
+            prior = rule["sent"].get(name)
+            age = max(0, (time.time_ns() - meta.st_mtime_ns) // 1000000)
+            if core.pw_copy(*stamp, *(prior or [0, 0]), int(prior is not None), age):
+                if self.refused.get((k, path)) != stamp:
+                    batch.append((path, name, False, meta))
+                    versions[name] = stamp
+                    total += meta.st_size
+        with self.n.lock:
+            if self.rules.get(k) is not rule or self.n.closed.is_set() or self.n.paused:
+                return
+            stale = rule["sent"].keys() - present
+            if stale:
+                for name in stale:
+                    del rule["sent"][name]
+                self.save()
+            if not batch or k in self.running:
+                return
+            stop = self.running[k] = Halt()
+        try:
+            if shutil.disk_usage(self.n.path).free < total + RESERVE:
+                raise ValueError("Za mało miejsca na kopię folderu")
+            self.cache.mkdir(mode=0o700, exist_ok=True)
+            if self.cache.is_symlink() or self.cache.is_junction():
+                raise ValueError("Nieprawidłowy katalog tymczasowy")
+            with tempfile.TemporaryDirectory(dir=self.cache, prefix="copy-") as work:
+                target = Path(work) / filename(root.name + ".zip")
+                pack_folder(batch, target, lambda: not (
+                    stop.is_set() or self.n.closed.is_set() or self.n.paused))
+                try:
+                    self.n.push(k, target, stop)
+                except ValueError:
+                    with self.n.lock:
+                        if self.rules.get(k) is rule and not self.n.paused:
+                            for path, name, _, _ in batch:
+                                self.refused[k, path] = versions[name]
+                    raise
+                with self.n.lock:
+                    if self.rules.get(k) is rule:
+                        rule["sent"].update(versions)
+                        self.save()
+        finally:
+            with self.n.lock:
+                self.running.pop(k, None)
 
     def run(self):
         while not self.n.closed.wait(15):
@@ -74,8 +163,11 @@ class Backup:
                     continue
                 try:
                     self.once(k, rule)
+                    self.errors.pop(k, None)
                 except Exception as e:
-                    self.n.log("Kopie", e)
+                    if self.rules.get(k) is rule and self.errors.get(k) != str(e):
+                        self.errors[k] = str(e)
+                        self.n.log("Kopie", str(e))
 
 
 async def nearby():
@@ -302,20 +394,28 @@ def hidden(path, meta):
     return path.name.startswith(".") or bool(getattr(meta, "st_file_attributes", 0) & flags)
 
 
-def survey(source, private):
-    """List what a folder contains. Returns the files, their size and the skipped ones."""
+def watch_root(source, private):
+    """Exclude the profile and redirected source paths on each scan."""
     source = Path(source)
     root, profile = source.resolve(strict=True), Path(private).resolve()
     if source.is_symlink() or source.is_junction() or not root.is_dir() or not root.name:
         raise ValueError("Wybierz zwykły folder")
     if root.is_relative_to(profile) or profile.is_relative_to(root):
         raise ValueError("Ten folder zawiera profil Peerweft. Wybierz inny")
+    return root
+
+
+def survey(source, private):
+    """Bound and validate the tree before opening any file."""
+    root = watch_root(source, private)
     device, seen = root.stat().st_dev, set()
     entries, skipped, total = [], 0, 0
 
     def visit(path, depth):
         nonlocal skipped, total
         name = path.relative_to(root.parent).as_posix()
+        if len(entries) + skipped >= FOLDER_ENTRIES:
+            raise ValueError("Folder jest za duży: najwyżej 10 000 pozycji")
         meta = path.lstat()
         if depth and hidden(path, meta):
             skipped += 1
@@ -337,7 +437,7 @@ def survey(source, private):
         if len(entries) > FOLDER_ENTRIES or depth > FOLDER_DEPTH:
             raise ValueError("Folder jest za duży: najwyżej 10 000 pozycji i 32 poziomy")
         if folder:
-            for child in sorted(path.iterdir()):
+            for child in path.iterdir():
                 visit(child, depth + 1)
             return
         total += meta.st_size
@@ -345,7 +445,7 @@ def survey(source, private):
             raise ValueError("Folder przekracza 4 GB. Wyślij go w częściach")
 
     visit(root, 0)
-    return entries, total, skipped
+    return sorted(entries, key=lambda row: row[1]), total, skipped
 
 
 def pack_folder(entries, target, running=lambda: True):

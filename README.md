@@ -10,6 +10,21 @@ Use non-sensitive test data. The project has not undergone a security audit. Rea
 
 **Experimental:** [connect a phone](web/PROTOCOL.md) by scanning one QR code. The default uses a browser on the same trusted Wi-Fi. A separate [two-way ICE experiment](web/PROTOCOL.md#optional-two-way-ice--v3) requires an independently verified HTTPS site, a user-selected STUN operator and a private way to exchange codes. No site is deployed by this repository. There is no unattended access. Browser automation does not replace a real cellular trial.
 
+## Automatic desktop copies
+
+Select a paired computer, open **Dostęp i kopie** and select **Kopiuj folder
+co 15 s…**. Choose a directory outside the profile. Select top-level files
+or **Z podfolderami · kopie ZIP**. Only this second choice includes subfolders.
+Stop with **Zatrzymaj kopie**. To switch modes, stop and choose again.
+
+While online, each scan sends new or changed visible files after a three-second
+settling period. Recursive mode preserves paths inside each incremental ZIP.
+Keep the first archive and all later batches. Each batch contains only changes.
+There is no automatic extraction, deletion propagation or two-way merge.
+The full visible tree must fit 4 GiB, 10,000 entries and 32 levels. Links are
+unsupported. A declined batch is suppressed for those file versions until
+restart or reconfiguration. See Activity for errors.
+
 ## Run from source
 
 Use Python 3.12. The repository includes the compiled Blood engine in `peerweft.wasm`. The app uses Wasmtime when no native library is present. Linux needs a graphical desktop and the system libraries for Qt.

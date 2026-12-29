@@ -337,3 +337,17 @@ The phone dialog never decodes an image on receipt. The explicit preview
 reads a single regular, non-symlink inbox file with a 12 MiB limit. Only
 JPEG and PNG are accepted, using explicit Qt decoders, a 16 MP pixel budget
 and a maximum side of 8192 pixels. Keep Qt patched. This is not a sandbox.
+
+### Automatic desktop copies
+
+The recursive grant is separate from the original flat folder grant. It
+authorizes future visible files in the chosen tree for one paired ID. The
+root identity is checked on each scan for new grants. Both modes reject the
+active profile and its ancestors. Tree copies use the manual ZIP inventory
+limits (including skipped entries), reject hard links and never extract
+anything on receipt. Staging uses a private directory under the profile.
+A crash can leave cleartext ZIPs there until the next Backup startup.
+Stopping the rule interrupts the active send but cannot recall received
+bytes. The receiver's ordinary file approval and disk limits still apply.
+Size and mtime select changes. They cannot detect edits preserving both.
+Do not watch trees writable by untrusted local processes or other profiles.

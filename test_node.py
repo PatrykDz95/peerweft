@@ -830,6 +830,70 @@ class Folders(Pair):
     def survey(self):
         return survey(self.source, self.a.path)
 
+    def test_incremental_tree_restart(self):
+        nested = self.source / "głębiej" / "abc.txt"
+        nested.write_bytes(b"nested")
+        (self.source / ".hidden").write_bytes(b"secret")
+        for path in self.source.rglob("*"):
+            os.utime(path, (100, 100))
+        with patch("extras.bg"):
+            b = Backup(self.a)
+            b.toggle(self.key, self.source, recursive=True)
+            b.once(self.key, b.rules[self.key])
+            b = Backup(self.a)
+        rule = b.rules[self.key]
+        b.once(self.key, rule)
+        first, = self.b.inbox.iterdir()
+        with zipfile.ZipFile(first) as z:
+            self.assertEqual(len(z.namelist()), 3)
+            self.assertEqual(z.read(self.source.name + "/abc.txt"), b"abc")
+            self.assertEqual(z.read(self.source.name + "/głębiej/abc.txt"), b"nested")
+        nested.write_bytes(b"new")
+        os.utime(nested, (200, 200))
+        (self.source / "abc.txt").unlink()
+        b.once(self.key, rule)
+        second, = set(self.b.inbox.iterdir()) - {first}
+        with zipfile.ZipFile(second) as z:
+            self.assertEqual(z.namelist(), [self.source.name + "/głębiej/abc.txt"])
+            self.assertEqual(z.read(z.namelist()[0]), b"new")
+        self.assertTrue(first.exists())
+
+    def test_tree_permissions_and_stop(self):
+        with patch("extras.bg"):
+            b = Backup(self.a)
+        for path in (self.a.path, self.a.path.parent, self.a.inbox):
+            with self.assertRaises(ValueError):
+                b.toggle(self.key, path, recursive=True)
+        for path in self.source.rglob("*"):
+            os.utime(path, (100, 100))
+        b.toggle(self.key, self.source)
+        legacy = b.rules[self.key]
+        legacy.pop("recursive")
+        b.once(self.key, legacy)
+        self.assertEqual(list(legacy["sent"]), ["abc.txt"])
+        b.toggle(self.key, self.source, recursive=True)
+        rule = b.rules[self.key]
+        with patch.object(self.a, "push", side_effect=ValueError("declined")) as push:
+            with self.assertRaises(ValueError):
+                b.once(self.key, rule)
+            b.once(self.key, rule)
+            self.assertEqual(push.call_count, 1)
+        self.assertFalse(rule["sent"])
+        b.toggle(self.key, self.source, recursive=True)
+        def cancel(peer, path, stop):
+            b.toggle(peer)
+            self.assertTrue(stop.is_set())
+        with patch.object(self.a, "push", side_effect=cancel) as push:
+            b.once(self.key, b.rules[self.key])
+            self.assertEqual(push.call_count, 1)
+        self.assertNotIn(self.key, b.rules)
+        self.assertFalse(list(b.cache.iterdir()))
+        b.toggle(self.key, self.source, recursive=True)
+        self.source.rename(self.path / "old")
+        self.source.mkdir()
+        with self.assertRaisesRegex(ValueError, "zastąpiony"):
+            b.once(self.key, b.rules[self.key])
+
     def test_folder_arrives_as_one_zip(self):
         (self.source / ".ukryty").write_bytes(b"secret")
         (self.source / ".git").mkdir()

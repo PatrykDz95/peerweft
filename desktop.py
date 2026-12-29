@@ -1366,7 +1366,7 @@ class Window(QWidget):
             "Wyłącz automatyczny odbiór" if p["auto"] else "Przyjmuj pliki bez pytania",
             "Zatrzymaj kopie"
             if k in self.backup.rules
-            else "Kopiuj folder co 15 s (bez podfolderów)",
+            else "Kopiuj folder co 15 s…",
             "Odczytaj udostępniony poziom baterii BLE",
             "Usuń zaufanie",
             "Internet, mesh i DNS",
@@ -1392,7 +1392,17 @@ class Window(QWidget):
                     self, "Wysyłaj nowe i zmienione pliki"
                 )
                 if d:
-                    self.backup.toggle(k, d)
+                    modes = ["Tylko pliki z tego folderu", "Z podfolderami · kopie ZIP"]
+                    mode, agreed = choose_action(
+                        self, "Automatyczne kopie", p["name"] + " · " + d +
+                        "\nCo 15 s wysyłaj nowe i zmienione pliki. Bez ukrytych plików. "
+                        "Usunięcia nie są przenoszone.", modes)
+                    if agreed and self.n.peers.get(k) is p:
+                        try:
+                            self.backup.toggle(k, d, recursive=mode == modes[1])
+                            self.message("Włączono kopie · " + mode)
+                        except (OSError, ValueError) as error:
+                            self.message(str(error))
         if i == 2:
             self.task(
                 lambda: str(self.n.call(k, "feed", name="BLE")["value"]) + "%", None

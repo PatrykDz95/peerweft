@@ -496,3 +496,25 @@ local peers and simulated phone and transfer states. Next verify Windows
 at 100%, 125% and 150% scaling, keyboard navigation and a real iPhone
 transfer. Check preview after deleting the received file and after reconnect.
 Cross-network tests still need a separate network and user-selected setup.
+
+## Desktop continuity and folder copies · base 7bfb24a
+
+1. Recheck resume, reconnect and queue restart with local disposable peers.
+2. In extras.py and desktop.py add explicit recursive incremental ZIP copies.
+   Preserve flat grants, reject profile paths and links, keep deletions local.
+   Verify cancellation, restart, refusal and duplicate names in test_node.py.
+3. Next design opt-in two-way sync with conflict handling before any writes
+   outside the inbox. Then remote browsing, phone backup, Windows integration,
+   Blood migration and physical trials. Keep browser permissions independent.
+
+Recursive copies implemented on 7bfb24a. PW_LOOP=1 PW_WASM=1 python -m
+unittest ran 292 tests (290 passed, two skipped), offscreen gui_test.py
+passed with cancellation and opt-in. Four focused reconnect tests passed
+including direct loopback. blood check, blood test and blood test --engine
+vm passed (41 each) after supplying local Clang 19. No physical Windows,
+iPhone or external STUN. The previous trial ZIP predates this feature.
+
+Next implement the three-way decision table in Blood for two-way sync.
+Treat unknown, absent and edited as different states. Never silently delete
+or overwrite. Test simultaneous edits, missing baselines and direction
+symmetry before proposing any protocol changes.

@@ -591,6 +591,20 @@ with tempfile.TemporaryDirectory() as d:
         assert w.chat.text() == "Szkic"
         w.chat.clear()
 
+        start = ("Kopiuj folder co 15 s…", True)
+        with tempfile.TemporaryDirectory() as folder, patch(
+            "desktop.QFileDialog.getExistingDirectory", return_value=folder
+        ), patch(
+            "desktop.choose_action", side_effect=[start, (None, False), start,
+                ("Z podfolderami · kopie ZIP", True), ("Zatrzymaj kopie", True)]
+        ):
+            w.options_dialog()
+            assert w.key() not in w.backup.rules
+            w.options_dialog()
+            assert w.backup.rules[w.key()]["recursive"]
+            w.options_dialog()
+            assert w.key() not in w.backup.rules
+
         def replaced(*args):
             w.n.mesh._reset_path(peers[0].uid)
             return "Przyjmuj pliki bez pytania", True
