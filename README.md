@@ -126,3 +126,29 @@ In the desktop window, Ctrl+O sends files, Ctrl+Shift+O sends a folder,
 Ctrl+J opens transfers, Ctrl+Shift+I opens the inbox and Ctrl+, opens
 settings. Right-click the tray icon for controls. Closing the window keeps
 the app running when a tray is available. Use the tray's quit command to exit.
+
+## Two-way desktop sync (attended preview)
+
+Use two updated desktops and dedicated test folders outside all profiles.
+Both computers must be paired. On **each** computer select the other device
+and open **Dostęp i kopie → Synchronizacja dwukierunkowa…**. Select the local
+folder and approve sharing its inventory for this session. On one computer
+open **Synchronizacja · aktywna → Porównaj i synchronizuj**. Review the
+plan on both screens. Cancel on either computer to stop before transfer.
+Use **Cofnij dostęp** to revoke. The grant ends when the program exits,
+not when its window is hidden in the tray.
+
+- A new file can be copied in either direction. A change to a previously
+  identical file updates the other copy after review. Previous files are
+  retained under .peerweft-versions in dated subdirectories. Use
+  **Poprzednie wersje** to open them. Keep separate backups.
+- Two different files without a known common version, concurrent edits
+  and a missing previously agreed file are skipped. To resolve a conflict,
+  save the wanted content under a new unique name and compare again.
+  Deletions are never propagated. After restarting or choosing a new
+  folder, review new imports closely because the baseline is session-only.
+- This is manual sync, separate from automatic ZIP copies. Visible regular
+  files only, no empty folders, up to 128 files, 128 MiB per side and after
+  merge, 16 components per relative path. Avoid links and ambiguous names.
+  Hard links must be supported by the destination disk. Do not select
+  startup, application or other auto-executed directories.

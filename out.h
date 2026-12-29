@@ -57,6 +57,7 @@ extern uint64_t pw_session(uint8_t *state_ptr, size_t state_len, uint8_t op, uin
 extern uint64_t pw_size(const uint8_t *h_ptr, size_t h_len);
 extern uint8_t pw_state(uint64_t age);
 extern uint64_t pw_step(uint8_t *session_ptr, size_t session_len, uint8_t event, uint64_t a, uint64_t b, uint8_t trusted);
+extern uint8_t pw_sync(const uint8_t *data_ptr, size_t data_len);
 extern uint8_t pw_topic(const uint8_t *src_ptr, size_t src_len);
 extern uint64_t pw_trial(uint8_t *state_ptr, size_t state_len, uint8_t op, uint64_t now, uint64_t value);
 extern uint8_t pw_validity(uint64_t now, uint64_t start, uint64_t end);

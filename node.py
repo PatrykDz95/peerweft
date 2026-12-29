@@ -22,6 +22,7 @@ import pairing
 from direct import Links
 from invitation import Invitations
 from keystore import replace
+from folder_sync import Sync
 from mesh import Mesh
 from origin import mark
 from renewal import Renewal, owner, parse, same_key, trust
@@ -291,6 +292,7 @@ class Node(Discovery):
         self.peers = json.loads(self.config.read_text()) if self.config.exists() else {}
         for peer in self.peers.values():
             self.recognize(peer["ip"])
+        self.sync = Sync(self)
         self.mesh = Mesh(self)
         self.invitations = Invitations(self)
         self.direct = Links(self)
@@ -516,6 +518,7 @@ class Node(Discovery):
 
     def forget(self, k):
         with self.lock:
+            self.sync.allow(k, None)
             self.direct.stop(k)
             self.mesh.cancel(k)
             self.peers.pop(k, None)
@@ -676,6 +679,9 @@ class Node(Discovery):
                     if msg.get("op") in ("tunnel", "standby"):
                         if not origin:
                             self.mesh.serve(key, msg, s, generation)
+                        return
+                    if msg.get("op") == "sync1":
+                        self.sync.exchange(key, s, generation)
                         return
                     result = self.dispatch(key, msg, s, generation)
                     send(s, 6, result)

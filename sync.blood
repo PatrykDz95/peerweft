@@ -71,3 +71,29 @@ test "sync never interprets a missing or unreadable version as a delete command"
     assert sync_proposal(short,a,b)==0
     assert sync_proposal(a,bad,bad)==0
 }
+
+// Host ABI: three fixed-width records (tag plus 32 bytes). Unknown and
+// absent records use only the tag. A first import requires separate consent.
+fn snapshot_size(tag:u8) -> u64 {
+    if tag==2 {return 33}
+    1
+}
+@export("pw_sync")
+pub fn sync_record(data:[u8]) -> u8 {
+    if data.len()!=99 {return 0}
+    let a=snapshot_size(data[0])
+    let b=snapshot_size(data[33])
+    let c=snapshot_size(data[66])
+    sync_proposal(data[..a],data[33..33+b],data[66..66+c])
+}
+
+test "sync host records reject malformed lengths and tags" {
+    let v=[0u8;99]
+    v[0]=1
+    v[33]=2
+    v[66]=1
+    assert sync_record(v)==2
+    assert sync_record(v[..98])==0
+    v[66]=3
+    assert sync_record(v)==0
+}

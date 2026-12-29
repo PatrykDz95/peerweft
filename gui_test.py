@@ -603,6 +603,31 @@ with tempfile.TemporaryDirectory() as d:
         assert w.chat.text() == "Szkic"
         w.chat.clear()
 
+        from folder_sync import SyncPrompt
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QPlainTextEdit
+        with tempfile.TemporaryDirectory() as shared, patch(
+            "desktop.QFileDialog.getExistingDirectory", return_value=shared
+        ), patch("desktop.choose_action", side_effect=[
+            ("Synchronizacja dwukierunkowa…", True),
+            ("Synchronizacja dwukierunkowa…", True),
+            ("Synchronizacja · aktywna", True), ("Cofnij dostęp", True)
+        ]), patch.object(w, "ask_local", side_effect=[False, True]):
+            w.options_dialog()
+            assert w.key() not in w.n.sync.grants
+            w.options_dialog()
+            assert w.n.sync.grants[w.key()].root == Path(shared).resolve()
+            w.options_dialog()
+            assert w.key() not in w.n.sync.grants
+        request = [SyncPrompt("Zaakceptować?\n" + "test.txt\n" * 128), threading.Event(), True]
+        def inspect_sync():
+            dialog = app.activeModalWidget()
+            text = dialog.findChild(QPlainTextEdit)
+            assert text.isReadOnly() and text.toPlainText().count("test.txt") == 128
+            dialog.reject()
+        QTimer.singleShot(60, inspect_sync)
+        w.confirm(request)
+        assert not request[2] and request[1].is_set()
         menu = w.tray_menu()
         actions = {a.text(): a for a in menu.actions()}
         assert w.transfer.shortcut().toString() == "Ctrl+O"

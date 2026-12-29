@@ -575,3 +575,25 @@ For future Explorer integration design an explicit recipient confirmation
 and authenticated single-instance handoff before installing shell actions.
 Keep the phone share read-only. PDF/video rendering and remote mutations
 need separate approval flows and tests before exposing them.
+
+## Attended two-way desktop sync · base 1aa0b2c
+
+1. Export the Blood decision table and a dedicated sync request. Rebuild
+   out.h and WASM, run Blood and ABI tests.
+2. Add bounded local inventories, independent session grants and mTLS
+   exchange in folder_sync.py and node.py. Compare plans on both sides.
+3. Preview both directions and require both users to approve. Stage and
+   verify before publication. Keep old versions, never propagate deletions
+   or automatically choose between concurrent edits.
+4. Wire Qt and packaging. Exercise real loopback peers, refusal, revocation,
+   collisions, source changes, recovery, GUI and regressions.
+
+Two-way desktop sync now has session-only grants, a scrollable plan,
+explicit mutual approval, staged copies and retained previous versions.
+Concurrent edits and missing acknowledged files are skipped. No background
+mirroring. The host adapts the Blood proposal to an explicitly reviewed
+first import. Rebuilt native and portable engines, 44 Blood tests passed
+(native and VM), 23 JS tests passed, gui_test.py passed (one run reported a
+pending Zeroconf task at shutdown, repeat clean). test_folder_sync and
+test_contract passed together on native and WASM (16 each). Next verify
+the final regression and packaged files, then use TRIAL.md on two PCs.

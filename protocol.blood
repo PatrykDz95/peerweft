@@ -72,7 +72,7 @@ fn control(kind: u8, src: [u8]) -> str fails { std.json.Bad } {
             if !hex_id(req.rid,32) || !valid_path(req.target,req.visited) {return ""}
             return std.json.encode(req)
         }
-        if op == "ping" || op == "topics" || op == "standby" { return std.json.encode(std.json.decode_bytes<Call>(src)?) }
+        if op == "sync1" || op == "ping" || op == "topics" || op == "standby" { return std.json.encode(std.json.decode_bytes<Call>(src)?) }
         if op == "text" || op == "clip" { return std.json.encode(std.json.decode_bytes<TextCall>(src)?) }
         if op == "renew" {
             let renewal = std.json.decode_bytes<Renewal>(src)?

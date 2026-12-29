@@ -370,3 +370,34 @@ fail this optional mode. The receiver caches the last 1024 verified digests
 in memory and rechecks file identity and metadata before suppressing a repeat.
 Both new and duplicate copies require complete uploads and have the same
 receipt. Do not rely on this cache across sessions or after local edits.
+
+## Attended sync1
+
+Only a paired desktop inside the established authenticated transport can
+request sync1. Node checks peer identity and normal admission. One exchange
+per node, an explicit volatile grant per peer on each PC, and an independent
+approval on both sides for changed files. Automatic file acceptance,
+phone grants and ZIP watches confer no access. Grants disclose the visible
+relative names, sizes and SHA-256 digests to the peer before plan approval.
+A dishonest peer can lie about its own inventory or receipt. Never rely
+on an acknowledgement as evidence of a durable off-site backup.
+
+Phase 2 data frames carry GRANT, a bounded binary manifest (16-byte grant
+ID then repeated 4-byte big-endian size, 32-byte digest and NUL-terminated
+UTF-8 relative name), P plus direction codes, OK, ordered file chunks,
+READY and DONE. No absolute host paths are sent. The client sends first.
+Both sides calculate the plan locally, compare mirrored actions, snapshot
+outgoing bytes before transmission and verify all received bytes before
+publication. The grant pair scopes the in-memory baseline. Pause invalidates
+the generation. Forgetting or revoking a grant interrupts the active socket.
+The exchange has a four-minute budget checked between operations.
+
+Reject case and canonical Unicode collisions, traversal, redirects and
+multi-link files. Recheck roots and existing data. Stage under a private
+temporary folder on the destination volume. Keep the system origin mark
+where supported. Publishing uses a no-clobber link and preserves displaced
+versions. This is not a distributed transaction. A crash or I/O error can
+leave a partial batch, a hidden .peerweft-stage-* directory or an original
+under .peerweft-versions. Inspect both roots before retrying. Historical
+versions are cleartext, take disk space and are not pruned automatically.
+Concurrent hostile local path changes are outside the threat model.

@@ -95,3 +95,17 @@ On the phone expand “Folder z komputera”, select an item and accept
 the transfer. Check the saved file. Add a new desktop file, confirm it
 does not appear, then withdraw and verify that the list disappears.
 Repeat with chat-only grants and verify that sharing is unavailable.
+
+## Two-way folder sync
+
+Use two new disposable folders on NTFS and the same desktop build. Start
+with one small file on each side and a third identical file on both.
+1. Grant only one side. Confirm sync fails without a transfer.
+2. Grant both sides, compare, reject on one side and check unchanged roots.
+3. Approve both plans. Check nested files, Unicode names and zero-byte files.
+4. Edit a common file on one side. Compare from the other PC and verify
+   the old content is available under Previous versions.
+5. Edit both copies differently, delete a separate file on one side and
+   compare. Confirm no conflict overwrite and no propagated deletion.
+6. Revoke during review and confirm no publication. Restart both programs
+   and check that the previous grants are gone.

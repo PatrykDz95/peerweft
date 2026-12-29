@@ -48,12 +48,14 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QPlainTextEdit,
     QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
 
 import keystore
+from folder_sync import SyncPrompt
 from dialogs import Settings, Transfers, choose_action
 from direct import unavailable
 from extras import Backup, Outbox, battery, nearby, survey
@@ -758,6 +760,26 @@ class Window(QWidget):
 
     def confirm(self, r):
         self.front()
+        if isinstance(r[0], SyncPrompt):
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Peerweft · Plan synchronizacji")
+            dialog.resize(700, 500)
+            layout = QVBoxLayout(dialog)
+            layout.addWidget(txt("Plan synchronizacji", "title"))
+            preview = QPlainTextEdit(dialog)
+            preview.setReadOnly(True)
+            preview.setPlainText(str(r[0]))
+            layout.addWidget(preview)
+            cancel = button("Anuluj", dialog.reject)
+            cancel.setDefault(True)
+            apply_plan = button("Zatwierdź plan", dialog.accept, True)
+            apply_plan.setAutoDefault(False)
+            row(layout, cancel, apply_plan)
+            QTimer.singleShot(75000, dialog.reject)
+            r[2] = dialog.exec() == QDialog.Accepted
+            dialog.deleteLater()
+            r[1].set()
+            return
         box = QMessageBox(self)
         box.setTextFormat(Qt.PlainText)
         box.setText(r[0])
@@ -1393,6 +1415,46 @@ class Window(QWidget):
         self.dialogs[key].raise_()
         return self.dialogs[key]
 
+    def sync_folder(self, key, peer):
+        sync = self.n.sync
+        grant = sync.grants.get(key)
+        if grant:
+            actions = ["Porównaj i synchronizuj", "Otwórz folder", "Poprzednie wersje", "Cofnij dostęp"]
+            choice, ok = choose_action(self, "Synchronizacja folderu",
+                                       f"{peer['name']} · {key[:12]}\n{grant.root}", actions)
+            if not ok or sync.grants.get(key) is not grant:
+                return
+            if choice == actions[0]:
+                self.message("Porównuję foldery…")
+                self.task(lambda: sync.start(key), None)
+            elif choice == actions[3]:
+                sync.allow(key, None)
+                self.message("Cofnięto dostęp do synchronizacji")
+            else:
+                path = grant.root if choice == actions[1] else grant.root / ".peerweft-versions"
+                if path.is_dir() and path.resolve() == path:
+                    QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+                else:
+                    self.message("Folder jest niedostępny lub nie ma jeszcze wersji")
+            return
+        folder = QFileDialog.getExistingDirectory(self, "Wybierz folder do synchronizacji")
+        if not folder or not self.ask_local(
+            f"Zezwolić na porównywanie z {peer['name']} · {key[:12]}?\n{folder}\n\n"
+            "Druga strona pozna nazwy, rozmiary i skróty widocznych plików w tym folderze i podfolderach. "
+            "Wybierz osobny folder z danymi, bez programów i plików startowych. "
+            "Obie strony zatwierdzają zmiany. Limit: 128 plików, 128 MiB. "
+            "Zgoda obowiązuje do cofnięcia lub zamknięcia programu."
+        ):
+            return
+        try:
+            with self.n.lock:
+                if self.n.peers.get(key) is not peer:
+                    return
+                sync.allow(key, folder)
+            self.message("Wybierz folder również na drugim komputerze, potem kliknij „Porównaj i synchronizuj”")
+        except (ValueError, OSError) as exc:
+            self.message(str(exc))
+
     def options_dialog(self):
         k = self.key()
         p = self.n.peers[k]
@@ -1405,6 +1467,7 @@ class Window(QWidget):
             "Usuń zaufanie",
             "Internet, mesh i DNS",
             "Połączenie bezpośrednie (eksperyment)",
+            "Synchronizacja · aktywna" if k in self.n.sync.grants else "Synchronizacja dwukierunkowa…",
         ]
         v, ok = choose_action(self, "Dostęp i kopie", p["name"] + "  ·  ID " + k[:16],
                               opts[:3] + opts[4:] + [opts[3]])
@@ -1445,6 +1508,8 @@ class Window(QWidget):
             return self.peer_network(k)
         if i == 5:
             return self.direct_dialog(k)
+        if i == 6:
+            return self.sync_folder(k, p)
         if i == 3 and self.ask_local("Usunąć to urządzenie?"):
             self.backup.toggle(k)
             self.n.forget(k)
