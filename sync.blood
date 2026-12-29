@@ -1,0 +1,73 @@
+namespace peerweft
+
+// Read-only proposal for a single normalized path. Not an authorization.
+// Inputs: unknown/unreadable = [0], confirmed absent = [1], present =
+// [2, ...32 SHA-256 bytes]. The base is the last mutually acknowledged
+// version. A fresh pairing has unknown base, not confirmed absence.
+// Outputs: 0 defer, 1 agree, 2 offer local, 3 request remote,
+// 4 preserve both for review, 5 review missing side. Never delete.
+fn valid_snapshot(s:[u8]) -> bool {
+    if s.len()==1 {return s[0]<=1}
+    if s.len()!=33 {return false}
+    s[0]==2
+}
+
+fn same_snapshot(a:[u8], b:[u8]) -> bool {
+    if a.len()!=b.len() {return false}
+    for i in 0..a.len() {
+        if a[i]!=b[i] {return false}
+    }
+    true
+}
+
+fn sync_proposal(base:[u8], local:[u8], remote:[u8]) -> u8 {
+    if !valid_snapshot(base) || !valid_snapshot(local) || !valid_snapshot(remote) {return 0}
+    if local[0]==0 || remote[0]==0 {return 0}
+    if same_snapshot(local,remote) {return 1}
+    if local[0]==1 || remote[0]==1 {
+        if base[0]!=1 {return 5}
+        if local[0]==1 {return 3}
+        return 2
+    }
+    if same_snapshot(base,remote) {return 2}
+    if same_snapshot(base,local) {return 3}
+    4
+}
+
+test "sync proposals preserve both concurrent edits and ignore timestamps" {
+    let a=[2u8;33]
+    let b=[2u8;33]
+    let c=[2u8;33]
+    b[32]=3
+    c[32]=4
+    let fresh=[0u8;1]
+    let absent=[1u8;1]
+    assert sync_proposal(a,b,c)==4
+    assert sync_proposal(a,c,b)==4
+    assert sync_proposal(fresh,b,c)==4
+    assert sync_proposal(absent,b,c)==4
+    assert sync_proposal(a,b,b)==1
+    assert sync_proposal(a,b,a)==2
+    assert sync_proposal(a,a,b)==3
+    assert sync_proposal(absent,b,absent)==2
+    assert sync_proposal(absent,absent,b)==3
+}
+
+test "sync never interprets a missing or unreadable version as a delete command" {
+    let a=[2u8;33]
+    let b=[2u8;33]
+    b[1]=0
+    let missing=[1u8;1]
+    let unknown=[0u8;1]
+    let short=[2u8;32]
+    let bad=[3u8;33]
+    assert sync_proposal(a,missing,b)==5
+    assert sync_proposal(a,b,missing)==5
+    assert sync_proposal(a,missing,a)==5
+    assert sync_proposal(unknown,a,missing)==5
+    assert sync_proposal(a,missing,missing)==1
+    assert sync_proposal(a,unknown,a)==0
+    assert sync_proposal(a,a,unknown)==0
+    assert sync_proposal(short,a,b)==0
+    assert sync_proposal(a,bad,bad)==0
+}

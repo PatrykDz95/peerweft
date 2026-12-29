@@ -518,3 +518,22 @@ Next implement the three-way decision table in Blood for two-way sync.
 Treat unknown, absent and edited as different states. Never silently delete
 or overwrite. Test simultaneous edits, missing baselines and direction
 symmetry before proposing any protocol changes.
+
+## Three-way sync preflight · after a38153b
+
+Desktop backup and regression evidence above applies to a38153b. GitHub
+returned no workflow runs. sync.blood implements a proposal for a single
+path only. It is intentionally not exported or wired to a transport yet.
+Unknown state defers action, concurrent edits require review and a missing
+side never issues a deletion. No automatic application of remote changes.
+blood check passed. blood test passed 43 (41 cached); blood test --engine
+vm passed 43. Rebuilt native header and WASM match tracked bytes.
+
+Next implement a bounded local inventory for an explicitly selected pair
+of disposable test directories. Key the last acknowledged digest by paired
+ID, grant ID and normalized relative path. Test missing vs unreadable,
+case and Unicode collisions, replaced roots and changed files during hashing.
+Then add a read-only preview and require independent grants on both peers
+before exchanging inventories. Never infer a sync grant from backup or
+auto-receive. Require staged writes with a recheck, no silent overwrite
+and conflict copies before enabling apply. Keep hardware trials open.
