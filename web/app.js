@@ -81,8 +81,9 @@ function end(reason) {
   // Received files stay available. Everything else goes away.
   const saved = el("files").querySelector("a[href]");
   phase = "ended";
-  el("catalogFiles").replaceChildren();
-  el("catalog").hidden = true;
+  clearCatalog();
+  el("photos").hidden = true;
+  el("batch").textContent = "";
   fragment = el("invite").value = el("response").value = "";
   el("resume").onclick = null;
   syncScreen();
@@ -225,6 +226,15 @@ function addRow(file) {
   for (const old of done.slice(50)) old.remove();
 }
 function update(kind, file, value) {
+  if (file.batch && Object.hasOwn(ENDED, kind)) {
+    const b = file.batch;
+    if (kind === "sent") b.ok++;
+    else b.failed++;
+    file.batch = null;
+    el("media").disabled = b.ok + b.failed < b.total;
+    el("batch").textContent = "Potwierdzone kopie: " + b.ok + " z " + b.total +
+      " · Nieudane: " + b.failed;
+  }
   if (!file.row) addRow(file);
   const { row, note, bar, choice, link, image, cancel } = file.row;
   row.dataset.state = kind;
@@ -274,6 +284,29 @@ el("pick").onchange = () => {
   el("pick").value = "";
 };
 
+el("media").onchange = () => {
+  const input = el("media"), picked = Array.from(input.files);
+  input.value = "";
+  if (phase !== "live" || !(grants & 2) || input.disabled || !picked.length) return;
+  if (picked.length > 100) {
+    el("batch").textContent = "Wybierz maksymalnie 100 plików naraz.";
+    return;
+  }
+  input.disabled = true;
+  el("batch").textContent = "W kolejce: " + picked.length;
+  files.add(picked, !el("resumeBox").hidden && el("resumeUpload").checked,
+    { total: picked.length, ok: 0, failed: 0 });
+};
+
+function clearCatalog() {
+  el("catalogFiles").replaceChildren();
+  el("catalog").hidden = true;
+  el("catalog").open = false;
+  el("searchFiles").value = "";
+  el("searchFiles").oninput = el("parentFolder").onclick = null;
+  el("location").textContent = el("catalogNote").textContent = "";
+}
+
 // The PC supplies a bounded inventory. A selection contains no pathname.
 function inventory(packet) {
   const box = el("catalog"), list = el("catalogFiles");
@@ -283,8 +316,7 @@ function inventory(packet) {
       "Trwa inne wysyłanie. Spróbuj później." : "Plik jest już niedostępny.";
     return;
   }
-  list.replaceChildren();
-  box.hidden = true;
+  clearCatalog();
   if (packet.length === 2 && packet[1] === 48) return;
   if (packet.length < 18) throw Error("Short inventory");
   const token = packet.slice(1, 17);
@@ -294,17 +326,50 @@ function inventory(packet) {
     if (!Array.isArray(row) || row.length !== 2 || typeof row[0] !== "string" ||
         !row[0].length || !Number.isSafeInteger(row[1]) || row[1] < 0 ||
         row[1] > 200 * 2 ** 20) throw Error("Invalid item");
-    const button = document.createElement("button");
-    button.className = "quiet";
-    button.textContent = row[0] + " · " + bytes(row[1]);
-    button.onclick = () => {
-      if (phase !== "live" || !button.isConnected || !(grants & 4)) return;
+    const parts = row[0].split("/");
+    if (parts.length > 33 || parts.some(p => !p || p === "." || p === "..")) throw Error("Invalid path");
+  }
+  const search = el("searchFiles"), up = el("parentFolder");
+  const root = rows[0][0].split("/")[0] + "/";
+  let prefix = rows.every(([path]) => path.startsWith(root)) ? root : "";
+  const start = prefix;
+  function button(label, action) {
+    const item = document.createElement("button");
+    item.className = "quiet";
+    item.textContent = label;
+    item.onclick = () => {
+      if (phase === "live" && item.isConnected && (grants & 4)) action();
+    };
+    list.append(item);
+  }
+  function draw() {
+    list.replaceChildren();
+    const query = search.value.trim().toLowerCase(), dirs = new Set(), matches = [];
+    for (const [i, [path, size]] of rows.entries()) {
+      if (query) {
+        if (path.toLowerCase().includes(query)) matches.push([i, path, size]);
+      } else if (path.startsWith(prefix)) {
+        const name = path.slice(prefix.length);
+        if (name.includes("/")) dirs.add(name.split("/")[0]);
+        else matches.push([i, name, size]);
+      }
+    }
+    up.hidden = !!query || prefix === start;
+    el("location").textContent = query ? "Wyniki: " + matches.length : prefix;
+    for (const dir of dirs) button("📁 " + dir, () => { prefix += dir + "/"; draw(); });
+    for (const [i, name, size] of matches) button(name + " · " + bytes(size), () => {
       send(4, Uint8Array.of(71, ...token, i));
       el("catalogNote").textContent = "Wybierz „Odbierz” przy pliku poniżej.";
-    };
-    list.append(button);
+    });
+    el("catalogNote").textContent = list.childElementCount ?
+      "Tylko do odczytu. Wybierz plik do pobrania." : "Brak wyników.";
   }
-  el("catalogNote").textContent = "Tylko do odczytu. Wybierz plik do pobrania.";
+  up.onclick = () => {
+    if (prefix !== start) prefix = prefix.slice(0, prefix.lastIndexOf("/", prefix.length - 2) + 1);
+    draw();
+  };
+  search.oninput = draw;
+  draw();
   box.hidden = false;
 }
 
@@ -338,7 +403,7 @@ function receive({ data }) {
     grants = mode ? Number(text[6]) : 7;
     el("resumeBox").hidden = !(grants & 2) || !text.endsWith(":r");
     el("resumeUpload").checked = false;
-    el("choose").hidden = !(grants & 2);
+    el("choose").hidden = el("photos").hidden = !(grants & 2);
     el("chat").hidden = !(grants & 1);
     el("permissions").hidden = !mode;
     el("permissions").textContent = "Uprawnienia: " + [

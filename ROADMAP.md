@@ -537,3 +537,24 @@ Then add a read-only preview and require independent grants on both peers
 before exchanging inventories. Never infer a sync grant from backup or
 auto-receive. Require staged writes with a recheck, no silent overwrite
 and conflict copies before enabling apply. Keep hardware trials open.
+
+## Phone and desktop convenience · base 8533363
+
+1. web/app.js and index.html: browse and search the existing read-only
+   session inventory. Keep original indices after filtering and clear on
+   withdrawal. Exercise nested paths and download in web/loopback.py.
+2. Add manual media batch selection and receipt counts. Add a desktop-only
+   opt-in for dated media copies with exact duplicate checks. Test ordinary
+   uploads, duplicates, name collisions, interrupted batches and unsafe paths.
+3. Improve Qt tray controls, notifications and keyboard access. Test offline
+   with gui_test.py. Keep shell installation and hardware testing separate.
+
+Implemented the three increments above. No changes to network permissions.
+Local Chromium 156 web/loopback.py passed (including reconnect, media
+receipts, search by nested path, withdrawal and width 320/390/430). The
+isolated loopback-only browser launch uses test flags for local ICE.
+node --test web/*.test.mjs passed 23 and test_guest_files passed 18.
+blood check and 43 native tests passed. Offscreen gui_test.py passed with
+a Zeroconf pending-task warning on shutdown. Check again in isolation.
+Next verify the complete Python run, cross-build both ZIPs and record
+revision, hashes and hardware gaps. No public deployment.

@@ -105,3 +105,24 @@ The first command uses the native library if present. In PowerShell set `$env:PW
 Write documentation, issues, commit messages and pull requests in English. Describe the affected platform, test steps and results. Use fictional device names and synthetic data in reports. Keep localized desktop strings consistent with the existing UI.
 
 Peerweft uses the [Apache License 2.0](LICENSE). Dependencies retain their own licenses. The experimental desktop bundles use dynamically loaded Qt and PySide libraries. See the [Qt archives](https://download.qt.io/official_releases/qt/) and [PySide sources](https://code.qt.io/cgit/pyside/pyside-setup.git/). Review dependency licenses, signatures and platform requirements before redistributing bundles.
+
+## Phone files and desktop shortcuts
+
+For a remembered phone approved to download, share a folder from the PC
+for the current session. Open the phone's folder panel to browse or search
+the entire shared list. Pick a result, accept the download, then save it.
+Only visible files in the manifest are accessible (up to 100 files, each
+at most 200 MiB). The phone cannot rename, delete or write into that folder.
+
+For a photo batch, optionally enable dated filing on the PC before selecting
+up to 100 photos or videos in the browser. Keep the tab open. Check the
+receipt count and inspect the copies before clearing anything on the phone.
+Ordinary uploads go to the inbox. With filing enabled, supported media go to
+Odebrane/Telefon/YYYY/MM by receipt date. The PC skips identical copies
+within the session after verifying the transfer. Disable filing on volumes
+that do not support hard links. Reusing the picker is manual on iOS.
+
+In the desktop window, Ctrl+O sends files, Ctrl+Shift+O sends a folder,
+Ctrl+J opens transfers, Ctrl+Shift+I opens the inbox and Ctrl+, opens
+settings. Right-click the tray icon for controls. Closing the window keeps
+the app running when a tray is available. Use the tray's quit command to exit.

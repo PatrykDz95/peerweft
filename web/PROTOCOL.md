@@ -220,3 +220,12 @@ busy and B1 means unavailable. A successful request uses normal O/Y file
 transfer and normal size, credit, integrity and acceptance rules. No write,
 rename, delete, polling or automatic refresh. An ordinary guest cannot
 request entries. Deploy both sides from the same commit.
+
+### Browser navigation and media selection
+
+Folder navigation and search reuse the original L inventory. Neither changes
+the order of wire indices. L0 clears names, filters and request callbacks.
+A media batch (1–100 user-selected files) queues normal uploads, honoring
+the existing resume checkbox. Count success only on V, never at 100% sent.
+The desktop's optional date grouping and session-local duplicate detection
+have no wire representation. No gallery enumeration or background backup.

@@ -1,6 +1,7 @@
 """One phone, one foreground session. The network part runs on its own thread."""
 
 from collections import deque
+from pathlib import Path
 import asyncio
 import contextlib
 import queue
@@ -66,6 +67,7 @@ FAILURES = {
     "network": "Nie udało się uruchomić połączenia. Sprawdź sieć i zaporę.",
 }
 NOTES = {
+    "duplicate": "Kopia już istnieje · {}",
     "saved": "↓ {} · odebrano",
     "sent": "↑ {} · wysłano",
     "declined": "↑ {} · telefon odrzucił",
@@ -124,6 +126,18 @@ def button(value, slot, primary=False):
 
 def thumbnail(inbox, name):
     """Only decode selected inbox photos. No SVG, URLs or content sniffing."""
+    relative = Path(name)
+    if relative.name != name:
+        if (len(relative.parts) != 4 or relative.parts[0] != "Telefon"
+                or not re.fullmatch(r"[0-9]{4}", relative.parts[1])
+                or not re.fullmatch(r"(0[1-9]|1[0-2])", relative.parts[2])
+                or relative.name in ("", ".", "..")):
+            raise ValueError("Invalid media path")
+        for part in relative.parts[:-1]:
+            inbox /= part
+            if inbox.is_symlink() or inbox.is_junction():
+                raise ValueError("Redirected media path")
+        name = relative.name
     path = inbox / name
     kind = {".png": b"png", ".jpg": b"jpeg", ".jpeg": b"jpeg"}.get(path.suffix.lower())
     if not kind or path.name != name or path.is_symlink() or not path.is_file():
@@ -308,6 +322,10 @@ class GuestDialog(QDialog):
                              (self.interrupt, QStyle.SP_MediaStop)):
             widget.setIcon(self.style().standardIcon(icon))
         self.line(talk, self.file, self.interrupt, inbox)
+        self.organize = QCheckBox("Zdjęcia i filmy → Telefon / rok / miesiąc odbioru")
+        self.organize.setToolTip("Pomiń identyczne kopie w tej sesji. Dotyczy też zwykłych wysyłek multimediów.")
+        self.organize.toggled.connect(self.media_mode)
+        talk.addWidget(self.organize)
         self.share_button = button("Udostępnij folder", self.toggle_share)
         self.share_button.hide()
         self.shared = False
@@ -594,6 +612,10 @@ class GuestDialog(QDialog):
         dialog.exec()
         dialog.deleteLater()
 
+    def media_mode(self, enabled):
+        if self.live and self.link and self.link.grants & UPLOAD:
+            self.link.store.organize = enabled
+
     def toggle_share(self):
         if not (self.live and self.link and self.link.phone_pin and self.link.grants & DOWNLOAD):
             return
@@ -676,6 +698,8 @@ class GuestDialog(QDialog):
         self.shared = False
         self.share_button.setText("Udostępnij folder")
         self.share_button.setEnabled(live)
+        self.organize.setChecked(False)
+        self.organize.setVisible(bool(live and self.link and self.link.grants & UPLOAD))
         self.share_button.setVisible(bool(live and self.link and self.link.phone_pin and self.link.grants & DOWNLOAD))
         self.again.setVisible(not live)
         self.leave.setText("Zakończ sesję" if live else "Zamknij")

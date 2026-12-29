@@ -351,3 +351,22 @@ Stopping the rule interrupts the active send but cannot recall received
 bytes. The receiver's ordinary file approval and disk limits still apply.
 Size and mtime select changes. They cannot detect edits preserving both.
 Do not watch trees writable by untrusted local processes or other profiles.
+
+### Phone browser and local media copies
+
+Search and folder navigation operate on the existing session-only manifest.
+Search terms never go over the wire. Selection uses the original index, not
+a filtered row number. Withdrawal and disconnect clear the DOM and handlers.
+The media picker is a convenience filter, not file type validation. The PC
+still approves uploads, and no new packet, remote write grant or file probe
+is exposed. A verified receipt means the computer accepted those bytes. It
+does not guarantee an independent copy on another disk.
+
+Dated filing is off by default and scoped to one desktop session. It applies
+to matching filename extensions on all uploads at completion. Only the PC
+chooses the date and folder. Refuse redirected subfolders, publish by
+no-clobber hard link and keep OS origin marks. Unsupported filesystems can
+fail this optional mode. The receiver caches the last 1024 verified digests
+in memory and rechecks file identity and metadata before suppressing a repeat.
+Both new and duplicate copies require complete uploads and have the same
+receipt. Do not rely on this cache across sessions or after local edits.

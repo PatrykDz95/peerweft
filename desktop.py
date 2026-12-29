@@ -27,6 +27,8 @@ from PySide6.QtGui import (
     QFont,
     QFontMetrics,
     QIcon,
+    QKeySequence,
+    QShortcut,
     QPainter,
     QPen,
     QPixmap,
@@ -675,20 +677,52 @@ class Window(QWidget):
         p.drawLine(13, 24, 35, 24)
         p.end()
         self.setWindowIcon(QIcon(pix))
-        self.tray = None
+        # Window-scoped shortcuts never capture another application's keys.
+        self.transfer.setShortcut(QKeySequence("Ctrl+O"))
+        self.transfer.setToolTip("Wyślij pliki (Ctrl+O)")
+        self.folder.setShortcut(QKeySequence("Ctrl+Shift+O"))
+        self.folder.setToolTip("Wyślij folder (Ctrl+Shift+O)")
+        self.transfers_button.setShortcut(QKeySequence("Ctrl+J"))
+        self.transfers_button.setToolTip("Transfery (Ctrl+J)")
+        QShortcut(QKeySequence("Ctrl+Shift+I"), self, activated=self.open_inbox)
+        QShortcut(QKeySequence("Ctrl+,"), self, activated=self.settings)
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = QSystemTrayIcon(self.windowIcon(), self)
-            m = QMenu(self)
-            for title, fn in [
-                ("Otwórz Peerweft", self.front),
-                ("Wyślij pliki", self.pick),
-                ("Wstrzymaj / wznów", self.toggle),
-                ("Zakończ", QApplication.quit),
-            ]:
-                m.addAction(title, fn)
-            self.tray.setContextMenu(m)
-            self.tray.activated.connect(lambda *_: self.front())
+            self.tray.setContextMenu(self.tray_menu())
+            self.tray.activated.connect(self.tray_click)
+            self.tray.messageClicked.connect(self.front)
             self.tray.show()
+
+    def tray_click(self, reason):
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self.front()
+
+    def tray_menu(self):
+        menu = QMenu(self)
+        menu.addAction("Otwórz Peerweft", self.front)
+        menu.addAction("Odebrane", self.open_inbox)
+        menu.addAction("Transfery", self.transfers)
+        menu.addSeparator()
+        menu.addAction("Wyślij pliki…", self.tray_send)
+        menu.addAction("Połącz telefon", self.phone_dialog)
+        menu.addAction("Ustawienia", self.settings)
+        pause = menu.addAction("Wstrzymaj", self.toggle)
+        menu.aboutToShow.connect(lambda: pause.setText("Wznów" if self.n.paused else "Wstrzymaj"))
+        menu.addSeparator()
+        menu.addAction("Zakończ", QApplication.quit)
+        return menu
+
+    def tray_send(self):
+        self.front()
+        key = self.key()
+        peer = self.n.peers.get(key)
+        if not peer:
+            self.message("Najpierw wybierz urządzenie")
+            return
+        paths = QFileDialog.getOpenFileNames(
+            self, f"Wyślij do: {peer['name']} · {key[:12]}")[0]
+        if paths and self.n.peers.get(key) is peer:
+            self.files(key, paths)
 
     def set_clip(self, text):
         QApplication.clipboard().setText(text)
@@ -903,7 +937,7 @@ class Window(QWidget):
                 and not self.isVisible()
             ):
                 self.tray.showMessage(
-                    "Peerweft", str(history[0][1]) + " · Nowa aktywność"
+                    "Peerweft", "Nowa aktywność · kliknij, aby otworzyć"
                 )
             self.history = history
             self.update_thread(self.key())

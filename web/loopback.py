@@ -191,6 +191,15 @@ async def files(page, computer, folder):
         assert (inbox / name).read_bytes() == data
     await page.get_by_text("Wysłano i sprawdzono").nth(2).wait_for(timeout=5000)
 
+    await page.click("#photos summary")
+    await layout(page, "media")
+    await page.set_input_files("#media", [
+        {"name": "copy.heic", "mimeType": "image/heic", "buffer": b"first"},
+        {"name": "copy.mov", "mimeType": "video/quicktime", "buffer": b"second"}])
+    for name in ("copy.heic", "copy.mov"):
+        assert await computer.event("saved") == name
+    await page.get_by_text("Potwierdzone kopie: 2 z 2").wait_for(timeout=5000)
+    await page.click("#photos summary")
     large = folder / "film.mp4"
     large.write_bytes(os.urandom(1 << 20) * (LARGE >> 20))
     started = time.monotonic()
@@ -316,6 +325,7 @@ async def remembered_phone(browser, computer):
             await computer.event("connected")
             await page.wait_for_selector("#live", timeout=5000)
             assert await page.locator("#choose").is_hidden() == enroll
+            assert await page.locator("#photos").is_hidden() == enroll
             assert await page.locator("#chat").is_visible()
             if enroll:
                 await page.get_by_text("Zapamiętano tę przeglądarkę.", exact=False).wait_for(timeout=5000)
@@ -348,10 +358,17 @@ async def remembered_phone(browser, computer):
                 assert computer.node.guest_resume is None
                 folder = computer.node.path.parent / "album"
                 folder.mkdir()
-                (folder / "test.txt").write_bytes(b"example")
+                (folder / "test.txt").write_bytes(b"other")
+                (folder / "trip").mkdir()
+                (folder / "trip" / "test.txt").write_bytes(b"example")
                 computer.tell("share", FolderShare(folder, computer.node.path))
                 assert await computer.event("sharing") == "album"
                 await page.click("#catalog summary", timeout=5000)
+                await page.locator("#catalogFiles button").filter(has_text="trip").click(timeout=5000)
+                assert await page.locator("#catalogFiles button").count() == 1
+                await page.click("#parentFolder", timeout=5000)
+                await page.fill("#searchFiles", "TRIP/")
+                await layout(page, "catalog")
                 await page.click("#catalogFiles button", timeout=5000)
                 await page.click(".accept:visible", timeout=5000)
                 assert await computer.event("sent") == "test.txt"
@@ -363,6 +380,8 @@ async def remembered_phone(browser, computer):
                 computer.tell("share", None)
                 assert await computer.event("sharing") == ""
                 await page.locator("#catalog").wait_for(state="hidden", timeout=5000)
+                assert not await page.input_value("#searchFiles")
+                assert not await page.locator("#catalogFiles button").count()
             await page.click("#stop")
     await page.goto("https://phone.invalid/")
     await page.click("#identity summary")
@@ -447,6 +466,8 @@ async def main():
             options = {}
             if name == "chromium" and os.getenv("CHROMIUM"):
                 options["executable_path"] = os.environ["CHROMIUM"]
+            if name == "chromium" and host == "127.0.0.1":
+                options["args"] = ["--allow-loopback-in-peer-connection", "--disable-features=WebRtcHideLocalIpsWithMdns"]
             if name == "firefox":
                 options["firefox_user_prefs"] = {"media.peerconnection.ice.loopback": True}
             browser = await getattr(pw, name).launch(**options)

@@ -158,9 +158,9 @@ export function transfers(engine, send, emit) {
   }
 
   return {
-    add(files, resume = false) {
+    add(files, resume = false, batch = null) {
       for (const blob of files) {
-        const file = { blob, resume, name: blob.name, size: blob.size, block: [], at: 0 };
+        const file = { blob, resume, batch, name: blob.name, size: blob.size, block: [], at: 0 };
         queue.push(file);
         emit("queued", file);
       }

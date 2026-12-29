@@ -57,6 +57,8 @@ class Store:
 
     def __init__(self, node):
         self.node = node
+        self.organize = False
+        self.receipts = {}
 
     def retain(self, owner, key, path, offset, digest):
         node = self.node
@@ -104,6 +106,42 @@ class Store:
     def create(self):
         path = self.node.path / f"guest-{secrets.token_hex(8)}.part"
         return path, path.open("xb")
+
+    def media_copy(self, path, name, digest):
+        """Only verified uploads. Never tell the sender whether a copy existed."""
+        with self.node.lock:
+            folder = self.node.inbox
+            for part in time.strftime("Telefon/%Y/%m").split("/"):
+                folder /= part
+                folder.mkdir(mode=0o700, exist_ok=True)
+                if folder.is_symlink() or folder.is_junction() or not folder.is_dir():
+                    raise OSError("Invalid media directory")
+            key = (folder, digest)
+            previous = self.receipts.get(key)
+            if previous:
+                saved, meta = previous
+                try:
+                    current = saved.lstat()
+                except FileNotFoundError:
+                    pass
+                else:
+                    if FolderShare.unchanged(meta, current):
+                        path.unlink()
+                        return str(saved.relative_to(self.node.inbox)), True
+            origin.mark(path)
+            final = folder / name
+            try:
+                os.link(path, final)
+            except FileExistsError:
+                final = folder / (secrets.token_hex(8) + Path(name).suffix.lower())
+                os.link(path, final)
+            path.unlink()
+            self.receipts[key] = final, final.stat()
+            if len(self.receipts) > 1024:
+                self.receipts.pop(next(iter(self.receipts)))
+            relative = str(final.relative_to(self.node.inbox))
+        self.node.log("Telefon", "↓ " + relative)
+        return relative, False
 
     def publish(self, path, name):
         with self.node.lock:
@@ -229,13 +267,20 @@ class Incoming:
             self.flow.finish(body == self.hash.digest())
             try:
                 self.handle.close()
-                name = self.files.store.publish(self.path, self.name)
+                store = self.files.store
+                duplicate = False
+                if getattr(store, "organize", False) and Path(self.name).suffix.lower() in (
+                    ".jpg", ".jpeg", ".heic", ".heif", ".png", ".webp", ".avif", ".mov", ".mp4", ".m4v"
+                ):
+                    name, duplicate = store.media_copy(self.path, self.name, self.hash.digest())
+                else:
+                    name = store.publish(self.path, self.name)
             except OSError:
                 return self.refuse("failed")
             self.path = self.handle = None
             self.state = "idle"
             self.files.send(b"V" + number)
-            self.files.emit("saved", name)
+            self.files.emit("duplicate" if duplicate else "saved", name)
 
 
 class FolderShare:

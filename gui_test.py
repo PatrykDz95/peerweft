@@ -328,9 +328,13 @@ def guest_trial(w, folder):
     sample.fill(Qt.green)
     assert sample.save(str(photo))
     assert guest_dialog.thumbnail(folder, photo.name).width() == 520
+    dated = folder / "Telefon" / "2026" / "12" / "copy.jpg"
+    dated.parent.mkdir(parents=True)
+    assert sample.save(str(dated))
+    assert guest_dialog.thumbnail(folder, str(dated.relative_to(folder))).width() == 520
     invalid = folder / "fake.jpg"
     invalid.write_bytes(b"<svg></svg>")
-    for name in (invalid.name, "../test.png", "fake.svg"):
+    for name in (invalid.name, "../test.png", "fake.svg", "Telefon/2026/../test.png"):
         try:
             guest_dialog.thumbnail(folder, name)
         except ValueError:
@@ -385,6 +389,14 @@ def guest_trial(w, folder):
     hosted.link = SimpleNamespace(phone_pin="A" * 64, grants=guest_dialog.DOWNLOAD, outbox=queue.Queue())
     hosted.live = True
     hosted.controls(True)
+    assert hosted.organize.isHidden()
+    hosted.link.grants |= guest_dialog.UPLOAD
+    hosted.link.store = guest_dialog.Store(w.n)
+    hosted.controls(True)
+    hosted.organize.click()
+    assert hosted.link.store.organize
+    hosted.controls(True)
+    assert not hosted.link.store.organize
     hosted.update_session(hosted.turn, "progress", ("↓ test.png", 33, 100))
     assert hosted.progress.value() == 33 and not hosted.progress.isHidden()
     hosted.update_session(hosted.turn, "saved", "test.png")
@@ -591,6 +603,19 @@ with tempfile.TemporaryDirectory() as d:
         assert w.chat.text() == "Szkic"
         w.chat.clear()
 
+        menu = w.tray_menu()
+        actions = {a.text(): a for a in menu.actions()}
+        assert w.transfer.shortcut().toString() == "Ctrl+O"
+        assert w.transfers_button.shortcut().toString() == "Ctrl+J"
+        actions["Wstrzymaj"].trigger()
+        menu.aboutToShow.emit()
+        assert w.n.paused and actions["Wstrzymaj"].text() == "Wznów"
+        actions["Wstrzymaj"].trigger()
+        assert not w.n.paused
+        with patch("desktop.QFileDialog.getOpenFileNames", return_value=(["test"], "")), patch.object(w, "files") as send:
+            actions["Wyślij pliki…"].trigger()
+            send.assert_called_once_with(w.key(), ["test"])
+        menu.deleteLater()
         start = ("Kopiuj folder co 15 s…", True)
         with tempfile.TemporaryDirectory() as folder, patch(
             "desktop.QFileDialog.getExistingDirectory", return_value=folder

@@ -150,6 +150,45 @@ class GuestFiles(unittest.TestCase):
         with self.assertRaises(ValueError):
             guest_files.FolderShare(folder, self.b.node.path)
 
+    def test_session_media_archive(self):
+        store = self.b.files.store
+        self.assertFalse(store.organize)
+        store.organize = True
+        def upload(name, size):
+            self.begin(name, size)
+            self.b.files.decide(True)
+            self.settle()
+            return self.b.events[-1]
+        kind, saved = upload("trip.heic", 123)
+        self.assertEqual(kind, "saved")
+        self.assertEqual(Path(saved).parts[0], "Telefon")
+        original = self.b.node.inbox / saved
+        self.assertEqual(original.stat().st_size, 123)
+        self.assertEqual(upload("another.heic", 123), ("duplicate", saved))
+        self.assertEqual(self.a.events[-1], ("sent", "another.heic"))
+        kind, other = upload("trip.heic", 128)
+        self.assertNotEqual(other, saved)
+        self.assertEqual(original.stat().st_size, 123)
+        original.write_bytes(b"edited")
+        self.assertEqual(upload("new.mov", 123)[0], "saved")
+        self.assertEqual(upload("plain.txt", 12), ("saved", "plain.txt"))
+        self.assertFalse(self.leftovers())
+
+    def test_archive_rejects_redirect(self):
+        outside = self.root / "other"
+        outside.mkdir()
+        try:
+            (self.b.node.inbox / "Telefon").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            self.skipTest("directory symlinks unavailable")
+        self.b.files.store.organize = True
+        self.begin("photo.jpg", 20)
+        self.b.files.decide(True)
+        self.settle()
+        self.assertEqual(self.b.names()[-1], "failed")
+        self.assertFalse(list(outside.iterdir()))
+        self.assertFalse(self.leftovers())
+
     def test_sizes_and_receipts(self):
         for size in (0, 1, 16384, 16385, BLOCK - 1, BLOCK, BLOCK + 1, 3 * BLOCK + 7):
             with self.subTest(size=size):
