@@ -578,6 +578,15 @@ with tempfile.TemporaryDirectory() as d:
         settings.buttons["trust"].click()
         assert not {"dns", "stun", "origin", "fresh"} & set(settings.buttons)
         settings.buttons["advanced"].click()
+        archive = path / "sample.zip"
+        archive.write_bytes(b"test")
+        for checksum, result in [(hashlib.sha256(b"test").hexdigest(), "Suma zgodna"),
+                                 ("0" * 64, "Suma niezgodna"), ("bad", "Nie sprawdzono")]:
+            with patch.object(QFileDialog, "getOpenFileName", return_value=(str(archive), "")), \
+                    patch.object(QInputDialog, "getText", return_value=(checksum, True)):
+                settings.buttons["package"].click()
+                wait(lambda: not settings.checking)
+                assert settings.result.startswith(result)
         with patch.object(QInputDialog, "getText", return_value=("studio.peerweft.home.arpa", True)):
             settings.buttons["find"].click()
         assert w.key() == peers[0].uid

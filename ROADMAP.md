@@ -359,3 +359,14 @@ Trust manager and bounded event list complete. python gui_test.py passed
 including cancellation, stale grants and same pin under different origins.
 python -m unittest test_web_guest.PhonePins passed 5 tests. Next add
 manual package integrity verification without installation or network.
+
+Integrity slice: exercise truncated and invalid phone responses, then
+stream a selected local ZIP in wire.py. Compare only with a full expected
+SHA-256 supplied independently. Show the result in Settings via a Qt
+signal. Reject changed files and invalid input, never execute an update.
+
+Integrity and parser checks complete. python -m unittest test_hardening.Limits
+test_web_guest.ReturnCode passed 5 tests including all response truncations.
+python gui_test.py passed match, mismatch and invalid input. Blood check and
+36 VM tests passed. No update service or signing key was added.
+Next implement the local rendezvous lifecycle in Blood with no deployment.

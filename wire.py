@@ -6,7 +6,9 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import socket
+import stat
 import ssl
 import sys
 import threading
@@ -228,6 +230,27 @@ def filename(name):
     if not core.pw_name(b, len(b)):
         raise ValueError("Niepoprawna nazwa pliku")
     return name
+
+
+def check_package(path, expected):
+    """Compare local bytes only. No download, archive parsing or execution."""
+    if not isinstance(expected, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", expected):
+        raise ValueError("Invalid SHA-256")
+    path = Path(path)
+    if path.suffix.lower() != ".zip" or path.is_symlink() or not path.is_file():
+        raise ValueError("Expected a regular ZIP file")
+
+    def snapshot(info):
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    with path.open("rb") as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode) or not before.st_size:
+            raise ValueError("Empty or irregular package")
+        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+        if snapshot(before) != snapshot(os.fstat(stream.fileno())) or snapshot(before) != snapshot(path.lstat()):
+            raise ValueError("Package changed")
+    return actual == expected.lower()
 
 
 def digest(path):

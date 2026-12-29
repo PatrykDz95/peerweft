@@ -14,7 +14,7 @@ from unittest.mock import patch
 import node
 from node import BUSY, Node
 from profiles import private_folder
-from wire import digest, filename, read, recv, send
+from wire import check_package, digest, filename, read, recv, send
 
 Usage = type("Usage", (), {})
 
@@ -51,6 +51,25 @@ class Limits(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 2)
         self.assertEqual(slow.timeout, .2)
         self.assertEqual(read(Slow(None), 5), b"xxxxx")
+
+    def test_local_package_comparison(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "trial.zip"
+            path.write_bytes(b"fixture")
+            expected = digest(path)
+            self.assertTrue(check_package(path, expected.upper()))
+            for bad in (None, expected[:63], "x" * 64, expected + "\n"):
+                with self.assertRaises(ValueError):
+                    check_package(path, bad)
+            path.write_bytes(b"changed")
+            self.assertFalse(check_package(path, expected))
+            with patch("wire.hashlib.file_digest") as hashing:
+                hashing.side_effect = lambda *_: path.write_bytes(b"changed again") and hashing.return_value
+                with self.assertRaises(ValueError):
+                    check_package(path, expected)
+            path.write_bytes(b"")
+            with self.assertRaises(ValueError):
+                check_package(path, expected)
 
     def test_deceptive_names(self):
         for name in ("zdjęcie\u202egpj.exe", "a\u2066b", "a\u200bb", "a\x85b", "a\u2028b"):

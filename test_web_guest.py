@@ -592,6 +592,12 @@ class ReturnCode(unittest.TestCase):
             return body + "." + hmac.digest(secret.encode(), body.encode(), "sha256").hex()
 
         valid = signed()
+        for end in range(len(valid)):
+            with self.assertRaises(ValueError):
+                web_guest.phone_answer(valid[:end], secret)
+        for bad in (None, b"", [], {}, "🛑", "x" * 701):
+            with self.assertRaises(ValueError):
+                web_guest.phone_answer(bad, secret)
         self.assertEqual(web_guest.phone_answer(valid, secret)[0], ("8.8.8.8", 3478))
         for bad in (signed("7f000001"), signed("0a000002"), signed("e0000001"),
                     signed(port="443"), signed(port="65536"), valid[:-1], valid + "a" * 700,

@@ -3,11 +3,14 @@
 import re
 import sqlite3
 import time
+import threading
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QDialog,
+    QFileDialog,
+    QInputDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -142,8 +145,13 @@ class Transfers(Panel):
 class Settings(Panel):
     """Everyday settings first. Network details stay folded."""
 
+    checked = Signal(str)
+
     def __init__(self, owner):
+        self.checking = False
+        self.result = "Porównaj ZIP z sumą SHA-256 z zaufanego źródła."
         super().__init__(owner, "Ustawienia", 660, 560)
+        self.checked.connect(self.package_result)
         self.reviewing = False
         self.advanced = False
         self.buttons = {}
@@ -203,6 +211,8 @@ class Settings(Panel):
             self.line(box, "origin", "Strona HTTPS telefonu",
                       ui.web_origin or "Telefon otwiera stronę z tego komputera.",
                       "Ustaw", ui.phone_origin)
+            self.line(box, "package", "Integralność paczki", self.result, "Sprawdź", self.package)
+            self.buttons["package"].setEnabled(not self.checking)
             self.line(box, "fresh", "Nowy profil", "Nowy klucz. Wszystkie urządzenia trzeba "
                       "sparować od nowa.", "Utwórz", ui.fresh_profile)
             box.addWidget(words(f"Profil {node.uid[:16]} · port danych {node.port}"))
@@ -234,6 +244,42 @@ class Settings(Panel):
         line.addWidget(button)
         box.addWidget(card)
         self.buttons[ident] = button
+
+    def package(self):
+        from wire import check_package
+        path, _ = QFileDialog.getOpenFileName(self, "Wybierz paczkę Peerweft", "", "ZIP (*.zip)")
+        if not path:
+            return
+        expected, ok = QInputDialog.getText(self, "Sprawdź pobraną paczkę",
+            "Wklej SHA-256 z niezależnego, zaufanego źródła. Suma nie potwierdza wydawcy.")
+        if not ok:
+            return
+        expected = expected.strip()
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", expected):
+            self.result = "Nie sprawdzono. SHA-256 wymaga 64 znaków szesnastkowych."
+            return
+        self.result = "Sprawdzam…"
+        self.checking = True
+
+        def worker():
+            try:
+                match = check_package(path, expected)
+                result = ("Suma zgodna. Podpis wydawcy nie został sprawdzony." if match else
+                          "Suma niezgodna. Nie uruchamiaj tej paczki.")
+            except (OSError, ValueError):
+                result = "Nie można potwierdzić integralności. Nie otwieraj paczki."
+            try:
+                self.checked.emit(result)
+            except RuntimeError:
+                pass  # The settings window was destroyed.
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def package_result(self, result):
+        self.checking = False
+        self.result = result
+        if not self.ui.n.closed.is_set():
+            self.build()
 
     def toggle_trust(self):
         self.reviewing = not self.reviewing

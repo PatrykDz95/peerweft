@@ -270,3 +270,9 @@ treat legacy grants as empty and recheck the selected record after explicit
 confirmation. Deletion is scoped to the origin and full pin. No change to
 guest access. The security list is a 50-entry memory-only summary of local
 events using fixed labels, not a persistent audit log.
+
+Package checking is a point-in-time comparison against a separately
+trusted full SHA-256. It does not authenticate a publisher, detect rollback,
+inspect ZIP contents, install software or protect against later replacement.
+Keep automatic updates disabled until signed metadata and publisher trust
+are available. A digest obtained with a compromised package is insufficient.

@@ -147,3 +147,11 @@ dedicated HTTPS host after review. See [field checks](TRIAL.md#remembered-browse
 windows_trial.py cross-build passed with 6849 files. Checked ZIP CRC, BUILD_ID,
 all staged desktop sources, web.build.verify and byte equality of the web
 assets including WASM across the two packages.
+
+### Checking a downloaded trial in the desktop app
+
+In a current source build open Settings, expand Advanced and select
+“Integralność paczki”. Select the ZIP and paste the complete 64-character
+SHA-256 from an independently trusted release record. Stop on mismatch.
+A match only confirms those bytes at the time of the check. It does not
+verify the publisher. This control is newer than the 68f133b trial.
