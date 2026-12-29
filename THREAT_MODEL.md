@@ -323,3 +323,6 @@ changes before serving and recheck the handle during transfer. This is
 not isolation from malicious local administrators or a transactional
 filesystem snapshot. Withdrawal cancels the shared outgoing offer or
 transfer and drops the inventory. Already received data cannot be recalled.
+
+Clear the inbound source cooldown inside the same lock as the successful
+peer commit. A finishing worker must never erase newer failures.

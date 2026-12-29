@@ -447,3 +447,10 @@ real browser download instead. Passed resume, folder download including
 exact contents, withdrawal and existing flows. Next run full regression
 and package both clients. Physical devices, signed release, external
 review and hosting remain unverified. No remote writes or unattended access.
+
+Full regression on c2a3b27: 287 tests, two skipped and one failure in
+test_pair_cooldown_only_blocks_new_pairing. The previous successful
+handler cleared failures after publishing the peer. Move clearing inside
+the locked pairing commit, exercise failures during post-commit logging,
+rerun regression and rebuild both trial ZIPs. Discard the interim build.
+Both targeted pairing tests and Blood checks passed. Full rerun pending.

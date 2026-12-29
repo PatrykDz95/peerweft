@@ -615,8 +615,6 @@ class Node(Discovery):
                         if self.pair_blocked(ip):
                             return
                         self.exchange(s, ip, True, generation)
-                        with self.lock:
-                            self.pair_failures.pop(ip, None)
                         return
                     key = owner(self.peers.copy(), s.getpeercert(True))
                     if key is None or (origin and key != origin):
@@ -727,6 +725,8 @@ class Node(Discovery):
                 self.renewal.forget(uid)
                 self.recognize(ip)
                 self.save()
+                if server:
+                    self.pair_failures.pop(ip, None)
             self.security_event("Sparowano komputer")
             self.log(name, "Sparowano")
             return uid

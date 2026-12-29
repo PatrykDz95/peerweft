@@ -179,6 +179,29 @@ class Local(Pair):
                 self.b.pair_failed(str(i))
             self.assertEqual(len(self.b.pair_failures), 256)
 
+    def test_post_commit_failures_survive_successful_handler_exit(self):
+        peer = self.start("postcommit")
+        self.addCleanup(peer.close)
+        done = threading.Event()
+        ip = "127.0.0.1"
+        peer.pair_failed(ip)
+        original = peer.settle
+        def settle(addr):
+            original(addr)
+            done.set()
+        observed = []
+        def after_commit(label):
+            if label == "Sparowano komputer":
+                observed.append(ip in peer.pair_failures)
+                for _ in range(5):
+                    peer.pair_failed(ip)
+        with patch.object(peer, "security_event", after_commit), patch.object(peer, "settle", settle):
+            peer.toggle_invitation()
+            self.a.pair(ip, peer.pairport)
+            self.assertTrue(done.wait(5))
+        self.assertEqual(observed, [False])
+        self.assertTrue(peer.pair_blocked(ip))
+
     def test_pair_cooldown_only_blocks_new_pairing(self):
         for _ in range(5):
             self.b.pair_failed("127.0.0.1")
