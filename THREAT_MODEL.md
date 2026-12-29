@@ -326,3 +326,9 @@ transfer and drops the inventory. Already received data cannot be recalled.
 
 Clear the inbound source cooldown inside the same lock as the successful
 peer commit. A finishing worker must never erase newer failures.
+
+Direct desktop message history uses the authenticated peer ID in the same
+protected record as message text. No separate unencrypted conversation
+index on disk. Names and legacy activity never select a conversation.
+Drafts and failed deliveries stay scoped to the original recipient in
+memory. File events and channel messages are activity, not direct chat.

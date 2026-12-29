@@ -466,3 +466,20 @@ before adding link details to the device map. Keep bandwidth shaping
 deferred. Files shared with phones are read-only by design. Do not grant
 write access or reuse a previous transfer approval. Hardware steps remain
 in TRIAL.md. The rendezvous model still has no live transport.
+
+## Desktop usability · 2026-12-29 · base feea522
+
+1. Show measured throughput and selected route in desktop.py without
+   inferring Internet versus LAN from a direct transport. Preserve Blood layout.
+2. Separate conversations by peer identity in the existing protected log.
+   Keep legacy entries in Activity. Test same names, drafts, failed sends,
+   clearing and the encrypted profile.
+3. Improve guest_dialog.py session controls, file progress and safe photo
+   handling. No automatic decoding of untrusted images.
+4. Organize settings by task and unify Qt dialogs. Run GUI, Python and
+   Blood regression checks. Capture actual desktop windows on local fixtures.
+
+Map and conversations complete. Blood check and 41 VM tests passed,
+gui_test.py passed, including draft isolation and failed delivery routing.
+Focused history and same-name tests passed (4), including encrypted restart.
+Next implement phone progress, manual previews and settings categories.

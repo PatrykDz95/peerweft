@@ -265,6 +265,7 @@ class Node(Discovery):
         self.budgets = {}
         self.questions = {}
         self.expected = {}
+        self.chat_index = {}
         self.security_events = deque(maxlen=50)
         self.pair_failures = OrderedDict()
         self.onepair = threading.Lock()
@@ -414,7 +415,13 @@ class Node(Discovery):
         with self.lock:
             replace(self.config, json.dumps(self.peers, indent=2).encode())
 
-    def log(self, who, what):
+    def log(self, who, what, *, chat_peer=None):
+        # Device labels exclude control characters. Keep the routing tag
+        # inside the same sealed record as the name and message.
+        if chat_peer is not None:
+            who = "\0chat:" + chat_peer + ":" + who
+        elif who.startswith("\0"):
+            who = label(who)
         with self.lock:
             if self.closed.is_set():
                 return
@@ -422,6 +429,7 @@ class Node(Discovery):
                 row = self.db.execute(
                     "insert into log values(?,?,?)", self.sealed(time.time(), who, str(what)[:4096])
                 ).lastrowid
+            self.chat_index[row] = chat_peer
             if row % 100 == 0:
                 self.trim()
 
@@ -453,6 +461,7 @@ class Node(Discovery):
 
     def trim(self):
         """Keep the latest entries, so that nobody can fill the disk with text."""
+        self.chat_index.clear()
         with self.db:
             self.db.execute(
                 "delete from log where rowid <= (select max(rowid) from log) - ?", (HISTORY,))
@@ -461,7 +470,35 @@ class Node(Discovery):
         with self.lock:
             with self.db:
                 self.db.execute("delete from log")
+                self.chat_index.clear()
             self.db.execute("vacuum")
+
+    @staticmethod
+    def unpack_chat(who):
+        if isinstance(who, str) and who.startswith("\0chat:"):
+            key, sep, name = who[6:].partition(":")
+            if sep and len(key) == 64:
+                return key, name
+        return None, who
+
+    def conversation(self, key):
+        """Read only explicitly tagged messages, newest 120 in reading order."""
+        if not key:
+            return []
+        messages = []
+        with self.lock:
+            if self.closed.is_set() or key not in self.peers:
+                return []
+            for rid, *row in self.db.execute("select rowid,* from log order by rowid desc limit ?", (HISTORY,)):
+                if rid in self.chat_index and self.chat_index[rid] != key:
+                    continue
+                stamp, who, text = self.entry(*row)
+                self.chat_index[rid] = self.unpack_chat(who)[0]
+                if self.chat_index[rid] == key:
+                    messages.append((stamp, text))
+                    if len(messages) == 120:
+                        break
+        return messages[::-1]
 
     def history(self):
         with self.lock:
@@ -470,7 +507,8 @@ class Node(Discovery):
             rows = self.db.execute(
                 "select * from log order by rowid desc limit 120"
             ).fetchall()
-        return [self.entry(*row) for row in rows]
+        return [(t, self.unpack_chat(who)[1], text)
+                for t, who, text in (self.entry(*row) for row in rows)]
 
     def security_event(self, label):
         with self.lock:
@@ -840,7 +878,7 @@ class Node(Discovery):
         if op in ("text", "clip") and not isinstance(m.get("value"), str):
             return dict(error="Wymagany tekst")
         if op == "text":
-            self.log(p["name"], "↓ " + m["value"][:4000])
+            self.log(p["name"], "↓ " + m["value"][:4000], chat_peer=k)
         elif op == "clip":
             if not self.question(k, f"{p['name']} wysyła tekst. Skopiować do schowka?\n\n"
                                  + preview(m["value"])):

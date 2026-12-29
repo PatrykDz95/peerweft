@@ -554,6 +554,25 @@ with tempfile.TemporaryDirectory() as d:
         w.chat.setText("Test połączenia")
         w.saybtn.click()
         wait(lambda: any("Test połączenia" in row[2] for row in peers[0].history()))
+        wait(lambda: w.n.conversation(peers[0].uid))
+        w.refresh()
+        assert "Test połączenia" in w.thread.item(0).text()
+        w.chat.setText("Szkic")
+        w.select(peers[1].uid)
+        assert not w.chat.text() and "Test połączenia" not in w.thread.item(0).text()
+        w.restore(peers[2].uid, "Inna rozmowa")
+        assert not w.chat.text()
+        w.select(peers[2].uid)
+        assert w.chat.text() == "Inna rozmowa"
+        w.chat.clear()
+        w.select(peers[0].uid)
+        assert w.chat.text() == "Szkic"
+        w.log_mode.click()
+        assert w.chat.isHidden() and w.activity.isVisible()
+        w.chat_mode.click()
+        assert w.chat.text() == "Szkic"
+        w.chat.clear()
+
         def replaced(*args):
             w.n.mesh._reset_path(peers[0].uid)
             return "Przyjmuj pliki bez pytania", True

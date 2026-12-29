@@ -137,6 +137,23 @@ class Local(Pair):
             self.assertIn("error", recv(s, 4))
         self.assertFalse((self.b.inbox / "x").exists())
 
+    def test_conversations_never_guess_by_name(self):
+        same = self.start("same")
+        self.addCleanup(same.close)
+        same.toggle_invitation()
+        self.a.pair("127.0.0.1", same.pairport)
+        for peer in (self.b, same):
+            self.a.peers[peer.uid]["name"] = "Laptop"
+        self.a.log("Laptop", "↓ older entry")
+        self.a.log("Laptop", "↑ first", chat_peer=self.key)
+        self.a.log("Laptop", "↑ second", chat_peer=same.uid)
+        self.a.chat_index.clear()
+        self.assertEqual([x[1] for x in self.a.conversation(self.key)], ["↑ first"])
+        self.assertEqual([x[1] for x in self.a.conversation(same.uid)], ["↑ second"])
+        self.assertEqual(self.a.history()[0][1:], ("Laptop", "↑ second"))
+        self.a.clear_history()
+        self.assertFalse(self.a.conversation(self.key))
+
     def test_clip(self):
         values = []
         self.b.clip = values.append

@@ -74,6 +74,13 @@ QLabel#title{font-size:26px;font-weight:700}
 QLabel#muted{color:#a7b6cc;font-size:13px}
 QLabel#status{color:#70e1c4;font-weight:600}
 QPushButton,QLineEdit{border:1px solid #343e51;border-radius:9px;padding:10px 14px;background:#1a2130}
+QPushButton:checked{background:#193e3b;border-color:#408a80;color:#95f5db;font-weight:600}
+QPushButton:focus,QLineEdit:focus,QComboBox:focus{border-color:#6cccb7}
+QMessageBox,QInputDialog{background:#10141d}
+QMessageBox QLabel,QInputDialog QLabel{padding:6px;line-height:1.4}
+QDialogButtonBox QPushButton{min-width:72px}
+QCheckBox{spacing:9px;padding:4px 0}
+QCheckBox::indicator{height:17px;width:17px}
 QPushButton:hover{background:#293446;border-color:#63768d}
 QPushButton#primary{background:#82ebce;color:#0a2521;font-weight:700}
 QPushButton#primary:hover{background:#acffe0}
@@ -82,6 +89,7 @@ QPlainTextEdit{background:#161c28;border-radius:13px;border:1px solid #283142;pa
 QComboBox{border:1px solid #343e51;border-radius:9px;padding:8px 14px;background:#1a2130}
 QListWidget{outline:0;background:#161c28;border-radius:13px;border:1px solid #283142;padding:6px}
 QListWidget::item{border-radius:8px;padding:12px}
+QListWidget#thread::item{padding:7px 12px}
 QListWidget::item:selected{background:#23413f;color:#90f7d8}
 QFrame#card{background:#161c28;border-radius:13px;border:1px solid #283142}
 QFrame#card QLabel{background:transparent}
@@ -137,11 +145,17 @@ def pace(previous, now, pos):
     return now, pos, latest if not rate else rate * 0.7 + latest * 0.3
 
 
+def rate_label(rate):
+    if rate < 1:
+        return ""
+    return (f"{rate / 1e6:.1f} MB/s" if rate >= 1e5 else f"{rate / 1e3:.0f} kB/s").replace(".", ",")
+
+
 def measured(pos, size, rate):
     text = f"{pos * 100 / max(size, 1):.0f}%"
     if rate < 1 or pos >= size:
         return text
-    speed = f"{rate / 1e6:.1f} MB/s" if rate >= 1e5 else f"{rate / 1e3:.0f} kB/s"
+    speed = rate_label(rate)
     left = math.ceil((size - pos) / rate)
     remaining = (f"{left} s" if left < 60 else f"{math.ceil(left / 60)} min" if left < 3600
                  else f"{left / 3600:.1f} h")
@@ -251,7 +265,7 @@ class Map(QWidget):
             devices.append(
                 dict(
                     name=shorten(peers[k]["name"]),
-                    status=self.ui.status(k),
+                    status=(rate_label(getattr(self.ui, "rates", {}).get(k, 0)) if total else "") or self.ui.status(k),
                     online=self.ui.state(k) == 1,
                     selected=selected == k,
                     direction=2 if title.startswith("↓") else int(bool(title)),
@@ -523,7 +537,7 @@ class Window(QWidget):
     notice = Signal(str)
     copy = Signal(str)
     scanned = Signal(object)
-    unsent = Signal(str)
+    unsent = Signal(str, str)
 
     def __init__(self, path, root=None):
         super().__init__()
@@ -546,6 +560,9 @@ class Window(QWidget):
         self.dialogs = {}
         self.panel = None
         self.paces = {}
+        self.drafts = {}
+        self.recipient = None
+        self.chat_stamp = None
         self.prev = None
         self.until = 0
         base = QVBoxLayout(self)
@@ -615,13 +632,30 @@ class Window(QWidget):
         self.chat.setMaxLength(4000)
         self.chat.returnPressed.connect(self.say)
         self.saybtn = button("Wyślij", self.say)
-        row(base, button("Kanały", self.channels), self.chat, self.saybtn)
+        self.chat_mode = button("Rozmowa", lambda: self.show_thread(True))
+        self.log_mode = button("Aktywność", lambda: self.show_thread(False))
+        for tab in (self.chat_mode, self.log_mode):
+            tab.setCheckable(True)
+        self.chat_mode.setChecked(True)
+        self.chat_title = txt("", "status")
+        self.chat_title.setWordWrap(False)
+        self.thread_key = None
+        row(base, self.chat_mode, self.log_mode, self.chat_title, None, button("Kanały", self.channels))
         self.activity = QListWidget()
         self.activity.setWordWrap(True)
         self.activity.setSelectionMode(QAbstractItemView.NoSelection)
         self.activity.setMinimumHeight(98)
-        row(base, txt("Aktywność", "status"), None, txt("Historia zapisana lokalnie"))
+        self.thread = QListWidget()
+        self.thread.setObjectName("thread")
+        self.thread.setWordWrap(True)
+        self.thread.setSpacing(2)
+        self.thread.setMinimumHeight(98)
+        self.thread.setSelectionMode(QAbstractItemView.NoSelection)
+        self.thread.setAccessibleName("Rozmowa z wybranym urządzeniem")
+        self.activity.hide()
+        base.addWidget(self.thread, 2)
         base.addWidget(self.activity, 2)
+        row(base, self.chat, self.saybtn)
         self.footer = txt("")
         base.addWidget(self.footer)
         self.timer = QTimer(self)
@@ -735,9 +769,55 @@ class Window(QWidget):
             self.state(k)
         ]
 
+    def show_thread(self, enabled):
+        self.chat_mode.setChecked(enabled)
+        self.log_mode.setChecked(not enabled)
+        self.thread.setVisible(enabled)
+        self.activity.setVisible(not enabled)
+        self.chat.setVisible(enabled)
+        self.saybtn.setVisible(enabled)
+        self.detail()
+
+    def update_thread(self, key):
+        if key != self.recipient:
+            if self.recipient and self.recipient in self.n.peers and self.chat.text():
+                self.drafts[self.recipient] = self.chat.text()
+            self.recipient = key
+            self.chat.setText(self.drafts.pop(key, ""))
+        name = self.peer_name(key) if key else ""
+        self.chat.setPlaceholderText("Wiadomość do " + name if key else "Wybierz urządzenie")
+        short = self.chat_title.fontMetrics().elidedText(name, Qt.ElideRight, 240)
+        self.chat_title.setText((short + "  ·  " + key[:8] if key else "Wybierz urządzenie")
+                                if self.chat_mode.isChecked() else "Historia lokalna")
+        stamp = key, getattr(self, "history", None)
+        if self.chat_stamp == stamp or not self.chat_mode.isChecked():
+            return
+        self.chat_stamp = stamp
+        bar = self.thread.verticalScrollBar()
+        follow = self.thread_key != key or bar.value() >= bar.maximum() - 1
+        self.thread_key = key
+        previous = bar.value()
+        self.thread.clear()
+        for when, message in self.n.conversation(key):
+            mine = message.startswith("↑ ")
+            author = "Ty" if mine else name
+            item = QListWidgetItem(time.strftime("%H:%M", time.localtime(when)) +
+                                   "    " + author + "    " + message[2:])
+            item.setTextAlignment((Qt.AlignRight if mine else Qt.AlignLeft) | Qt.AlignVCenter)
+            item.setForeground(QColor("#89edd3" if mine else "#eef3fc"))
+            self.thread.addItem(item)
+        if not self.thread.count():
+            self.thread.addItem("Napisz pierwszą wiadomość. Starsze wpisy znajdziesz w Aktywności."
+                                if key else "Po sparowaniu komputera możesz zacząć rozmowę.")
+        if follow:
+            self.thread.scrollToBottom()
+        else:
+            bar.setValue(previous)
+
     def detail(self, *args):
         k = self.key()
         p = self.n.peers.get(k)
+        self.update_thread(k if p else None)
         for b in (self.transfer, self.folder, self.clip, self.options, self.saybtn, self.chat):
             b.setEnabled(bool(p))
         if not p:
@@ -794,7 +874,9 @@ class Window(QWidget):
         ]
         if entries != self.prev:
             self.prev = entries
+            self.drafts = {key: value for key, value in self.drafts.items() if key in n.peers}
             old = self.key()
+            self.list.blockSignals(True)
             self.list.clear()
             for k, text in entries:
                 item = QListWidgetItem(text)
@@ -803,6 +885,7 @@ class Window(QWidget):
             if entries:
                 self.list.setCurrentRow(0)
                 self.select(old)
+            self.list.blockSignals(False)
         self.detail()
         self.hint.setText(
             "Przeciągnij plik na urządzenie na mapie."
@@ -821,6 +904,7 @@ class Window(QWidget):
                     "Peerweft", str(history[0][1]) + " · Nowa aktywność"
                 )
             self.history = history
+            self.update_thread(self.key())
             self.activity.clear()
             for t, who, what in history:
                 self.activity.addItem(
@@ -834,6 +918,24 @@ class Window(QWidget):
                 self.activity.addItem("Tutaj pojawią się wiadomości i transfery.")
         jobs = n.jobs.copy()
         self.paces = {job: pace(self.paces.get(job), now, item[1]) for job, item in jobs.items()}
+        self.rates = {}
+        for token, (title, pos, total, peer) in jobs.items():
+            rate = self.paces[token][2]
+            if 0 < rate and pos < total:
+                self.rates[peer] = self.rates.get(peer, 0) + rate
+        selected = self.key()
+        if selected and self.state(selected) == 1:
+            route = n.mesh.routes.get(selected)
+            via = "mTLS"
+            if route and route.kind == "ice":
+                via += " · ICE"
+            elif route and route.hop:
+                via += " · mesh przez " + self.peer_name(route.hop)
+            elif route:
+                via += " · bezpośrednio"
+            speed = rate_label(self.rates.get(selected, 0))
+            self.hint.setText("   ·   ".join(filter(None, (self.peer_name(selected), via,
+                              str(n.up.get(selected, (0, 0))[1]) + " ms", speed))))
         waiting = len(self.outbox.items()) + len(self.n.incoming)
         self.transfers_button.setText(f"Transfery ({waiting})" if waiting else "Transfery")
         if self.panel and self.panel.isVisible():
@@ -948,16 +1050,19 @@ class Window(QWidget):
                 try:
                     self.n.call(k, "text", value=s)
                 except Exception:
-                    self.unsent.emit(s)
+                    self.unsent.emit(k, s)
                     raise
-                self.n.log(self.n.peers[k]["name"], "↑ " + s)
+                self.n.log(self.n.peers[k]["name"], "↑ " + s, chat_peer=k)
 
             self.chat.clear()
             self.task(work)
 
-    def restore(self, text):
+    def restore(self, key, text):
         """Give an undelivered message back, unless the user typed another."""
-        if not self.chat.text():
+        if key != self.key():
+            if key in self.n.peers:
+                self.drafts.setdefault(key, text)
+        elif not self.chat.text():
             self.chat.setText(text)
 
     def channels(self):
@@ -1201,6 +1306,7 @@ class Window(QWidget):
         if self.ask_local("Usunąć wszystkie wiadomości i wpisy o transferach z tego "
                           "komputera? Odebrane pliki pozostaną."):
             self.n.clear_history()
+            self.refresh()
             self.message("Wyczyszczono historię")
 
     def rename(self):

@@ -202,6 +202,20 @@ class History(Profile):
         for text in (b"tajne", b"Anna", b"Bartek"):
             self.assertNotIn(text, data)
 
+    def test_chat_binding_is_sealed_and_restored(self):
+        open_identity(self.root, memory)
+        node = self.node()
+        key = "a" * 64
+        node.log("Laptop", "↑ confidential", chat_peer=key)
+        node.close()
+        for value in (key.encode(), b"confidential", b"Laptop"):
+            self.assertNotIn(value, self.disk())
+        restart()
+        node = self.node()
+        node.peers[key] = {"name": "Renamed"}
+        self.assertEqual(node.conversation(key)[0][1], "↑ confidential")
+        self.assertEqual(node.history()[0][1], "Laptop")
+
     def test_changed_or_moved_entry_is_reported(self):
         open_identity(self.root, memory)
         node = self.node()
