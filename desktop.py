@@ -52,7 +52,7 @@ from PySide6.QtWidgets import (
 )
 
 import keystore
-from dialogs import Settings, Transfers
+from dialogs import Settings, Transfers, choose_action
 from direct import unavailable
 from extras import Backup, Outbox, battery, nearby, survey
 from invitation import Refused, export, load
@@ -74,10 +74,12 @@ QLabel#title{font-size:26px;font-weight:700}
 QLabel#muted{color:#a7b6cc;font-size:13px}
 QLabel#status{color:#70e1c4;font-weight:600}
 QPushButton,QLineEdit{border:1px solid #343e51;border-radius:9px;padding:10px 14px;background:#1a2130}
+QPushButton#action{text-align:left;padding:12px 16px}
+QPushButton#danger{color:#ffb7af;background:#302128;border-color:#603741}
 QPushButton:checked{background:#193e3b;border-color:#408a80;color:#95f5db;font-weight:600}
 QPushButton:focus,QLineEdit:focus,QComboBox:focus{border-color:#6cccb7}
 QMessageBox,QInputDialog{background:#10141d}
-QMessageBox QLabel,QInputDialog QLabel{padding:6px;line-height:1.4}
+QMessageBox QLabel,QInputDialog QLabel{padding:6px}
 QDialogButtonBox QPushButton{min-width:72px}
 QCheckBox{spacing:9px;padding:4px 0}
 QCheckBox::indicator{height:17px;width:17px}
@@ -1075,13 +1077,11 @@ class Window(QWidget):
             return
         name = name.strip()
         if name in self.n.topics:
-            action, ok = QInputDialog.getItem(
+            action, ok = choose_action(
                 self,
                 name,
                 "Wiadomości mogą przechodzić przez innych subskrybentów.",
                 ["Opublikuj", "Opuść kanał"],
-                0,
-                False,
             )
             if not ok:
                 return
@@ -1217,10 +1217,10 @@ class Window(QWidget):
             ("Wyłącz" if p.get("reverse") else "Włącz") + " połączenie zwrotne",
             ("Zabroń" if p.get("relay") else "Zezwól na") + " przekazywanie przez ten komputer",
         ]
-        choice, ok = QInputDialog.getItem(
+        choice, ok = choose_action(
             self, "Internet i mesh",
             f"{self.n.dns.name(key)}\nAdres: {value or 'automatyczny'}",
-            options, 0, False,
+            options,
         )
         if not ok:
             return
@@ -1372,7 +1372,8 @@ class Window(QWidget):
             "Internet, mesh i DNS",
             "Połączenie bezpośrednie (eksperyment)",
         ]
-        v, ok = QInputDialog.getItem(self, p["name"], k, opts, 0, False)
+        v, ok = choose_action(self, "Dostęp i kopie", p["name"] + "  ·  ID " + k[:16],
+                              opts[:3] + opts[4:] + [opts[3]])
         if not ok:
             return
         i = opts.index(v)

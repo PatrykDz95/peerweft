@@ -48,7 +48,7 @@ def wait(predicate):
 def direct_trial(w, peer, folder):
     """Click through both sides of the exchange in two real windows."""
     w.select(peer.uid)
-    with patch.object(QInputDialog, "getItem",
+    with patch("desktop.choose_action",
                       return_value=("Połączenie bezpośrednie (eksperyment)", True)):
         w.options_dialog()
     a = w.dialogs[peer.uid]
@@ -322,6 +322,20 @@ def guest_trial(w, folder):
             w.phone_origin()
             assert w.web_origin == "https://web.example.org/"
     w.web_origin = before
+    from PySide6.QtGui import QImage
+    photo = folder / "test.png"
+    sample = QImage(800, 400, QImage.Format_RGB32)
+    sample.fill(Qt.green)
+    assert sample.save(str(photo))
+    assert guest_dialog.thumbnail(folder, photo.name).width() == 520
+    invalid = folder / "fake.jpg"
+    invalid.write_bytes(b"<svg></svg>")
+    for name in (invalid.name, "../test.png", "fake.svg"):
+        try:
+            guest_dialog.thumbnail(folder, name)
+        except ValueError:
+            continue
+        raise AssertionError("Invalid photo accepted")
     hosted = GuestDialog(w, "https://web.example.org/")
     assert hosted.consent.isHidden() and hosted.start_button.isEnabled()
     old = w.n.direct.stun
@@ -371,6 +385,10 @@ def guest_trial(w, folder):
     hosted.link = SimpleNamespace(phone_pin="A" * 64, grants=guest_dialog.DOWNLOAD, outbox=queue.Queue())
     hosted.live = True
     hosted.controls(True)
+    hosted.update_session(hosted.turn, "progress", ("↓ test.png", 33, 100))
+    assert hosted.progress.value() == 33 and not hosted.progress.isHidden()
+    hosted.update_session(hosted.turn, "saved", "test.png")
+    assert not hosted.preview.isHidden() and hosted.progress.isHidden()
     with test_temp.TemporaryDirectory() as shared:
         (Path(shared) / "photo.jpg").write_bytes(b"test")
         with patch.object(QFileDialog, "getExistingDirectory", return_value=shared):
@@ -577,7 +595,15 @@ with tempfile.TemporaryDirectory() as d:
             w.n.mesh._reset_path(peers[0].uid)
             return "Przyjmuj pliki bez pytania", True
 
-        with patch.object(QInputDialog, "getItem", replaced):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QPushButton
+        def select_action():
+            modal = app.activeModalWidget()
+            next(b for b in modal.findChildren(QPushButton) if b.text() == "Anuluj").click()
+        QTimer.singleShot(50, select_action)
+        w.options_dialog()
+        assert not w.n.peers[peers[0].uid]["auto"]
+        with patch("desktop.choose_action", replaced):
             w.options_dialog()
         assert w.n.peers[peers[0].uid]["auto"]
         with patch.object(w.n, "call", side_effect=OSError("offline")):
@@ -590,7 +616,7 @@ with tempfile.TemporaryDirectory() as d:
         w.files(w.key(), [f])
         wait(lambda: (peers[0].inbox / f.name).exists())
         assert (peers[0].inbox / f.name).read_bytes() == f.read_bytes()
-        with patch.object(QInputDialog, "getItem", return_value=("Zmień nazwę DNS", True)), \
+        with patch("desktop.choose_action", return_value=("Zmień nazwę DNS", True)), \
                 patch.object(QInputDialog, "getText", return_value=("studio", True)):
             w.peer_network(peers[0].uid)
         assert "studio.peerweft.home.arpa" in w.details.text()
@@ -602,7 +628,7 @@ with tempfile.TemporaryDirectory() as d:
         a.remember(pin, "Test", 1)
         b.remember(pin, "Test", 2)
         settings = Settings(w)
-        settings.buttons["trust"].click()
+        settings.tabs["trust"].click()
         first = ("phone", a.origin, pin)
         with patch.object(w, "ask_local", return_value=False):
             settings.buttons[first].click()
@@ -618,9 +644,9 @@ with tempfile.TemporaryDirectory() as d:
         assert "Usunięto telefon" in w.n.security_events[0]
         settings.buttons["events"].click()
         assert not w.n.security_events
-        settings.buttons["trust"].click()
+        settings.tabs["general"].click()
         assert not {"dns", "stun", "origin", "fresh"} & set(settings.buttons)
-        settings.buttons["advanced"].click()
+        settings.tabs["security"].click()
         archive = path / "sample.zip"
         archive.write_bytes(b"test")
         for checksum, result in [(hashlib.sha256(b"test").hexdigest(), "Suma zgodna"),
@@ -630,19 +656,25 @@ with tempfile.TemporaryDirectory() as d:
                 settings.buttons["package"].click()
                 wait(lambda: not settings.checking)
                 assert settings.result.startswith(result)
+        settings.tabs["network"].click()
         with patch.object(QInputDialog, "getText", return_value=("studio.peerweft.home.arpa", True)):
             settings.buttons["find"].click()
         assert w.key() == peers[0].uid
+        settings.tabs["general"].click()
         with patch.object(w, "ask_local", return_value=True):
             settings.buttons["visible"].click()
             assert w.n.hidden and settings.buttons["visible"].text() == "Pokaż"
             settings.buttons["visible"].click()
         assert not w.n.hidden
-        settings.buttons["advanced"].click()
+        settings.tabs["general"].click()
         assert "dns" not in settings.buttons
         settings.show()
         app.processEvents()
-        inside(settings, settings.buttons.values())
+        for key in ("network", "trust", "security", "general"):
+            settings.tabs[key].click()
+            inside(settings, settings.buttons.values())
+            assert settings.tabs[key].isChecked()
+            assert sum(b.isChecked() for b in settings.tabs.values()) == 1
         assert settings.grab().save(str(Path(tempfile.gettempdir()) / "settings.png"))
         settings.close()
         transfer_trial(app, w, peers[0], path)

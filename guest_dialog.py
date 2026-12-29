@@ -10,8 +10,8 @@ import threading
 import time
 
 import qrcode
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QGuiApplication, QDesktopServices, QImage, QPixmap
+from PySide6.QtCore import QBuffer, QIODevice, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QGuiApplication, QDesktopServices, QImage, QImageReader, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -22,6 +22,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPlainTextEdit,
+    QProgressBar,
+    QStyle,
     QPushButton,
     QStackedWidget,
     QVBoxLayout,
@@ -120,6 +122,35 @@ def button(value, slot, primary=False):
     return b
 
 
+def thumbnail(inbox, name):
+    """Only decode selected inbox photos. No SVG, URLs or content sniffing."""
+    path = inbox / name
+    kind = {".png": b"png", ".jpg": b"jpeg", ".jpeg": b"jpeg"}.get(path.suffix.lower())
+    if not kind or path.name != name or path.is_symlink() or not path.is_file():
+        raise ValueError("Invalid image path")
+    limit = 12 << 20
+    with path.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if not raw or len(raw) > limit:
+        raise ValueError("Invalid image size")
+    buffer = QBuffer()
+    buffer.setData(raw)
+    buffer.open(QIODevice.ReadOnly)
+    reader = QImageReader(buffer, kind)
+    reader.setAutoDetectImageFormat(False)
+    reader.setAutoTransform(True)
+    size = reader.size()
+    if (size.isEmpty() or max(size.width(), size.height()) > 8192
+            or size.width() * size.height() > 16000000):
+        raise ValueError("Invalid image dimensions")
+    if max(size.width(), size.height()) > 520:
+        reader.setScaledSize(size.scaled(520, 520, Qt.KeepAspectRatio))
+    image = reader.read()
+    if image.isNull():
+        raise ValueError("Invalid photo")
+    return QPixmap.fromImage(image)
+
+
 class GuestDialog(QDialog):
     event = Signal(int, str, object)
 
@@ -137,7 +168,8 @@ class GuestDialog(QDialog):
         self.turn, self.link, self.page = 0, None, None
         self.generation, self.live = 0, False
         self.setWindowTitle("Połącz telefon")
-        self.setMinimumWidth(480)
+        self.setMinimumWidth(510)
+        self.resize(610, 680)
         self.setAcceptDrops(True)
         self.event.connect(self.update_session)
         base = QVBoxLayout(self)
@@ -241,14 +273,28 @@ class GuestDialog(QDialog):
                   button("Odrzuć", lambda: self.decide(False)))
         self.request.hide()
         talk.addWidget(self.request)
+        self.session_info = text("", "status")
+        talk.addWidget(self.session_info)
         self.transcript = QPlainTextEdit()
         self.transcript.setReadOnly(True)
         self.transcript.setMaximumBlockCount(300)
-        self.transcript.setMinimumHeight(180)
+        self.transcript.setMinimumHeight(110)
         self.transcript.setPlaceholderText("Tu pojawią się wiadomości i pliki. Możesz też upuścić pliki na to okno.")
         talk.addWidget(self.transcript, 1)
-        self.moving = text()
+        self.last_image = None
+        self.preview = button("Podgląd ostatniego zdjęcia", self.preview_photo)
+        self.preview.setIcon(self.style().standardIcon(QStyle.SP_FileDialogContentsView))
+        self.preview.hide()
+        talk.addWidget(self.preview)
+        self.moving = text("", "name")
         talk.addWidget(self.moving)
+        self.progress = QProgressBar()
+        self.progress.setAccessibleName("Postęp transferu")
+        self.progress.setRange(0, 100)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(7)
+        self.progress.hide()
+        talk.addWidget(self.progress)
         self.entry = QLineEdit()
         self.entry.setPlaceholderText("Napisz wiadomość…")
         self.entry.setMaxLength(1024)
@@ -257,7 +303,11 @@ class GuestDialog(QDialog):
         self.line(talk, self.entry, self.send_button)
         self.file = button("Wyślij pliki", self.choose, True)
         self.interrupt = button("Przerwij pliki", lambda: self.tell("stop"))
-        self.line(talk, self.file, self.interrupt, button("Odebrane ↗", self.folder))
+        inbox = button("Odebrane", self.folder)
+        for widget, icon in ((self.file, QStyle.SP_ArrowUp), (inbox, QStyle.SP_DirOpenIcon),
+                             (self.interrupt, QStyle.SP_MediaStop)):
+            widget.setIcon(self.style().standardIcon(icon))
+        self.line(talk, self.file, self.interrupt, inbox)
         self.share_button = button("Udostępnij folder", self.toggle_share)
         self.share_button.hide()
         self.shared = False
@@ -265,9 +315,9 @@ class GuestDialog(QDialog):
         self.again = button("Nowy kod", self.offer)
         self.revoke = button("Zapomnij telefon i rozłącz", self.revoke_live)
         self.revoke.hide()
-        talk.addWidget(self.revoke)
         self.leave = button("Zakończ sesję", self.close)
-        self.line(talk, self.again, self.leave)
+        self.revoke.setObjectName("danger")
+        self.line(talk, self.revoke, self.again, self.leave)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
@@ -319,6 +369,7 @@ class GuestDialog(QDialog):
     def offer(self):
         """The first page. Nothing listens yet."""
         self.stop()
+        self.title.setText("Połącz telefon")
         self.transcript.clear()
         self.alias.clear()
         self.revoke.hide()
@@ -447,6 +498,10 @@ class GuestDialog(QDialog):
         self.invitation = ""
         self.code.clear()
         self.moving.clear()
+        self.progress.hide()
+        self.last_image = None
+        self.preview.hide()
+        self.session_info.clear()
         self.entry.clear()
         self.request.hide()
 
@@ -520,6 +575,25 @@ class GuestDialog(QDialog):
             self.note("Ty · " + value)
             self.entry.clear()
 
+    def preview_photo(self):
+        if not self.last_image:
+            return
+        try:
+            pixmap = thumbnail(self.node.inbox, self.last_image)
+        except (OSError, ValueError):
+            self.status.setText("Brak podglądu. Wybierz dostępny plik JPEG lub PNG do 12 MiB i 16 MP.")
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Podgląd zdjęcia")
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(text(self.last_image, "name"))
+        picture = QLabel()
+        picture.setPixmap(pixmap)
+        layout.addWidget(picture)
+        layout.addWidget(button("Zamknij", dialog.accept))
+        dialog.exec()
+        dialog.deleteLater()
+
     def toggle_share(self):
         if not (self.live and self.link and self.link.phone_pin and self.link.grants & DOWNLOAD):
             return
@@ -550,8 +624,8 @@ class GuestDialog(QDialog):
             self.status.setText(value)
             return
         turn = self.turn
-        question = (f"Udostępnić folder {value.label} do końca sesji?\\n"
-                    f"Pliki: {len(value.items)} · pominięto: {value.skipped}.\\n"
+        question = (f"Udostępnić folder {value.label} do końca sesji?\n"
+                    f"Pliki: {len(value.items)} · pominięto: {value.skipped}.\n"
                     "Telefon zobaczy nazwy i będzie mógł pobierać pliki z podfolderów "
                     "bez dodatkowej zgody na komputerze. Nie może ich zmieniać.")
         if (self.parent().ask_local(question) and self.turn == turn and self.live
@@ -651,6 +725,11 @@ class GuestDialog(QDialog):
                                  if self.link.expected_pin else "") + "Porównaj kod z telefonem")
             self.activateWindow()
         elif kind == "connected":
+            rights = [label for bit, label in ((CHAT, "Czat"), (UPLOAD, "Odbiór plików"),
+                      (DOWNLOAD, "Wysyłanie plików")) if self.link.grants & bit]
+            self.session_info.setText("   ·   ".join(rights))
+            self.title.setText((self.alias.text().strip() or self.allowed.currentText().removeprefix("Tylko: "))
+                               if self.link.phone_pin else "Telefon gościa")
             self.revoke.setVisible(bool(self.link.phone_pin))
             self.live = True
             self.controls(True)
@@ -681,8 +760,16 @@ class GuestDialog(QDialog):
         elif kind == "progress":
             name, pos, size = value
             done = pos >= size
-            self.moving.setText("" if done else f"{name} · {pos * 100 // size}% z {amount(size)}")
+            percent = min(100, pos * 100 // max(1, size))
+            self.progress.setValue(percent)
+            self.progress.setVisible(not done)
+            self.moving.setText("" if done else f"{name}  ·  {percent}%  ·  {amount(pos)} z {amount(size)}")
         elif kind in NOTES:
+            self.progress.hide()
+            if kind == "saved" and value.lower().endswith((".jpg", ".jpeg", ".png")):
+                self.last_image = value
+                self.preview.setText("Podgląd zdjęcia  ·  " + self.fontMetrics().elidedText(value, Qt.ElideMiddle, 220))
+                self.preview.show()
             self.request.hide()
             self.moving.clear()
             self.note(NOTES[kind].format(value))

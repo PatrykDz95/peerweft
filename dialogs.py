@@ -36,6 +36,40 @@ def words(text, kind="muted"):
     return w
 
 
+def choose_action(parent, title, about, options):
+    """Show every action before the user chooses. Escape always cancels."""
+    dialog = QDialog(parent)
+    dialog.setWindowTitle("Peerweft")
+    dialog.setMinimumWidth(460)
+    box = QVBoxLayout(dialog)
+    box.setContentsMargins(24, 20, 24, 20)
+    box.setSpacing(10)
+    box.addWidget(words(title, "brand"))
+    box.addWidget(words(about))
+    box.addSpacing(6)
+    selected = None
+
+    def choose(value):
+        nonlocal selected
+        selected = value
+        dialog.accept()
+
+    for value in options:
+        item = QPushButton(value)
+        item.setAutoDefault(False)
+        item.setObjectName("danger" if value in ("Usuń zaufanie", "Opuść kanał") else "action")
+        item.clicked.connect(lambda checked=False, name=value: choose(name))
+        box.addWidget(item)
+    cancel = QPushButton("Anuluj")
+    cancel.setDefault(True)
+    cancel.clicked.connect(dialog.reject)
+    box.addSpacing(6)
+    box.addWidget(cancel, 0, Qt.AlignRight)
+    dialog.exec()
+    dialog.deleteLater()
+    return selected, selected is not None
+
+
 class Panel(QDialog):
     """A titled window with a scrolling column."""
 
@@ -48,7 +82,7 @@ class Panel(QDialog):
         base.setContentsMargins(24, 20, 24, 20)
         base.setSpacing(14)
         base.addWidget(words(title, "title"))
-        area = QScrollArea()
+        self.area = area = QScrollArea()
         area.setWidgetResizable(True)
         area.setFrameShape(QFrame.NoFrame)
         area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -143,20 +177,34 @@ class Transfers(Panel):
 
 
 class Settings(Panel):
-    """Everyday settings first. Network details stay folded."""
+    """Persistent section navigation above a scrollable settings page."""
 
     checked = Signal(str)
 
     def __init__(self, owner):
         self.checking = False
         self.result = "Porównaj ZIP z sumą SHA-256 z zaufanego źródła."
-        super().__init__(owner, "Ustawienia", 660, 560)
+        super().__init__(owner, "Ustawienia", 730, 640)
         self.checked.connect(self.package_result)
-        self.reviewing = False
-        self.advanced = False
-        self.buttons = {}
+        self.section = "general"
+        self.tabs = {}
+        nav = QHBoxLayout()
+        for key, title in (("general", "Ogólne"), ("trust", "Urządzenia"),
+                           ("network", "Sieć i telefon"), ("security", "Bezpieczeństwo")):
+            tab = QPushButton(title)
+            tab.setCheckable(True)
+            tab.setAutoDefault(False)
+            tab.clicked.connect(lambda checked=False, name=key: self.select_section(name))
+            nav.addWidget(tab, 1)
+            self.tabs[key] = tab
+        self.base.insertLayout(1, nav)
         self.body = None
         self.build()
+
+    def select_section(self, name):
+        self.section = name
+        self.build()
+        self.area.verticalScrollBar().setValue(0)
 
     def build(self):
         ui, node = self.ui, self.ui.n
@@ -172,45 +220,47 @@ class Settings(Panel):
         box.setSpacing(10)
         self.column.addWidget(self.body)
 
-        self.head(box, "Ten komputer")
-        self.line(box, "name", "Nazwa", node.name + ". Zmiana działa po ponownym otwarciu.",
-                  "Zmień", ui.rename)
-        self.line(box, "inbox", "Odebrane pliki", str(node.inbox), "Otwórz", ui.open_inbox)
-        autostart = ui.autostart()
-        if autostart:
-            on = autostart[1].is_symlink() or autostart[1].exists()
-            self.line(box, "startup", "Start razem z Windows", "Włączony" if on else "Wyłączony",
-                      "Wyłącz" if on else "Włącz", lambda: ui.startup(*autostart))
-
-        self.head(box, "Prywatność")
-        self.line(box, "visible", "Widoczność w sieci lokalnej",
-                  "Ukryty. Nowe urządzenie trzeba połączyć przez adres." if node.hidden else
-                  "Inne urządzenia w sieci widzą ten komputer.",
-                  "Pokaż" if node.hidden else "Ukryj", ui.toggle_visible)
-        self.line(box, "history", "Historia", "Wiadomości i transfery zapisane na tym komputerze.",
-                  "Wyczyść", ui.clear_history)
-        self.line(box, "trust", "Zaufane urządzenia", "Komputery, telefony i zdarzenia bezpieczeństwa.",
-                  "Zwiń" if self.reviewing else "Rozwiń", self.toggle_trust)
-        if self.reviewing:
+        for name, tab in self.tabs.items():
+            tab.setChecked(name == self.section)
+        if self.section == "general":
+            self.head(box, "Ten komputer")
+            self.line(box, "name", "Nazwa", node.name + ". Zmiana działa po ponownym otwarciu.",
+                      "Zmień", ui.rename)
+            self.line(box, "inbox", "Odebrane pliki", str(node.inbox), "Otwórz", ui.open_inbox)
+            autostart = ui.autostart()
+            if autostart:
+                on = autostart[1].is_symlink() or autostart[1].exists()
+                self.line(box, "startup", "Start razem z Windows", "Włączony" if on else "Wyłączony",
+                          "Wyłącz" if on else "Włącz", lambda: ui.startup(*autostart))
+            self.head(box, "Prywatność")
+            self.line(box, "visible", "Widoczność w sieci lokalnej",
+                      "Ukryty. Nowe urządzenie trzeba połączyć przez adres." if node.hidden else
+                      "Inne urządzenia w sieci widzą ten komputer.",
+                      "Pokaż" if node.hidden else "Ukryj", ui.toggle_visible)
+            self.line(box, "history", "Historia", "Wiadomości i transfery zapisane na tym komputerze.",
+                      "Wyczyść", ui.clear_history)
+        elif self.section == "trust":
+            self.head(box, "Zaufane urządzenia")
             self.trust(box)
-        box.addWidget(words(ui.key_text()))
-
-        self.line(box, "advanced", "Zaawansowane", "DNS, STUN, strona telefonu i nowy profil.",
-                  "Zwiń" if self.advanced else "Rozwiń", self.fold)
-        if self.advanced:
+        elif self.section == "network":
+            self.head(box, "Prywatny DNS")
             dns = node.dns
             self.line(box, "dns", "Prywatny DNS",
                       f"Działa na 127.0.0.1:{dns.port}" if dns.port else (dns.error or "Wyłączony"),
                       "Wyłącz" if dns.port else "Włącz", ui.toggle_dns)
             self.line(box, "find", "Szukaj po nazwie DNS", "Zaznacza sparowane urządzenie.",
                       "Szukaj", ui.find_by_dns)
+            self.head(box, "Połączenia zdalne")
             stun = node.direct.stun
             self.line(box, "stun", "Serwer STUN", "Połączenia bezpośrednie między sieciami. "
                       + (f"Wybrany: {stun[0]}:{stun[1]}" if stun else "Nie wybrano."),
                       "Ustaw", ui.stun_settings)
-            self.line(box, "origin", "Strona HTTPS telefonu",
+            self.line(box, "origin", "Strona HTTPS telefonu · do zamknięcia programu",
                       ui.web_origin or "Telefon otwiera stronę z tego komputera.",
                       "Ustaw", ui.phone_origin)
+        elif self.section == "security":
+            self.head(box, "Ochrona profilu")
+            box.addWidget(words(ui.key_text()))
             self.line(box, "package", "Integralność paczki", self.result, "Sprawdź", self.package)
             self.buttons["package"].setEnabled(not self.checking)
             self.line(box, "fresh", "Nowy profil", "Nowy klucz. Wszystkie urządzenia trzeba "
@@ -281,9 +331,6 @@ class Settings(Panel):
         if not self.ui.n.closed.is_set():
             self.build()
 
-    def toggle_trust(self):
-        self.reviewing = not self.reviewing
-
     def trust(self, box):
         from web_guest import Phones, CHAT, UPLOAD, DOWNLOAD
         node = self.ui.n
@@ -338,6 +385,3 @@ class Settings(Panel):
                     node.security_event("Usunięto telefon")
         except (sqlite3.Error, ValueError):
             self.ui.message("Nie udało się usunąć telefonu.")
-
-    def fold(self):
-        self.advanced = not self.advanced

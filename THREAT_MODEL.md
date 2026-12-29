@@ -332,3 +332,8 @@ protected record as message text. No separate unencrypted conversation
 index on disk. Names and legacy activity never select a conversation.
 Drafts and failed deliveries stay scoped to the original recipient in
 memory. File events and channel messages are activity, not direct chat.
+
+The phone dialog never decodes an image on receipt. The explicit preview
+reads a single regular, non-symlink inbox file with a 12 MiB limit. Only
+JPEG and PNG are accepted, using explicit Qt decoders, a 16 MP pixel budget
+and a maximum side of 8192 pixels. Keep Qt patched. This is not a sandbox.

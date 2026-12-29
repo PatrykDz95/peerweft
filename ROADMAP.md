@@ -483,3 +483,16 @@ Map and conversations complete. Blood check and 41 VM tests passed,
 gui_test.py passed, including draft isolation and failed delivery routing.
 Focused history and same-name tests passed (4), including encrypted restart.
 Next implement phone progress, manual previews and settings categories.
+
+Desktop UI follow-up complete. Settings now group general preferences,
+devices, network/phone and security. Device, mesh and channel actions use
+a shared dialog. The phone panel shows session permissions and file progress.
+Only an explicit click opens the latest received JPEG or PNG. Keep the
+decoder limits in THREAT_MODEL.md when changing this flow.
+
+Local checks passed (290 Python tests including 2 skips, GUI suite,
+blood check and 41 native Blood tests). Captured Qt windows on Linux with
+local peers and simulated phone and transfer states. Next verify Windows
+at 100%, 125% and 150% scaling, keyboard navigation and a real iPhone
+transfer. Check preview after deleting the received file and after reconnect.
+Cross-network tests still need a separate network and user-selected setup.
