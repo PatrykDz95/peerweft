@@ -155,3 +155,18 @@ In a current source build open Settings, expand Advanced and select
 SHA-256 from an independently trusted release record. Stop on mismatch.
 A match only confirms those bytes at the time of the check. It does not
 verify the publisher. This control is newer than the 68f133b trial.
+
+## Resume and read-only inventory · 2026-12-29
+
+Use the matched private trial from [6cb2d46](https://github.com/PatrykDz95/peerweft/commit/6cb2d4643e2cc42de4f07a00bf55514de406b0f2).
+Replace both sides together. The extended ready reply requires an updated
+web client for remembered uploads. Do not mix builds. See [field checks](TRIAL.md#resume-uploads-and-browse-a-read-only-folder).
+
+| Archive | SHA-256 |
+| --- | --- |
+| Peerweft-0.4-Windows-x64-6cb2d46.zip | `4ca9bca4bf5aa949ab4e609b58df6fc325a784a95b2689e0ad4c31f401fc14cf` |
+| Peerweft-Web-6cb2d46.zip | `6ff567653f040d57b7a7e6e7ae215bb7d8cc1795274a843f36cbc39a2560576c` |
+
+Windows cross-build only, unsigned, no public deployment. Verified 6849
+packaged files by round trip, BUILD_ID, both archive CRCs, staged sources,
+web.build.verify and equality of all web assets including WASM.

@@ -454,3 +454,15 @@ handler cleared failures after publishing the peer. Move clearing inside
 the locked pairing commit, exercise failures during post-commit logging,
 rerun regression and rebuild both trial ZIPs. Discard the interim build.
 Both targeted pairing tests and Blood checks passed. Full rerun pending.
+
+Final handoff · 6cb2d46. Full python -m unittest with PW_LOOP=1 PW_WASM=1
+passed (288 run, two skipped), offscreen gui_test.py passed again. 41
+Blood tests passed (cached). See RELEASE.md for matched ZIPs. GitHub
+returned no workflow runs for the three source commits. No iPhone,
+Windows execution, external STUN, deployment or release signing tested.
+
+Next offline action: audit measured fields in desktop.py and map.blood
+before adding link details to the device map. Keep bandwidth shaping
+deferred. Files shared with phones are read-only by design. Do not grant
+write access or reuse a previous transfer approval. Hardware steps remain
+in TRIAL.md. The rendezvous model still has no live transport.
