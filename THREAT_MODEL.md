@@ -253,3 +253,13 @@ is a polling interval, not a hard deadline. In-flight data may arrive
 before shutdown. The desktop revoke control also signals stop directly.
 Diagnostics keep only fixed local labels and minute in a bounded memory
 queue, never network-provided error text or identifying fields.
+
+### Desktop pairing retry budget
+
+Five failed inbound pairing attempts within one minute pause new pairing
+from that address for one minute after the last failure. Check before TLS
+and again before exchange. Established mTLS traffic has a separate path.
+Only 256 recent source records stay in process memory. Shared addresses may
+share a cooldown. Rotation or restart may evict it. Already admitted work
+can finish. This supplements the single-use invitation and comparison.
+Keep protocol exceptions and source addresses out of the pairing log.

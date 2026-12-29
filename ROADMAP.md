@@ -332,3 +332,20 @@ iPhone on the same trusted Wi-Fi following TRIAL.md (First scan, Decline,
 Photos). Record sanitized results here. For W6 first obtain a dedicated
 owner-controlled HTTPS origin and verify headers and assets. Keep
 unattended approval disabled. N7 and network switching remain open.
+
+## Owner sequence · 2026-12-29 · base 87d0f15
+
+1. Security first: bound failed desktop pairing per source in node.py,
+   test cooldown, isolation and real rejection in test_node.py. Add a
+   profile-wide trust manager in dialogs.py with targeted revocation,
+   security history, malformed input checks, then update integrity.
+   Keep the existing browser one-use and manual confirmation gates.
+2. Local rendezvous prototype with explicit consent and expiry. No deployment.
+3. Audit existing transfer resume, retry, speed, ETA, hashes and history first.
+4. Opt-in shared folders, starting with read-only permissions.
+5. Network map with measured state. 6. Reassess Blood migration.
+7. PWA installation and offline asset validation. Keep hardware gates open.
+
+Desktop cooldown implemented. python -m unittest test_node -k pair passed
+6 tests after correcting an initial test selector. Blood check and 36 VM
+tests passed. Next add profile-wide device review and removal.

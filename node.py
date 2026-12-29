@@ -265,6 +265,7 @@ class Node(Discovery):
         self.budgets = {}
         self.questions = {}
         self.expected = {}
+        self.pair_failures = OrderedDict()
         self.onepair = threading.Lock()
         self.near, self.up, self.jobs, self.busy, self.feeds = {}, {}, {}, set(), {}
         # Incoming files that a person can stop, and those that were stopped.
@@ -500,12 +501,27 @@ class Node(Discovery):
             generation = self._transition(0)
             if (
                 not self.active(generation)
-                or (pairing and not self.invitation_seconds())
+                or (pairing and (not self.invitation_seconds() or self.pair_blocked(addr[0])))
                 or not self.greet(addr[0])
             ):
                 raw.close()
                 continue
             bg(self.handle, raw, addr[0], pairing, generation, None, None, True)
+
+    def pair_blocked(self, ip):
+        with self.lock:
+            attempts = self.pair_failures.get(ip, ())
+            return len(attempts) >= 5 and time.monotonic() - attempts[-1] < 60
+
+    def pair_failed(self, ip):
+        with self.lock:
+            now = time.monotonic()
+            attempts = self.pair_failures.pop(ip, ())
+            recent = [t for t in attempts if now - t < 60]
+            self.pair_failures[ip] = recent[-4:] + [now]
+            while len(self.pair_failures) > 256:
+                self.pair_failures.popitem(last=False)
+            return len(recent) == 4
 
     def greet(self, ip):
         """Admit a connection that has not signed in yet.
@@ -588,7 +604,11 @@ class Node(Discovery):
                     raw, server_side=True
                 ) as s:
                     if pairing:
+                        if self.pair_blocked(ip):
+                            return
                         self.exchange(s, ip, True, generation)
+                        with self.lock:
+                            self.pair_failures.pop(ip, None)
                         return
                     key = owner(self.peers.copy(), s.getpeercert(True))
                     if key is None or (origin and key != origin):
@@ -617,7 +637,9 @@ class Node(Discovery):
                     send(s, 6, result)
         except (OSError, EOFError, ValueError, KeyError, TypeError, RuntimeError) as e:
             if pairing:
-                self.log("Parowanie", str(e))
+                blocked = self.pair_failed(ip)
+                self.log("Parowanie", "Wstrzymano próby z jednego adresu na minutę."
+                         if blocked else "Nie udało się sparować urządzenia.")
         finally:
             if greeted:
                 self.settle(ip)

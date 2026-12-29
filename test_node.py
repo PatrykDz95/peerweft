@@ -160,6 +160,38 @@ class Local(Pair):
         finally:
             c.close()
 
+    def test_pair_cooldown(self):
+        ip = "127.0.0.1"
+        with patch("node.time", wraps=time) as clock:
+            clock.monotonic.return_value = 100
+            for _ in range(4):
+                self.assertFalse(self.b.pair_failed(ip))
+            self.assertFalse(self.b.pair_blocked(ip))
+            clock.monotonic.return_value = 150
+            self.assertTrue(self.b.pair_failed(ip))
+            self.assertFalse(self.b.pair_blocked("127.0.0.2"))
+            clock.monotonic.return_value = 209
+            self.assertTrue(self.b.pair_blocked(ip))
+            clock.monotonic.return_value = 210
+            self.assertFalse(self.b.pair_blocked(ip))
+            self.assertFalse(self.b.pair_failed(ip))
+            for i in range(300):
+                self.b.pair_failed(str(i))
+            self.assertEqual(len(self.b.pair_failures), 256)
+
+    def test_pair_cooldown_only_blocks_new_pairing(self):
+        for _ in range(5):
+            self.b.pair_failed("127.0.0.1")
+        self.b.toggle_invitation()
+        self.assertTrue(self.b.invitation_seconds())
+        with self.assertRaises((OSError, EOFError)):
+            self.a.pair("127.0.0.1", self.b.pairport)
+        self.assertTrue(self.b.invitation_seconds())
+        values = []
+        self.b.clip = values.append
+        self.a.call(self.key, "clip", value="ok")
+        self.assertEqual(values, ["ok"])
+
     def test_invalid_frame(self):
         a, b = socket.socketpair()
         with a, b:
