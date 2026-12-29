@@ -612,3 +612,18 @@ format. Verified client/server ordering and simulated failed server storage.
 ping. Two offscreen Qt windows approved mirrored previews and exchanged
 two different files while preserving concurrent edits. Retire the earlier
 5dc021a test ZIP. Next verify the rebuilt Windows trial and full regression.
+
+### Verification · 7811cbb
+
+Final PW_LOOP=1 PW_WASM=1 python -m unittest: 308 tests, 306 passed,
+two skipped. Offscreen gui_test.py and the separate disposable two-window
+sync scenario passed after the pairing fix. No workflow runs returned for
+5dc021a or 7811cbb. See RELEASE.md for the verified trial hash. There is
+no hosted deployment or hardware result. Both PCs need the new build.
+
+Next hardware action: TRIAL.md, Two-way folder sync, step 1 on two
+Windows PCs using disposable NTFS folders. Offline follow-up: add a
+review-only conflict view for both versions, file sizes and digests before
+designing explicit keep-both decisions. Preserve the current skip default,
+session-only grants, no deletion propagation and independent approval.
+Investigate the intermittent Zeroconf shutdown warning separately.

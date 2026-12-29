@@ -179,3 +179,13 @@ web.build.verify and equality of all web assets including WASM.
 Linux cross-build only. Unsigned. No deployment. Windows includes the
 local browser assets. The optional HTTPS archive contains ten verified
 static assets, including the headers file. Do not upload the Windows ZIP.
+
+## Attended sync trial · 7811cbb5264b568e6036c54d4f1472034499eea7
+
+Peerweft-0.4-Windows-x64-7811cbb.zip SHA-256
+`bdefce5e833847805173127abca150a2eb1e991a4ec8987b2a93ca08034b4f37`
+
+Use this private build on both computers. It supersedes the earlier
+5dc021a trial and includes the post-pair timing fix. Cross-built on Linux,
+unsigned. Verified BUILD_ID, 6850 archive entries, CRC and byte equality of
+26 runtime inputs and nine browser assets. No physical Windows execution.
