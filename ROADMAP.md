@@ -558,3 +558,20 @@ blood check and 43 native tests passed. Offscreen gui_test.py passed with
 a Zeroconf pending-task warning on shutdown. Check again in isolation.
 Next verify the complete Python run, cross-build both ZIPs and record
 revision, hashes and hardware gaps. No public deployment.
+
+### Verification · 83681b9
+
+PW_LOOP=1 PW_WASM=1 python -m unittest: 294 tests, 292 passed and two
+skipped. A second gui_test.py run passed without the earlier Zeroconf
+shutdown warning. Keep an eye on pending broadcasts during rapid exit.
+No workflow runs returned for this source SHA. windows_trial.py cross-build
+and web.build verified, hashes in RELEASE.md. No actual Windows or iPhone
+run, browser deployment, Firefox, WebKit or external STUN trial.
+
+Next run the paired phone folder and media scenario in TRIAL.md on real
+hardware. Check tray right-click, DPI, shortcut targets and duplicate media
+on NTFS. Offline next: implement the bounded sync inventory specified above.
+For future Explorer integration design an explicit recipient confirmation
+and authenticated single-instance handoff before installing shell actions.
+Keep the phone share read-only. PDF/video rendering and remote mutations
+need separate approval flows and tests before exposing them.

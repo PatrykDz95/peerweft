@@ -170,3 +170,12 @@ web client for remembered uploads. Do not mix builds. See [field checks](TRIAL.m
 Windows cross-build only, unsigned, no public deployment. Verified 6849
 packaged files by round trip, BUILD_ID, both archive CRCs, staged sources,
 web.build.verify and equality of all web assets including WASM.
+
+## Private trials · 83681b99d0e863e101cfadb53f25741f66ef6ebf
+
+- Peerweft-0.4-Windows-x64-83681b9.zip SHA-256 `31e53dea9f3139ccd993e90a08ad690993bc809c72c557d6b33b83b2b28254c0`
+- Peerweft-Web-83681b9.zip SHA-256 `430eec452b136ac3e899fd3de1680363613ab4b015b47edd65d290c6284c3544`
+
+Linux cross-build only. Unsigned. No deployment. Windows includes the
+local browser assets. The optional HTTPS archive contains ten verified
+static assets, including the headers file. Do not upload the Windows ZIP.
