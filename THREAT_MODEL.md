@@ -401,3 +401,13 @@ leave a partial batch, a hidden .peerweft-stage-* directory or an original
 under .peerweft-versions. Inspect both roots before retrying. Historical
 versions are cleartext, take disk space and are not pruned automatically.
 Concurrent hostile local path changes are outside the threat model.
+
+### Pairing completion order
+
+Both users still compare the code and decide independently. A positive
+server reply now follows the client decision, successful local trust file
+replacement and publication to the authenticated listener. A failed
+server write grants no new access. Re-pairing resets the local sync grant.
+As with other distributed decisions, disconnection after the server
+commit or failure of the client's disk may leave one-sided trust. Remove
+the peer on both devices before retrying an ambiguous pairing.

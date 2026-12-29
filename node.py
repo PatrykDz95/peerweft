@@ -754,23 +754,31 @@ class Node(Discovery):
                 f"Porównaj cały kod na obu ekranach.\n\n{code}\n\nCzy urządzenie {name} ({ip}) pokazuje ten sam kod?"
             )
             ok = ok and self.active(generation)
-            send(s, 1, dict(ok=bool(ok)))
+            # A positive server reply is the client's signal to start mTLS.
+            # The client still sends its decision first, as in older builds.
+            if not server:
+                send(s, 1, dict(ok=bool(ok)))
             if self.pairing_step(s, "ok")["ok"] is not True or not ok:
+                if server:
+                    send(s, 1, dict(ok=False))
                 raise ValueError("Odrzucono parowanie")
             with self.lock:
                 if not self.active(generation):
                     raise ConnectionAbortedError("Sieć wstrzymana")
-                self.direct.stop(uid)
-                self.mesh.cancel(uid)
-                self.peers[uid] = dict(name=name, ip=ip, port=port, pem=theirs.pem, auto=False,
-                                       told=shown.id)
+                peer = dict(name=name, ip=ip, port=port, pem=theirs.pem, auto=False, told=shown.id)
                 if origin.id != theirs.id:
-                    self.peers[uid]["first"] = origin.pem
+                    peer["first"] = origin.pem
+                replace(self.config, json.dumps({**self.peers, uid: peer}, indent=2).encode())
+                self.direct.stop(uid)
+                self.sync.allow(uid, None)
+                self.mesh.cancel(uid)
+                self.peers[uid] = peer
                 self.renewal.forget(uid)
                 self.recognize(ip)
-                self.save()
                 if server:
                     self.pair_failures.pop(ip, None)
+            if server:
+                send(s, 1, dict(ok=True))
             self.security_event("Sparowano komputer")
             self.log(name, "Sparowano")
             return uid

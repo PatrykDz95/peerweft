@@ -94,6 +94,32 @@ class Exchange(unittest.TestCase):
             seen.add(self.codes["a"])
         self.assertEqual(len(seen), 2)
 
+    def test_positive_server_reply_follows_trust_commit(self):
+        from unittest.mock import patch
+        observations = []
+        def observed(sock, kind, value):
+            if kind == 1 and value.get("ok") and sock.server_side:
+                observations.append((self.a.uid in self.b.peers,
+                                     self.a.uid in json.loads(self.b.config.read_text())))
+            send(sock, kind, value)
+        self.b.toggle_invitation()
+        with patch("node.send", observed):
+            self.a.pair("127.0.0.1", self.b.pairport)
+        self.assertEqual(observations, [(True, True)])
+        self.assertIn("Czat", self.a.ping(self.b.uid)["services"])
+
+    def test_failed_trust_write_cannot_approve(self):
+        from unittest.mock import patch
+        from keystore import replace
+        def fail(path, data):
+            if path == self.b.config:
+                raise OSError("no space")
+            replace(path, data)
+        self.b.toggle_invitation()
+        with patch("node.replace", fail), self.assertRaises((OSError, EOFError, ValueError)):
+            self.a.pair("127.0.0.1", self.b.pairport)
+        self.assertFalse(self.a.peers or self.b.peers)
+
     def test_changed_nonce_is_refused(self):
         def script(s):
             send(s, 1, self.hello())

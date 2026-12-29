@@ -597,3 +597,18 @@ first import. Rebuilt native and portable engines, 44 Blood tests passed
 pending Zeroconf task at shutdown, repeat clean). test_folder_sync and
 test_contract passed together on native and WASM (16 each). Next verify
 the final regression and packaged files, then use TRIAL.md on two PCs.
+
+## Immediate post-pair connection race · base 5dc021a
+
+The final regression hit TLSV1_ALERT_UNKNOWN_CA at the first encrypted
+ping in test_keystore. Inspect server acceptance order in node.py. Delay
+a positive server response until approved identity storage and trust
+publication, test ordering and write failure in test_pairing.py, repeat
+the failed test and rerun the suite. Never relax certificate validation.
+
+Implemented the ordering fix without weakening TLS or changing the wire
+format. Verified client/server ordering and simulated failed server storage.
+41 focused tests passed including 15 repeats of the encrypted immediate
+ping. Two offscreen Qt windows approved mirrored previews and exchanged
+two different files while preserving concurrent edits. Retire the earlier
+5dc021a test ZIP. Next verify the rebuilt Windows trial and full regression.
